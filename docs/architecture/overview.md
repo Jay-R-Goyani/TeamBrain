@@ -1,7 +1,9 @@
 # Architecture Overview
 
-> **Implementation status:** Nothing in this document is implemented yet. It
-> describes the target architecture. Each section is labelled **Planned** or
+> **Implementation status:** The local infrastructure containers exist (M1-B:
+> PostgreSQL, Redis, Kafka, SeaweedFS), and `apps/core` exists as a foundation
+> skeleton with enforced module boundaries (M1-C). No product functionality, and none
+> of the data flows below, are implemented yet. The document describes the target architecture. Each section is labelled **Planned** or
 > **Implemented**; as milestones land, labels are updated and the
 > [project progress tracker](../project-progress.md) records what was verified.
 
@@ -22,17 +24,17 @@
 
 | Component | Technology | Responsibility | Status |
 |-----------|------------|----------------|--------|
-| `apps/core` | Java 25, Spring Boot 4, Spring Modulith, Spring AI | System of record: connectors, permissions, search, answers, people, agents, audit, APIs | Planned |
+| `apps/core` | Java 25, Spring Boot 4, Spring Modulith, Spring AI | System of record: connectors, permissions, search, answers, people, agents, audit, APIs | Foundation implemented (M1-C): modules declared and verified, ping + health endpoints; no business logic, no infrastructure connections; Spring AI not yet added |
 | `apps/web` | React + TypeScript | End-user search, Q&A, people search | Planned |
 | `apps/admin` | React + TypeScript | Connector setup, sync status, policy, audit views | Planned |
 | `apps/slack-bot` | TBD | Slack front end; calls core APIs as the requesting user | Planned |
 | `apps/mcp-server` | TBD | MCP front end; calls core APIs as the requesting user | Planned |
 | `workers/` | Python | Parsing, embedding, reranking, sensitive-data detection, evaluation | Planned |
-| PostgreSQL 17+ | pgvector + full-text search | Documents, chunks, ACLs, vectors, lexical index, audit | Planned |
-| Redis | — | Caching, rate limiting, short-lived state | Planned |
-| Kafka 4 | — | Asynchronous pipeline between core and workers | Planned |
+| PostgreSQL 17+ | pgvector + full-text search | Documents, chunks, ACLs, vectors, lexical index, audit | Local container running (M1-B); not yet used by any application; pgvector available, not enabled |
+| Redis | — | Caching, rate limiting, short-lived state | Local container running (M1-B); not yet used by any application |
+| Kafka 4 | — | Asynchronous pipeline between core and workers | Local container running (M1-B); not yet used by any application; KRaft single node, no topics |
 | Keycloak | OIDC | User authentication, identities, groups | Planned |
-| SeaweedFS | S3-compatible | Raw and parsed document objects | Planned |
+| SeaweedFS | S3-compatible | Raw and parsed document objects | Local container running (M1-B); not yet used by any application; S3 API only |
 | Ollama | — | Local embedding / generation models for experimentation | Planned |
 
 ## Planned data flow
@@ -113,7 +115,9 @@ Key rules (planned):
 
 ## Deployment (planned)
 
-- **Local:** Docker Compose in `infra/` for all infrastructure dependencies.
+- **Local:** Docker Compose in `infra/`. Implemented for PostgreSQL, Redis, Kafka and
+  SeaweedFS (see the [local infrastructure runbook](../runbooks/local-infrastructure.md)).
+  Keycloak and Ollama will be added in the milestones that need them.
 - **Cloud:** AWS for demos only, provisioned with Terraform in `infra/terraform/`.
 
 ## Related documents

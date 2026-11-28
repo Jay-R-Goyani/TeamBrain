@@ -1,43 +1,104 @@
 # Core Modules
 
-> **Implementation status:** No modules exist yet. This is the **planned** module
-> layout for `apps/core`. Module names and boundaries may change; changes that
-> affect boundaries should be recorded as ADRs.
+> **Implementation status (M1-C):** all modules below exist in `apps/core` as
+> Spring Modulith application modules with **declared, test-enforced boundaries**.
+> They contain **no business code yet**, apart from `platform`, which holds the API
+> foundation. Boundary changes should be recorded as ADRs.
 
-`apps/core` will be a single Spring Boot application structured with
-[Spring Modulith](https://spring.io/projects/spring-modulith). Each module is a
-top-level package with a small public API; internals are package-private and
-Spring Modulith's verification tests will fail the build if a module reaches into
-another module's internals.
+`apps/core` is a single Spring Boot application structured with
+[Spring Modulith](https://spring.io/projects/spring-modulith). Every direct
+sub-package of `com.teambrain` is a module.
 
-## Planned modules
+## Modules
 
-| Module | Responsibility | Status |
-|--------|----------------|--------|
-| `identity` | Map authenticated Keycloak users to TeamBrain principals; resolve groups and external identities (e.g. a user's Google, Atlassian, Slack, GitHub ids) | Planned |
-| `connectors` | Source integrations (Drive, Confluence, Jira, Slack, GitHub): sync content and permissions, track sync state | Planned |
-| `documents` | Canonical document and chunk model, object storage references, lifecycle (create / update / delete) | Planned |
-| `permissions` | ACL model, permission sync, the single authorization API used by every read path | Planned |
-| `indexing` | Coordinate parsing/embedding via workers, write vectors and full-text index entries | Planned |
-| `search` | Hybrid (vector + full-text) retrieval with permission filtering, ranking, reranking | Planned |
-| `answers` | Grounded answer generation with citations via Spring AI | Planned |
-| `people` | People and expertise search derived from authorized signals | Planned |
-| `agents` | Approved action catalogue, execution as the requesting user, approval flow | Planned |
-| `audit` | Append-only record of queries, results, answers, and actions | Planned |
-| `admin` | Admin-facing APIs: connector config, policies, sync health | Planned |
-| `shared` | Small, dependency-free shared types (ids, time, errors). Kept deliberately thin | Planned |
+| Module | Responsibility | May depend on | Status |
+|--------|----------------|---------------|--------|
+| `shared` | Small, dependency-free shared types (ids, time, errors). Kept deliberately thin | — (nothing) | Declared, empty |
+| `platform` | Technical API foundation: API base path, ping endpoint, error handling | — (nothing) | **Implemented (M1-C)** |
+| `identity` | Map authenticated users to TeamBrain principals; resolve groups and external identities (Google, Atlassian, Slack, GitHub) | `shared` | Declared, empty |
+| `permissions` | ACL model, permission sync, the single authorization API used by every read path | `identity`, `shared` | Declared, empty |
+| `documents` | Canonical document and chunk model, object storage references, lifecycle | `shared` | Declared, empty |
+| `connectors` | Source integrations: sync content and permissions, track sync state | `documents`, `permissions`, `identity`, `shared` | Declared, empty |
+| `indexing` | Coordinate parsing/embedding via workers, write vector and full-text index entries | `documents`, `shared` | Declared, empty |
+| `search` | Hybrid retrieval with permission filtering, ranking, reranking | `permissions`, `documents`, `identity`, `shared`, `platform` | Declared, empty |
+| `answers` | Grounded answer generation with citations | `search`, `permissions`, `shared`, `platform` | Declared, empty |
+| `people` | People and expertise search from authorized signals | `permissions`, `identity`, `documents`, `shared`, `platform` | Declared, empty |
+| `agents` | Approved action catalogue, execution as the requesting user, approval flow | `permissions`, `identity`, `shared`, `platform` | Declared, empty |
+| `audit` | Append-only record of queries, results, answers, and actions | `shared` | Declared, empty |
+| `admin` | Admin-facing APIs: connector config, policies, sync health | `connectors`, `permissions`, `audit`, `identity`, `shared`, `platform` | Declared, empty |
 
-## Planned dependency rules
+"Declared, empty" means the package exists with a `package-info.java` declaring the
+module and its allowed dependencies, but has no classes yet.
+
+### Relation to other common names
+
+The M1-C brief suggested example names. They map onto the established plan like
+this, so the existing names were kept:
+
+| Suggested | Covered by |
+|-----------|------------|
+| identity | `identity` |
+| organization | `identity` (groups, org structure), `people` (expertise) |
+| knowledge | `documents` |
+| connectors | `connectors` |
+| ingestion | `connectors` (fetching) + `indexing` (parse/embed/index) |
+| search | `search` |
+| answer | `answers` |
+| governance | `permissions` (access), `audit` (record), `admin` (policy) |
+| common | `shared` (domain-neutral types) + `platform` (technical API foundation) |
+
+## Dependency rules
 
 - `permissions` is the **only** module that decides whether a principal can see a
-  document. `search`, `answers`, `people`, and `agents` must call it (directly or via
-  a query filter it provides); none of them implement their own access logic.
-- `answers` depends on `search` and never queries document storage directly, so it
-  can only see content that `search` has already authorized.
-- `connectors` publishes events (e.g. "document changed", "permissions changed");
-  it does not call `search` or `answers`.
+  document. `search`, `answers`, `people`, and `agents` must call it; none of them
+  implement their own access logic.
+- `answers` may **not** depend on `documents`. It can only see content that
+  `search` has already authorized.
+- `connectors` must not call `search` or `answers`; it publishes events instead.
 - No module depends on `admin`.
-- Cyclic module dependencies are not allowed (enforced by Spring Modulith tests).
+- `shared` and `platform` depend on nothing.
+- Cyclic module dependencies are not allowed.
+
+## How boundaries are enforced
+
+1. **Allowed dependencies are declared** in each module's `package-info.java`:
+
+   ```java
+   @ApplicationModule(displayName = "Answers",
+           allowedDependencies = {"search", "permissions", "shared", "platform"})
+   package com.teambrain.answers;
+   ```
+
+   `allowedDependencies = {}` means *no* dependencies are allowed (verified by a
+   test). Without the annotation a module could depend on anything, so every
+   module declares one.
+
+2. **Only the top-level package is a module's API.** Sub-packages (for example
+   `platform.internal`) are internal. Spring Modulith rejects any access to them
+   from another module. Classes are also package-private wherever possible, so the
+   Java compiler blocks most such access before Modulith even runs.
+
+3. **`ModularityTests`** (`apps/core/src/test/java/com/teambrain/`) runs
+   `ApplicationModules.of(TeamBrainApplication.class).verify()` on every
+   `make app-test` / `make app-build`. The build fails on:
+   - dependencies not listed in `allowedDependencies`;
+   - access to another module's internal packages;
+   - cycles between modules.
+
+   It also asserts that the expected set of modules is detected, so a module
+   disappearing through a package rename is caught.
+
+4. **`ModuleBoundaryEnforcementTests`** proves the verification really fails, using
+   deliberately broken fixtures in the `archfixtures` test package: internal access,
+   an undeclared dependency, a cycle, plus one valid structure as a control. A
+   misconfigured check that never fails would otherwise look exactly like a clean
+   architecture.
+
+5. **Generated documentation:** `ModularityTests` writes PlantUML component
+   diagrams and module canvases to `apps/core/build/spring-modulith-docs/` (not
+   committed).
+
+Run only the boundary checks with `make app-modules`.
 
 ## Planned Python workers
 

@@ -41,12 +41,30 @@ check them. Until then, follow these defaults:
 
 | Language   | Planned tool                     |
 |------------|----------------------------------|
-| Java       | Spotless with google-java-format or Palantir format (decided in the core milestone) |
+| Java       | Not yet configured (deferred from M1-C to keep the build minimal). Until then: 4-space indent, ~120 columns, match surrounding code. The compiler runs with `-Xlint:all -Werror` |
 | Python     | Ruff (lint + format)             |
 | TypeScript | Prettier + ESLint                |
 | Markdown   | Wrap prose around 85 columns; tables and links may exceed it |
 
 Do not reformat unrelated code in a change.
+
+## Building and running `apps/core`
+
+- Always use the Gradle wrapper (`apps/core/gradlew`) or the `make app-*` targets.
+  Never require a global Gradle install. JDK 25 must be installed.
+- `make app-build` must pass before you open a pull request. It compiles with
+  warnings as errors and runs all tests, including Spring Modulith verification.
+- New code goes into the module that owns it (see
+  [architecture/modules.md](architecture/modules.md)). Public module API goes in the
+  module's top-level package; everything else goes in sub-packages, package-private
+  where possible.
+- Adding a dependency between modules means editing `allowedDependencies` in the
+  module's `package-info.java`. That change gets explicit review; if it changes the
+  architecture, it also gets an ADR.
+- REST endpoints live under `/api/v1` and return RFC 9457 problem details on errors.
+  Never return exception messages or stack traces to callers.
+- Do not expose additional actuator endpoints without review.
+- Details: [apps/core/README.md](../apps/core/README.md).
 
 ## Tests
 

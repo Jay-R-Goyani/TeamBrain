@@ -1,0 +1,6 @@
+# Local development profile (the default when SPRING_PROFILES_ACTIVE is unset).
+# Only settings that differ from application.yaml belong here.
+
+logging:
+  level:
+    com.teambrain: DEBUG

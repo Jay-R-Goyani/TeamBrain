@@ -1,0 +1,52 @@
+# TeamBrain core: base configuration (applies to every profile).
+# Values written as ${ENV_VAR:default} can be overridden with environment variables.
+# Profile-specific files: application-<profile>.yaml.
+
+spring:
+  application:
+    name: teambrain-core
+  profiles:
+    # Used when SPRING_PROFILES_ACTIVE is not set. Deployed environments must set
+    # SPRING_PROFILES_ACTIVE explicitly.
+    default: local
+  web:
+    resources:
+      # API-only backend: no static files. Unknown paths get a clean 404
+      # "No endpoint ..." problem detail instead of "No static resource ...".
+      add-mappings: false
+  # Datasource, Redis, Kafka and object storage are NOT configured yet; they
+  # are added in the milestones that integrate them (see docs/project-progress.md).
+
+server:
+  port: ${SERVER_PORT:8080}
+  # Loopback only by default: there is no authentication yet (planned for M2),
+  # so the API must not be reachable from other machines.
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  error:
+    # Never leak internals through Spring Boot's fallback /error response.
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+    include-exception: false
+    whitelabel:
+      enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Only health. env, configprops, beans, heapdump, etc. stay unexposed.
+        include: health
+  endpoint:
+    health:
+      # Status only (UP/DOWN); no component names or details.
+      show-details: never
+      show-components: never
+      # /actuator/health/liveness and /actuator/health/readiness
+      probes:
+        enabled: true
+
+logging:
+  level:
+    root: INFO
+    com.teambrain: INFO
