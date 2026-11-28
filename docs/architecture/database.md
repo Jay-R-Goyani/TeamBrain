@@ -14,6 +14,7 @@ and run automatically when the core app starts (including `make seed` / `make in
 | V4 | `V4__connectors.sql` | `connector`, `connector_secret`, `sync_cursor` |
 | V5 | `V5__documents.sql` | `document`, `chunk` (empty in M1) |
 | V6 | `V6__document_connector_same_tenant.sql` | Makes `document.connector_id` a same-tenant reference (fix found in the M1 audit) |
+| V7 | `V7__source_identities_permissions_runs.sql` | M2: `source_identity`, `source_membership`, document `permission_state` / `acl_observed_at` / `last_seen_run`, connector `auth_state` / reconcile interval, reconcile cursor, `sync_run`, `webhook_event`, `oauth_state` |
 
 Rules:
 
@@ -95,7 +96,27 @@ One row per connector: opaque `cursor` (connector-defined), `status`
 | `connector_id` | connector that last wrote it (same tenant) |
 
 Indexes: live documents per tenant/source; GIN on `acl` (for permission filtering later);
-connector.
+connector; quarantined documents.
+
+### M2 tables and columns
+
+- `source_identity`: users and groups as each source knows them (unique per tenant, source, kind,
+  source id); email + `email_verified`, status, mapped `user_id` (same-tenant FK, at most one active
+  identity per user per source), `mapping_method` (`source_id`, `verified_email`, `manual`),
+  `mapping_locked`, `members_synced`, `last_seen_run`.
+- `source_membership`: group → member (user or group) per source; replaced per group on each sync.
+- `document.permission_state` (`complete`/`incomplete`) with a check constraint that an incomplete
+  document has an empty ACL; `permission_note`; `acl_observed_at` (ACL updates go by observation
+  time); `last_seen_run` (reconciliation sweeps).
+- `connector.auth_state` (`not_required`, `pending`, `authorized`, `reauthorization_required`),
+  `reconcile_interval_seconds`; `sync_cursor.reconcile_cursor`, `reconcile_run_id`,
+  `last_reconcile_at`, `last_reconcile_success_at`.
+- `sync_run`: run history (mode, trigger, status, start/finish, counters, error).
+- `webhook_event`: verified webhook deliveries (dedupe key per connector, type, hinted ids, processed
+  time). No payloads.
+- `oauth_state`: SHA-256 of pending OAuth states, expiry.
+
+See [identity-and-permissions.md](identity-and-permissions.md) for how they're used.
 
 ### `chunk`
 Prepared for the indexing milestone and **empty in M1**: `document_id` (same tenant),

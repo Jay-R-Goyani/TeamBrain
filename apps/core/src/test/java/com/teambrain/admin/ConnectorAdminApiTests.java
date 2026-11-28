@@ -2,12 +2,16 @@ package com.teambrain.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.teambrain.AdminTokens;
 import com.teambrain.IntegrationTest;
 import com.teambrain.connectors.ConnectorTestSupport;
 import com.teambrain.connectors.FakeConnectorFactory;
+import com.teambrain.connectors.spi.SyncCursor;
+import com.teambrain.connectors.spi.SyncPage;
 import com.teambrain.identity.Tenant;
 import com.teambrain.identity.Tenants;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,14 +21,18 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import tools.jackson.databind.json.JsonMapper;
 
 @IntegrationTest
 @AutoConfigureMockMvc
 @Import(ConnectorTestSupport.class)
 class ConnectorAdminApiTests {
+
+    static final RequestPostProcessor ADMIN = AdminTokens.admin();
 
     @Autowired
     MockMvcTester mvc;
@@ -38,6 +46,9 @@ class ConnectorAdminApiTests {
     @Autowired
     JsonMapper json;
 
+    @Autowired
+    JdbcClient jdbc;
+
     Tenant tenant;
 
     @BeforeEach
@@ -46,8 +57,8 @@ class ConnectorAdminApiTests {
     }
 
     MvcTestResult create(String body) {
-        return mvc.post().uri("/api/v1/admin/connectors").contentType(MediaType.APPLICATION_JSON).content(body)
-                .exchange();
+        return mvc.post().uri("/api/v1/admin/connectors").with(ADMIN).contentType(MediaType.APPLICATION_JSON)
+                .content(body).exchange();
     }
 
     @Test
@@ -104,24 +115,105 @@ class ConnectorAdminApiTests {
     void syncRunsInBackgroundAndStatusCanBePolled() {
         var created = create("{\"tenant\": \"%s\", \"type\": \"fake\", \"name\": \"s\"}".formatted(tenant.slug()));
         UUID id = UUID.fromString(json.readTree(created.getResponse().getContentAsByteArray()).get("id").asString());
-        fake.script(id).pages.add(new com.teambrain.connectors.spi.SyncPage(
-                java.util.List.of(ConnectorTestSupport.doc(tenant.slug(), "a", 1, "A")), java.util.List.of(),
-                com.teambrain.connectors.spi.SyncCursor.START, false));
+        fake.script(id).pages.add(new SyncPage(
+                List.of(ConnectorTestSupport.doc(tenant.slug(), "a", 1, "A")), List.of(),
+                SyncCursor.START, false));
 
-        assertThat(mvc.post().uri("/api/v1/admin/connectors/{id}/sync", id))
+        assertThat(mvc.post().uri("/api/v1/admin/connectors/{id}/sync", id).with(ADMIN))
                 .hasStatus(HttpStatus.ACCEPTED)
                 .bodyJson().extractingPath("$.status").asString().isEqualTo("started");
 
         Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
-                assertThat(mvc.get().uri("/api/v1/admin/connectors/{id}", id)).bodyJson()
+                assertThat(mvc.get().uri("/api/v1/admin/connectors/{id}", id).with(ADMIN)).bodyJson()
                         .extractingPath("$.sync.status").asString().isEqualTo("succeeded"));
-        assertThat(mvc.get().uri("/api/v1/admin/connectors?tenant={t}", tenant.slug())).hasStatusOk()
+        assertThat(mvc.get().uri("/api/v1/admin/connectors?tenant={t}", tenant.slug()).with(ADMIN)).hasStatusOk()
                 .bodyJson().extractingPath("$[0].sync.lastRun.created").asNumber().isEqualTo(1);
+    }
+
+    UUID createFake(String body) {
+        var created = create(body);
+        return UUID.fromString(json.readTree(created.getResponse().getContentAsByteArray()).get("id").asString());
+    }
+
+    @Test
+    void patchSecretsTestRunsAndReconcile() {
+        UUID id = createFake("{\"tenant\": \"%s\", \"type\": \"fake\", \"name\": \"p\"}".formatted(tenant.slug()));
+
+        var patched = mvc.patch().uri("/api/v1/admin/connectors/{id}", id).with(ADMIN).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\": false, \"syncIntervalSeconds\": 120}").exchange();
+        assertThat(patched).hasStatusOk()
+                .bodyJson().isLenientlyEqualTo("{\"enabled\": false, \"syncIntervalSeconds\": 120}");
+        assertThat(mvc.post().uri("/api/v1/admin/connectors/{id}/sync", id).with(ADMIN)).hasStatus(HttpStatus.CONFLICT);
+        mvc.patch().uri("/api/v1/admin/connectors/{id}", id).with(ADMIN).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\": true}").exchange();
+
+        var secrets = mvc.put().uri("/api/v1/admin/connectors/{id}/secrets", id).with(ADMIN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"apiToken\": \"very-secret-token\"}").exchange();
+        assertThat(secrets).hasStatusOk().bodyJson().extractingPath("$.secretNames").asArray().contains("apiToken");
+        assertThat(secrets).body().asString().doesNotContain("very-secret-token");
+        assertThat(mvc.put().uri("/api/v1/admin/connectors/{id}/secrets", id).with(ADMIN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"oauth.access_token\": \"x\"}"))
+                .hasStatus(HttpStatus.BAD_REQUEST);
+
+        assertThat(mvc.post().uri("/api/v1/admin/connectors/{id}/test", id).with(ADMIN)).hasStatusOk()
+                .bodyJson().extractingPath("$.ok").asBoolean().isTrue();
+
+        assertThat(mvc.post().uri("/api/v1/admin/connectors/{id}/reconcile", id).with(ADMIN))
+                .hasStatus(HttpStatus.ACCEPTED).bodyJson().extractingPath("$.mode").asString().isEqualTo("reconcile");
+        Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(mvc.get().uri("/api/v1/admin/connectors/{id}/runs", id).with(ADMIN)).hasStatusOk()
+                        .bodyJson().extractingPath("$[0].mode").asString().isEqualTo("reconcile"));
+    }
+
+    @Test
+    void deletingAConnectorTombstonesItsDocuments() {
+        UUID id = createFake("{\"tenant\": \"%s\", \"type\": \"fake\", \"name\": \"d\"}".formatted(tenant.slug()));
+        fake.script(id).pages.add(new SyncPage(List.of(ConnectorTestSupport.doc(tenant.slug(), "a", 1, "A")), List.of(),
+                SyncCursor.START, false));
+        mvc.post().uri("/api/v1/admin/connectors/{id}/sync", id).with(ADMIN).exchange();
+        Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(mvc.get().uri("/api/v1/admin/connectors/{id}", id).with(ADMIN)).bodyJson()
+                        .extractingPath("$.documents.live").asNumber().isEqualTo(1));
+
+        assertThat(mvc.delete().uri("/api/v1/admin/connectors/{id}", id).with(ADMIN)).hasStatusOk()
+                .bodyJson().extractingPath("$.deletedDocuments").asNumber().isEqualTo(1);
+        assertThat(mvc.get().uri("/api/v1/admin/connectors/{id}", id).with(ADMIN)).hasStatus(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void oauthIsRefusedForNonOAuthConnectorsAndBadState() {
+        UUID id = createFake("{\"tenant\": \"%s\", \"type\": \"fake\", \"name\": \"o\"}".formatted(tenant.slug()));
+        assertThat(mvc.post().uri("/api/v1/admin/connectors/{id}/authorize", id).with(ADMIN))
+                .hasStatus(HttpStatus.BAD_REQUEST);
+        // the callback needs no login, but a forged state gets nowhere
+        assertThat(mvc.get().uri("/api/v1/oauth/callback?state=forged&code=x")).hasStatus(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void webhookEndpointNeedsNoLoginButRefusesUnsupportedTypes() {
+        UUID id = createFake("{\"tenant\": \"%s\", \"type\": \"fake\", \"name\": \"w\"}".formatted(tenant.slug()));
+        assertThat(mvc.post().uri("/api/v1/webhooks/{id}", id).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .hasStatus(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void identitiesCanBeListedAndMappedByHand() {
+        var user = jdbc.sql("INSERT INTO app_user (tenant_id, email, display_name) VALUES (?, 'm@acme.in', 'M') RETURNING id")
+                .param(tenant.id()).query(UUID.class).single();
+        var identity = jdbc.sql("""
+                INSERT INTO source_identity (tenant_id, source, kind, source_id, email) VALUES (?, 'fake', 'user', 'X1', 'x@other.test')
+                RETURNING id""").param(tenant.id()).query(UUID.class).single();
+
+        assertThat(mvc.get().uri("/api/v1/admin/identities?tenant={t}&unmapped=true", tenant.slug()).with(ADMIN))
+                .hasStatusOk().bodyJson().extractingPath("$[0].sourceId").asString().isEqualTo("X1");
+        assertThat(mvc.put().uri("/api/v1/admin/identities/{id}/mapping", identity).with(ADMIN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\": \"" + user + "\"}"))
+                .hasStatusOk().bodyJson().isLenientlyEqualTo("{\"mappingMethod\": \"manual\", \"mappingLocked\": true}");
     }
 
     @Test
     void unknownConnectorIs404() {
-        assertThat(mvc.post().uri("/api/v1/admin/connectors/{id}/sync", UUID.randomUUID()))
+        assertThat(mvc.post().uri("/api/v1/admin/connectors/{id}/sync", UUID.randomUUID()).with(ADMIN))
                 .hasStatus(HttpStatus.NOT_FOUND)
                 .hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
     }

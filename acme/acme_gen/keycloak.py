@@ -64,6 +64,34 @@ class Keycloak:
     def partial_import(self, payload: dict) -> dict:
         return self._call("POST", "/partialImport", payload)
 
+    def ensure_admin_client(self, client_id: str, secret: str, role: str = "teambrain-admin") -> None:
+        """Service-account client whose tokens carry the admin role (for the core admin API)."""
+        try:
+            self._call("GET", f"/roles/{role}")
+        except KeycloakError as e:
+            if "HTTP 404" not in str(e):
+                raise
+            self._call("POST", "/roles", {"name": role, "description": "TeamBrain administrators"})
+        rep = {
+            "clientId": client_id,
+            "enabled": True,
+            "publicClient": False,
+            "serviceAccountsEnabled": True,
+            "standardFlowEnabled": False,
+            "directAccessGrantsEnabled": False,
+            "secret": secret,
+        }
+        found = self._call("GET", f"/clients?clientId={urllib.parse.quote(client_id)}")
+        if found:
+            self._call("PUT", f"/clients/{found[0]['id']}", {**found[0], **rep})
+            uuid = found[0]["id"]
+        else:
+            self._call("POST", "/clients", rep)
+            uuid = self._call("GET", f"/clients?clientId={urllib.parse.quote(client_id)}")[0]["id"]
+        account = self._call("GET", f"/clients/{uuid}/service-account-user")
+        role_rep = self._call("GET", f"/roles/{role}")
+        self._call("POST", f"/users/{account['id']}/role-mappings/realm", [role_rep])
+
     def users(self) -> list[dict]:
         return self._call("GET", "/users?briefRepresentation=true&max=10000")
 

@@ -25,12 +25,12 @@ class SchemaMigrationTests {
     void allMigrationsAppliedInOrder() {
         var applied = flyway.info().applied();
         assertThat(applied).extracting(m -> m.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5", "6");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7");
         assertThat(applied).allSatisfy(m -> assertThat(m.getState().isApplied()).isTrue());
         assertThat(flyway.info().pending()).isEmpty();
         assertThat(applied).extracting(MigrationInfo::getDescription)
                 .containsExactly("extensions", "identity", "event publication", "connectors", "documents",
-                        "document connector same tenant");
+                        "document connector same tenant", "source identities permissions runs");
     }
 
     @Test
@@ -150,6 +150,43 @@ class SchemaMigrationTests {
                 .query().singleRow();
         assertThat(row.get("connector_id")).isNull();
         assertThat(row.get("tenant_id")).isEqualTo(t);
+    }
+
+    @Test
+    void quarantinedDocumentMustHaveAnEmptyAcl() {
+        UUID t = tenant();
+        assertThatThrownBy(() -> jdbc.sql("""
+                INSERT INTO document (tenant_id, source, external_id, source_version, acl, object_key, content_hash,
+                    permission_state) VALUES (?, 's', 'q', 1, '["t:x:all"]', 'k', 'h', 'incomplete')
+                """).param(t).update()).isInstanceOf(DataIntegrityViolationException.class);
+        jdbc.sql("""
+                INSERT INTO document (tenant_id, source, external_id, source_version, acl, object_key, content_hash,
+                    permission_state) VALUES (?, 's', 'q', 1, '[]', 'k', 'h', 'incomplete')
+                """).param(t).update();
+    }
+
+    @Test
+    void oneSourceAccountPerUser() {
+        UUID t = tenant();
+        UUID u = user(t, "a@acme.in");
+        jdbc.sql("INSERT INTO source_identity (tenant_id, source, kind, source_id, user_id) VALUES (?, 'slack', 'user', 'U1', ?)")
+                .params(t, u).update();
+        assertThatThrownBy(() -> jdbc.sql(
+                "INSERT INTO source_identity (tenant_id, source, kind, source_id, user_id) VALUES (?, 'slack', 'user', 'U2', ?)")
+                .params(t, u).update()).isInstanceOf(DataIntegrityViolationException.class);
+        // a different source is fine
+        jdbc.sql("INSERT INTO source_identity (tenant_id, source, kind, source_id, user_id) VALUES (?, 'jira', 'user', 'x', ?)")
+                .params(t, u).update();
+    }
+
+    @Test
+    void identityCannotMapToAnotherTenantsUser() {
+        UUID a = tenant();
+        UUID b = tenant();
+        UUID userInB = user(b, "b@acme.in");
+        assertThatThrownBy(() -> jdbc.sql(
+                "INSERT INTO source_identity (tenant_id, source, kind, source_id, user_id) VALUES (?, 'slack', 'user', 'U1', ?)")
+                .params(a, userInB).update()).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test

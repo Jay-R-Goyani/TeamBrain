@@ -3,7 +3,7 @@ package com.teambrain.connectors.acme;
 import com.teambrain.connectors.spi.Connector;
 import com.teambrain.connectors.spi.ConnectorDefinition;
 import com.teambrain.connectors.spi.ConnectorFactory;
-import com.teambrain.connectors.spi.SecretResolver;
+import com.teambrain.connectors.spi.Credentials;
 import java.nio.file.Path;
 import java.util.Map;
 import org.springframework.stereotype.Component;
@@ -44,7 +44,7 @@ class AcmeConnectorFactory implements ConnectorFactory {
     }
 
     @Override
-    public Connector create(ConnectorDefinition definition, SecretResolver secrets) {
+    public Connector create(ConnectorDefinition definition, Credentials credentials) {
         return new AcmeConnector(Path.of(definition.requireString("path")), definition.intOr("pageSize", 200),
                 json);
     }

@@ -26,7 +26,7 @@ define not_implemented
 endef
 
 .PHONY: help up down seed ingest test eval require-env acme-venv acme-generate acme-test acme-verify \
-        handbook-clone handbook-update \
+        handbook-clone handbook-update admin-token connectors-test connectors-check test-live-connectors \
         infra-up infra-down infra-ps infra-logs infra-check infra-config infra-reset \
         app-build app-test app-modules app-run app-check
 
@@ -118,6 +118,20 @@ handbook-update: ## Pull the latest handbook changes into the local clone
 
 ingest: require-env ## Register the Acme (+ handbook, if cloned) connectors and sync them once
 	$(call APP_TASK,--teambrain.task=ingest --teambrain.handbook.repo-path=$(HANDBOOK_DIR))
+
+# Connectors
+
+admin-token: require-env ## Print an admin API token from Keycloak (client teambrain-admin-cli)
+	@./apps/core/scripts/admin-token.sh
+
+connectors-test: ## Run the connector tests (fake Google/Atlassian/Slack APIs, no network)
+	$(GRADLE) test --tests 'com.teambrain.connectors.*' --tests 'com.teambrain.admin.*' --tests 'com.teambrain.identity.*'
+
+connectors-check: require-env ## Check every connector of the running app: authorized, last sync OK
+	@./apps/core/scripts/connectors-check.sh
+
+test-live-connectors: ## Opt-in tests against real accounts (set TB_LIVE_* vars; see docs/connectors/README.md)
+	$(GRADLE) liveTest
 
 test: app-test acme-test ## Run all tests (Java + Python)
 

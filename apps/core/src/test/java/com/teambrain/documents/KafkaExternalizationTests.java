@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.teambrain.IntegrationTest;
 import com.teambrain.TestInfrastructure;
 import com.teambrain.connectors.ConnectorTestSupport;
+import com.teambrain.identity.Tenant;
 import com.teambrain.identity.Tenants;
 import com.teambrain.permissions.Acl;
 import java.nio.charset.StandardCharsets;
@@ -79,7 +80,7 @@ class KafkaExternalizationTests {
                 """).param("%" + tenant.id() + "%").query(Long.class).single() == 0);
     }
 
-    private DocumentWrite write(com.teambrain.identity.Tenant tenant, long version, String text) {
+    private DocumentWrite write(Tenant tenant, long version, String text) {
         return new DocumentWrite(tenant.id(), tenant.slug(), null, "kafka-test", "doc-1", version, "T", null, null,
                 null, Map.of(), Acl.tenantWide(tenant.slug()), text.getBytes(StandardCharsets.UTF_8), null);
     }

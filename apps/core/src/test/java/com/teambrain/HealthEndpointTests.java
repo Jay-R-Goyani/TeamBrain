@@ -42,6 +42,8 @@ class HealthEndpointTests {
     @ValueSource(strings = {"env", "configprops", "beans", "heapdump", "threaddump",
             "loggers", "mappings", "info", "metrics", "shutdown"})
     void otherActuatorEndpointsAreHidden(String endpoint) {
-        assertThat(mvc.get().uri("/actuator/" + endpoint)).hasStatus(HttpStatus.NOT_FOUND);
+        // even an authenticated admin gets 404: they're not exposed at all
+        assertThat(mvc.get().uri("/actuator/" + endpoint).with(AdminTokens.admin())).hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(mvc.get().uri("/actuator/" + endpoint)).hasStatus(HttpStatus.UNAUTHORIZED);
     }
 }

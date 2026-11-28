@@ -110,6 +110,28 @@ Concepts:
 Decisions: [ADR 0002](../adr/0002-connector-sync-model.md) (sync model, JDBC over JPA,
 advisory locks over ShedLock).
 
+## M2: real connectors (2026-11-28)
+
+- **OAuth 2.0 / delegated access**: the user grants the app a scoped, revocable token; the app never
+  sees a password. Authorization code + refresh token; `state` stops CSRF (stored hashed, single use).
+- **Least privilege** differs per API: Drive needs `drive.readonly` to see both content and sharing;
+  Jira security levels need an admin-level scope, so without it we quarantine instead of guessing.
+- **Incremental sync**: change tokens (Drive), `updated`/`lastmodified` windows with a look-back
+  (Jira/Confluence dates are minute precision in the user's time zone), history `oldest` (Slack).
+- **Webhooks are hints**: verify (HMAC, replay window), dedupe, store ids, re-read the source.
+- **Reconciliation**: the only way to see what disappeared; mark everything seen in a run, sweep the
+  rest, and never sweep after a failed pass.
+- **Rate limits**: honour Retry-After, jitter the rest, retry one page instead of the run.
+- **Identity mapping**: by stable id or a *verified* email only; never by name; lock manual choices.
+- **ACLs and inheritance**: an OR-only ACL can't express "space AND restriction"; expanding groups and
+  intersecting is safe because anything unknown can only shrink the result.
+- **Permission changes without new versions**: track the ACL by observation time.
+- **Tombstones and idempotency**: unknown-version deletions apply on top of what's stored.
+- **Testing what can't be called**: fake APIs built from the vendors' OpenAPI specs, plus mutation
+  testing to prove the permission tests actually fail when the rules break.
+
+Decision: [ADR 0003](../adr/0003-source-permissions-and-admin-auth.md).
+
 ## Notes
 
 _Add personal notes, links, and takeaways here._

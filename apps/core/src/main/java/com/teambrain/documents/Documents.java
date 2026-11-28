@@ -8,19 +8,18 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Stores documents from connectors.
- *
- * <p>Every write is version-guarded: a version that isn't strictly newer than the stored one
- * is ignored, so replays and out-of-order pages can't roll a document back. Content goes to
- * object storage under a version-specific key before the row is updated, and
- * {@link DocumentChanged} is published in the same transaction as the row change (outbox).
+ * Stores documents from connectors. Content only moves forward (strictly newer version); the ACL
+ * moves forward by observation time, since some sources change access without a new version.
+ * DocumentChanged is published in the row's transaction (outbox).
  */
 @Service
 public class Documents {
@@ -43,11 +42,13 @@ public class Documents {
     public WriteOutcome upsert(DocumentWrite doc) {
         doc.acl().requireTenant(doc.tenantSlug());
         String hash = sha256(doc.content());
+        Instant observed = doc.aclObservedAt() != null ? doc.aclObservedAt() : clock.instant();
 
         // cheap pre-check so unchanged documents don't get re-uploaded
         StoredState before = repository.find(doc.tenantId(), doc.source(), doc.externalId(), false);
         if (before != null && doc.version() <= before.version()) {
-            return WriteOutcome.STALE;
+            return before.permissionsDifferFrom(doc) && before.observedBefore(observed)
+                    ? updatePermissions(doc, observed) : WriteOutcome.STALE;
         }
         if (before != null && before.sameAs(doc, hash)) {
             return tx.execute(s -> repository.bumpVersion(before.id(), doc.version(), doc.sourceUpdatedAt())
@@ -57,17 +58,17 @@ public class Documents {
         String key = objectKey(doc.tenantId(), doc.source(), doc.externalId(), doc.version());
         objects.put(key, doc.content(), doc.contentType(), hash);
 
-        WriteOutcome outcome = apply(doc, hash, key);
+        WriteOutcome outcome = apply(doc, hash, key, observed);
         // null: another writer inserted the row between our read and our insert. The row exists
         // now, so a second attempt takes the normal locked compare-and-update path.
-        return outcome != null ? outcome : apply(doc, hash, key);
+        return outcome != null ? outcome : apply(doc, hash, key, observed);
     }
 
-    private WriteOutcome apply(DocumentWrite doc, String hash, String key) {
+    private WriteOutcome apply(DocumentWrite doc, String hash, String key, Instant observed) {
         return tx.execute(s -> {
             StoredState current = repository.find(doc.tenantId(), doc.source(), doc.externalId(), true);
             if (current == null) {
-                UUID id = repository.insert(doc, hash, key);
+                UUID id = repository.insert(doc, hash, key, observed);
                 if (id == null) {
                     return null;
                 }
@@ -82,10 +83,24 @@ public class Documents {
                 repository.bumpVersion(current.id(), doc.version(), doc.sourceUpdatedAt());
                 return WriteOutcome.UNCHANGED;
             }
-            repository.update(current.id(), doc, hash, key);
+            repository.update(current.id(), doc, hash, key, observed);
             publish(doc.tenantId(), current.id(), doc.connectorId(), doc.source(), doc.externalId(), doc.version(),
                     DocumentChanged.ChangeType.UPDATED);
             return WriteOutcome.UPDATED;
+        });
+    }
+
+    private WriteOutcome updatePermissions(DocumentWrite doc, Instant observed) {
+        return tx.execute(s -> {
+            StoredState current = repository.find(doc.tenantId(), doc.source(), doc.externalId(), true);
+            if (current == null || current.deleted() || !current.permissionsDifferFrom(doc)
+                    || !current.observedBefore(observed)) {
+                return WriteOutcome.STALE;
+            }
+            repository.updatePermissions(current.id(), doc, observed);
+            publish(doc.tenantId(), current.id(), doc.connectorId(), doc.source(), doc.externalId(), current.version(),
+                    DocumentChanged.ChangeType.PERMISSIONS);
+            return WriteOutcome.PERMISSIONS_UPDATED;
         });
     }
 
@@ -94,21 +109,47 @@ public class Documents {
             StoredState current = repository.find(deletion.tenantId(), deletion.source(), deletion.externalId(), true);
             if (current == null) {
                 // remember the deletion so an older "create" arriving later can't resurrect it
-                repository.insertTombstone(deletion);
+                repository.insertTombstone(deletion, Math.max(deletion.version(), 0));
                 return WriteOutcome.UNCHANGED;
             }
-            if (deletion.version() <= current.version()) {
+            // unknown version (source didn't say): the deletion is newer than whatever we have
+            long version = deletion.version() < 0 ? current.version() + 1 : deletion.version();
+            if (version <= current.version()) {
                 return WriteOutcome.STALE;
             }
             if (current.deleted()) {
-                repository.bumpVersion(current.id(), deletion.version(), null);
+                repository.bumpVersion(current.id(), version, null);
                 return WriteOutcome.UNCHANGED;
             }
-            repository.markDeleted(current.id(), deletion.version(), deletion.connectorId());
+            repository.markDeleted(current.id(), version, deletion.connectorId());
             publish(deletion.tenantId(), current.id(), deletion.connectorId(), deletion.source(),
-                    deletion.externalId(), deletion.version(), DocumentChanged.ChangeType.DELETED);
+                    deletion.externalId(), version, DocumentChanged.ChangeType.DELETED);
             return WriteOutcome.DELETED;
         });
+    }
+
+
+    public void markSeen(UUID tenantId, String source, List<String> externalIds, UUID runId) {
+        if (!externalIds.isEmpty()) {
+            repository.markSeen(tenantId, source, externalIds, runId);
+        }
+    }
+
+    /** Deletes live documents in the scope that run {@code runId} didn't see; returns the count. */
+    public int sweep(UUID tenantId, String source, UUID connectorId, UUID runId, String externalIdPrefix,
+            Instant notBefore) {
+        int deleted = 0;
+        for (String externalId : repository.unseen(tenantId, source, runId, externalIdPrefix, notBefore)) {
+            if (delete(new DocumentDeletion(tenantId, connectorId, source, externalId, -1)) == WriteOutcome.DELETED) {
+                deleted++;
+            }
+        }
+        return deleted;
+    }
+
+    /** Deletes every live document of a source (used when a connector is removed). */
+    public int deleteAll(UUID tenantId, String source, UUID connectorId) {
+        return sweep(tenantId, source, connectorId, new UUID(0, 0), "", null);
     }
 
     /** {tenant}/{source}/{url-encoded external id}/{version} */

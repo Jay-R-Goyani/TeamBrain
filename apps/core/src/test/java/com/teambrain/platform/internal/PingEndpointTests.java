@@ -2,6 +2,7 @@ package com.teambrain.platform.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.teambrain.AdminTokens;
 import com.teambrain.IntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,8 +42,20 @@ class PingEndpointTests {
     }
 
     @Test
+    void anonymousRequestsToOtherPathsAreRejected() {
+        assertThat(mvc.get().uri("/api/v1/does-not-exist")).hasStatus(HttpStatus.UNAUTHORIZED);
+        assertThat(mvc.get().uri("/api/v1/admin/connectors?tenant=acme")).hasStatus(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void adminApiNeedsTheAdminRole() {
+        assertThat(mvc.get().uri("/api/v1/admin/connectors?tenant=acme").with(AdminTokens.user()))
+                .hasStatus(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
     void unknownPathIs404() {
-        var result = mvc.get().uri("/api/v1/does-not-exist").exchange();
+        var result = mvc.get().uri("/api/v1/does-not-exist").with(AdminTokens.user()).exchange();
 
         assertThat(result)
                 .hasStatus(HttpStatus.NOT_FOUND)

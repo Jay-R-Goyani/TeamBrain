@@ -33,9 +33,10 @@ expect "ping"                         GET  /api/v1/ping               200 '"stat
 expect "health"                       GET  /actuator/health           200 '"status":"UP"'
 expect "liveness"                     GET  /actuator/health/liveness  200 '"status":"UP"'
 expect "readiness"                    GET  /actuator/health/readiness 200 '"status":"UP"'
-expect "unknown path gives 404"       GET  /api/v1/does-not-exist     404 '"title":"Not Found"'
 expect "wrong method gives 405"       POST /api/v1/ping               405 '"title":"Method Not Allowed"'
-expect "/actuator/env is not exposed" GET  /actuator/env              404 '"status":404'
+expect "anonymous API call is refused" GET /api/v1/does-not-exist     401 ''
+expect "admin API needs a token"      GET  "/api/v1/admin/connectors?tenant=acme" 401 ''
+expect "/actuator/env is not open"    GET  /actuator/env              401 ''
 
 if curl -s -m 5 "$url/actuator/health" | grep -q '"components"'; then
   printf '  [FAIL] health exposes component details\n'

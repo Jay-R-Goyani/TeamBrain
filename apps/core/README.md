@@ -3,12 +3,11 @@
 The TeamBrain backend: a Spring Boot **modular monolith** with module boundaries enforced by
 Spring Modulith ([ADR 0001](../../docs/adr/0001-modular-monolith.md)).
 
-> **Status: end of Milestone 1.** Implemented: Flyway schema, identity import, connector
-> framework (cursor sync, version guard, S3 content, Kafka events via outbox, scheduler with
-> cross-instance locking), the Acme and GitLab handbook connectors, and a minimal admin API.
-> **Not implemented yet:** authentication/authorization (M2), permission-filtered reads,
-> search, answers. The admin API is unauthenticated, which is why the app only listens on
-> 127.0.0.1.
+> **Status: end of Milestone 2.** Flyway schema; identity import and source identities; connector
+> framework (incremental + reconcile, version guard, permission sync with quarantine, S3 content,
+> Kafka events via outbox, scheduler with cross-instance locking, OAuth, webhooks); connectors for
+> Acme, GitLab handbook, Google Drive, Confluence, Jira and Slack; admin API behind Keycloak
+> (`teambrain-admin`). **Not implemented yet:** permission-filtered reads, search, answers (M3+).
 
 ## Versions
 
@@ -48,6 +47,8 @@ From the repository root:
 | `make app-modules` | Only the Spring Modulith boundary tests; diagrams → `build/spring-modulith-docs/` |
 | `make app-run` | Run on `http://127.0.0.1:8080` against the local stack (`make infra-up` first) |
 | `make app-check` | Smoke-test the running app |
+| `make connectors-test` | Connector tests only (fake source APIs) |
+| `make test-live-connectors` | Opt-in tests against real accounts |
 | `make seed` | Generate Acme data, import users/groups (runs migrations), sync Keycloak, verify |
 | `make ingest` | Register + sync the Acme and handbook connectors once, then exit |
 
@@ -73,6 +74,9 @@ Tests ignore `.env` (`TEAMBRAIN_ENV_FILE=none`) and use Testcontainers instead.
 | `teambrain.connectors.page-retries` / `retry-backoff` | 3 / PT2S | |
 | `teambrain.acme.data-dir` ← `ACME_DATA_DIR` | `../../acme/generated/acme-retail` | used by `ingest` |
 | `teambrain.handbook.repo-path` ← `HANDBOOK_REPO_PATH` | `../../.data/gitlab-handbook` | used by `ingest` |
+| `spring.security.oauth2.resourceserver.jwt.issuer-uri` ← `KEYCLOAK_ISSUER` | `http://localhost:18080/realms/teambrain` | admin API tokens |
+| `teambrain.connectors.endpoints.*` | real Google/Atlassian/Slack URLs | tests point these at fakes |
+| `TEAMBRAIN_OAUTH_REDIRECT_URI` | `http://localhost:8080/api/v1/oauth/callback` | must match the OAuth apps |
 | `SPRING_PROFILES_ACTIVE` | `local` | `local` only raises `com.teambrain` logging to DEBUG |
 
 ## Endpoints
@@ -81,9 +85,14 @@ Tests ignore `.env` (`TEAMBRAIN_ENV_FILE=none`) and use Testcontainers instead.
 |---------------|-|
 | `GET /api/v1/ping` | Foundation/verification endpoint |
 | `GET /actuator/health`, `/liveness`, `/readiness` | Status only, no details |
-| `POST /api/v1/admin/connectors` | Register a connector (dev only, unauthenticated) |
-| `GET /api/v1/admin/connectors?tenant=…`, `GET …/{id}` | Connectors with sync status |
-| `POST /api/v1/admin/connectors/{id}/sync` | Start a sync (202; 409 if running/disabled) |
+| `/api/v1/admin/connectors/**` | Connector admin (create, patch, secrets, test, authorize, sync, reconcile, runs, delete); needs a token with role `teambrain-admin` |
+| `/api/v1/admin/identities/**` | Source identities and manual mapping (same role) |
+| `GET /api/v1/oauth/callback` | OAuth redirect target (verified by single-use state) |
+| `POST /api/v1/webhooks/{connectorId}` | Slack / Jira / Confluence webhooks (verified by signature) |
+
+Anything else needs an authenticated token. JWTs are validated against
+`KEYCLOAK_ISSUER` (default `http://localhost:18080/realms/teambrain`); realm roles come from
+`realm_access.roles`.
 
 Only `health` is exposed under `/actuator`. Errors are RFC 9457 problem details; unexpected
 errors return a generic 500 with an `errorId`, never the exception text. Full admin API

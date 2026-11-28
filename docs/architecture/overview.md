@@ -1,10 +1,10 @@
 # Architecture Overview
 
-> **Implementation status (end of M1):** the ingestion write path below is implemented
-> for two sources (synthetic Acme Retail data and the GitLab handbook): content + ACL are
-> stored, raw content goes to SeaweedFS, and `DocumentChanged` events reach Kafka through an
-> outbox. Keycloak holds the Acme users and groups. Not implemented: parsing/embedding workers,
-> the query path, authentication and permission enforcement on reads (M2+). The document describes the target architecture. Each section is labelled **Planned** or
+> **Implementation status (end of M2):** the ingestion write path below is implemented for six
+> sources (Acme Retail, GitLab handbook, Google Drive, Confluence, Jira, Slack), including source
+> permissions, identities, deletions, webhooks and reconciliation. Keycloak holds the Acme users
+> and issues admin API tokens. Not implemented: parsing/embedding workers, the query path and
+> permission enforcement on reads (M3+). The document describes the target architecture. Each section is labelled **Planned** or
 > **Implemented**; as milestones land, labels are updated and the
 > [project progress tracker](../project-progress.md) records what was verified.
 

@@ -7,12 +7,11 @@ actions from one place: a web app, Slack, or any MCP-compatible client.
 
 It is similar in concept to Glean, Microsoft 365 Copilot, and Atlassian Rovo.
 
-> **Status: Milestone 1 complete (with documented warnings).** The local stack runs
-> (Postgres/pgvector, Redis, Kafka, SeaweedFS, Keycloak); the core app has its schema,
-> a connector framework, and two working connectors (synthetic Acme Retail data and the
-> public GitLab handbook) that store documents **with their ACLs**, raw content in object
-> storage, and change events in Kafka. **Not built yet:** login, permission-filtered
-> reads, search, answers (M2+). See [docs/project-progress.md](docs/project-progress.md).
+> **Status: Milestone 2 complete (with warnings).** Real connectors for Google Drive, Confluence,
+> Jira and Slack sync content **with the source's permissions** (fail-closed when they can't be
+> read), source users/groups and memberships, deletions, webhooks and reconciliation, behind a
+> Keycloak-protected admin API. Live accounts haven't been connected in this environment, and
+> search/answers (M3+) don't exist yet. See [docs/project-progress.md](docs/project-progress.md).
 
 ---
 
@@ -80,8 +79,9 @@ deployed Python workers and, later, separate Slack and MCP applications.
                      SeaweedFS (raw / parsed objects)
 ```
 
-Implemented in M1: core (identity, documents, connectors, admin modules), PostgreSQL,
-Kafka, SeaweedFS, Keycloak (users/groups only, no login yet). Redis runs but is unused.
+Implemented so far: core (identity, documents, connectors, admin modules) with six connectors,
+PostgreSQL, Kafka, SeaweedFS, and Keycloak (Acme users/groups; admin API tokens). Redis runs but
+is unused.
 Everything else in the diagram is planned. Details:
 
 - [docs/architecture/overview.md](docs/architecture/overview.md) — components and data flow
@@ -90,6 +90,8 @@ Everything else in the diagram is planned. Details:
 - [docs/architecture/connectors.md](docs/architecture/connectors.md) — connector SPI, sync, events, locking
 - [docs/adr/0001-modular-monolith.md](docs/adr/0001-modular-monolith.md) — why a modular monolith
 - [docs/adr/0002-connector-sync-model.md](docs/adr/0002-connector-sync-model.md) — how syncing, versions and ACLs work
+- [docs/architecture/identity-and-permissions.md](docs/architecture/identity-and-permissions.md) — source identities, ACL principals, fail-closed rules
+- [docs/connectors/](docs/connectors/README.md) — setup guides for Google Drive, Confluence, Jira, Slack
 
 ## Technology stack
 
@@ -171,8 +173,12 @@ make seed                 # generate Acme Retail, run DB migrations, load users/
 make handbook-clone       # optional: local copy of the public GitLab handbook (~150 MB)
 make ingest               # register the Acme (+ handbook) connectors and sync them once
 make test                 # all Java + Python tests (Java tests start their own containers)
-make app-run              # optional: run the API on 127.0.0.1:8080; scheduler re-syncs every 5 min
+make app-run              # optional: run the API on 127.0.0.1:8080; scheduler re-syncs connectors
+TOKEN=$(make -s admin-token)   # Keycloak token for the admin API (see docs/connectors/README.md)
 ```
+
+Connecting Google Drive, Confluence, Jira or Slack needs your own account/app credentials:
+[docs/connectors](docs/connectors/README.md).
 
 | Service | Host address | Notes |
 |---------|--------------|-------|
@@ -206,6 +212,10 @@ Run `make help` to list targets. Current state:
 | `make app-build`, `app-test`, `app-modules` | Build / test the core app |
 | `make app-run`, `app-check` | Run the core app / smoke-test it |
 | `make acme-test` | Generator lint + tests |
+| `make admin-token` | Print a Keycloak token for the admin API |
+| `make connectors-test` | Connector tests (fake Google/Atlassian/Slack APIs) |
+| `make connectors-check` | PASS/FAIL per connector of the running app |
+| `make test-live-connectors` | Opt-in tests against real accounts (`TB_LIVE_*` variables) |
 | `make test` | All tests (Java + Python) |
 | `make eval` | Not implemented (fails with a message) |
 
@@ -232,7 +242,8 @@ commit, testing, and AI-assistant conventions.
 - **M1-B — Local Docker infrastructure:** done.
 - **M1-C — Core application foundation and module boundaries:** done.
 - **M1-D…J — Schema, Acme data, Keycloak, connector framework, Acme + handbook connectors, CI:** done.
-- **Milestone 1:** complete with documented warnings (security limitations are listed in the tracker).
-- M2–M8: not started.
+- **Milestone 1:** complete with documented warnings.
+- **Milestone 2 — real connectors:** complete with warnings (see the tracker).
+- M3–M8: not started.
 
 Full tracker: [docs/project-progress.md](docs/project-progress.md).

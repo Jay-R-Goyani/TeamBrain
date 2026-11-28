@@ -10,7 +10,14 @@ import java.util.regex.Pattern;
  *   t:&lt;tenant&gt;:all          everyone in the tenant
  *   g:&lt;tenant&gt;:&lt;group-key&gt;  members of a group, including members of its subgroups
  *   u:&lt;tenant&gt;:&lt;email&gt;      a single user, by (lower-case) email
+ *   i:&lt;tenant&gt;:&lt;source&gt;:&lt;id&gt;  a user as a source knows them (e.g. a Slack or Atlassian account)
+ *   s:&lt;tenant&gt;:&lt;source&gt;:&lt;id&gt;  a group as a source knows it (Google group, Confluence group,
+ *                           Slack channel members, ...)
  * </pre>
+ *
+ * {@code i:} and {@code s:} principals refer to rows in {@code source_identity}; whether they
+ * map to a TeamBrain user (and which groups contain whom) is resolved at read time, so an
+ * identity mapping change never requires rewriting documents. Unresolvable ones grant nothing.
  *
  * Group expansion is deliberately not done here; ACLs store the group itself so membership
  * changes don't require rewriting every document.
@@ -18,7 +25,7 @@ import java.util.regex.Pattern;
 public record Principal(Kind kind, String tenant, String value) {
 
     public enum Kind {
-        TENANT("t"), GROUP("g"), USER("u");
+        TENANT("t"), GROUP("g"), USER("u"), SOURCE_USER("i"), SOURCE_GROUP("s");
 
         final String prefix;
 
@@ -30,6 +37,8 @@ public record Principal(Kind kind, String tenant, String value) {
     private static final Pattern TENANT = Pattern.compile("[a-z0-9][a-z0-9-]{1,62}");
     private static final Pattern GROUP = Pattern.compile("[a-z0-9][a-z0-9._-]*");
     private static final Pattern EMAIL = Pattern.compile("[^@\\s:]+@[^@\\s:]+");
+    // <source>:<id>; the id is whatever the source uses (case kept), no whitespace
+    private static final Pattern SOURCE_REF = Pattern.compile("[a-z][a-z0-9-]*:\\S+");
 
     public Principal {
         if (!TENANT.matcher(tenant).matches()) {
@@ -44,6 +53,11 @@ public record Principal(Kind kind, String tenant, String value) {
             case GROUP -> {
                 if (!GROUP.matcher(value).matches()) {
                     throw new IllegalArgumentException("bad group key in principal: " + value);
+                }
+            }
+            case SOURCE_USER, SOURCE_GROUP -> {
+                if (!SOURCE_REF.matcher(value).matches()) {
+                    throw new IllegalArgumentException("source principal must be <source>:<id>: " + value);
                 }
             }
             case USER -> {
@@ -64,6 +78,14 @@ public record Principal(Kind kind, String tenant, String value) {
 
     public static Principal user(String tenant, String email) {
         return new Principal(Kind.USER, tenant, email.toLowerCase(Locale.ROOT));
+    }
+
+    public static Principal sourceUser(String tenant, String source, String id) {
+        return new Principal(Kind.SOURCE_USER, tenant, source + ":" + id);
+    }
+
+    public static Principal sourceGroup(String tenant, String source, String id) {
+        return new Principal(Kind.SOURCE_GROUP, tenant, source + ":" + id);
     }
 
     public static Principal parse(String s) {

@@ -14,18 +14,18 @@ sub-package of `com.teambrain` is a module.
 | Module | Responsibility | May depend on | Status |
 |--------|----------------|---------------|--------|
 | `shared` | Small, dependency-free shared types (ids, time, errors). Kept deliberately thin | — (nothing) | `Clock` bean |
-| `platform` | Technical API foundation: API base path, ping endpoint, error handling | — (nothing) | **Implemented (M1-C)** |
-| `identity` | Map authenticated users to TeamBrain principals; resolve groups and external identities (Google, Atlassian, Slack, GitHub) | `shared` | **M1:** tenants, idempotent users/groups/memberships import |
+| `platform` | Technical API foundation: API base path, ping endpoint, error handling, HTTP security | — (nothing) | **Implemented (M1-C, security M2)** |
+| `identity` | Map authenticated users to TeamBrain principals; resolve groups and external identities (Google, Atlassian, Slack, GitHub) | `shared` | **M1–M2:** tenants, users/groups import; source identities, memberships and mapping |
 | `permissions` | ACL model, permission sync, the single authorization API used by every read path | `identity`, `shared` | **M1:** `Acl`/`Principal` model only; no enforcement yet |
 | `documents` | Canonical document and chunk model, object storage, lifecycle | `permissions`, `shared` | **M1:** version-guarded store, S3 content, `DocumentChanged` → Kafka |
-| `connectors` | Source integrations: sync content and permissions, track sync state | `documents`, `permissions`, `identity`, `shared` | **M1:** SPI, sync engine, scheduler, locks, secrets, Acme + handbook connectors |
+| `connectors` | Source integrations: sync content and permissions, track sync state | `documents`, `permissions`, `identity`, `shared` | **M1–M2:** SPI (named interface `spi`), engine (incremental/reconcile, sweeps), OAuth, webhooks, scheduler, locks, secrets; Acme, handbook, Google Drive, Confluence, Jira, Slack |
 | `indexing` | Coordinate parsing/embedding via workers, write vector and full-text index entries | `documents`, `shared` | Declared, empty |
 | `search` | Hybrid retrieval with permission filtering, ranking, reranking | `permissions`, `documents`, `identity`, `shared`, `platform` | Declared, empty |
 | `answers` | Grounded answer generation with citations | `search`, `permissions`, `shared`, `platform` | Declared, empty |
 | `people` | People and expertise search from authorized signals | `permissions`, `identity`, `documents`, `shared`, `platform` | Declared, empty |
 | `agents` | Approved action catalogue, execution as the requesting user, approval flow | `permissions`, `identity`, `shared`, `platform` | Declared, empty |
 | `audit` | Append-only record of queries, results, answers, and actions | `shared` | Declared, empty |
-| `admin` | Admin-facing APIs: connector config, policies, sync health | `connectors`, `permissions`, `audit`, `identity`, `shared`, `platform` | **M1:** connector admin API (unauthenticated, dev only); `seed`/`ingest` tasks |
+| `admin` | Admin-facing APIs: connector config, policies, sync health | `connectors`, `connectors::spi`, `permissions`, `audit`, `identity`, `shared`, `platform` | **M1–M2:** connector + identity admin API (Keycloak `teambrain-admin`), OAuth callback, webhook endpoint; `seed`/`ingest` tasks |
 
 "Declared, empty" means the package exists with a `package-info.java` declaring the
 module and its allowed dependencies, but has no classes yet. `documents` gained

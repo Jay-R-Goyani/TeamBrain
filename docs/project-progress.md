@@ -1,7 +1,7 @@
 # Project Progress
 
-- **Current milestone:** M1 — Foundation (**complete with warnings**)
-- **Current stage:** M1-J done. Next: M2 (not started)
+- **Current milestone:** M2 — Real connectors (**complete with warnings**)
+- **Current stage:** M2 done. Next: M3 (not started)
 - **Last updated:** 2026-11-28
 
 Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
@@ -14,7 +14,7 @@ Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
 | # | Milestone | Scope (summary) | Status |
 |---|-----------|-----------------|--------|
 | M1 | Foundation | Repository, infrastructure, core app, schema, Acme data, Keycloak, connectors, CI | DONE (with warnings) |
-| M2 | Identity and permission model | Keycloak integration, principals, ACL model, authorization API | NOT STARTED |
+| M2 | Real connectors | Google Drive, Confluence, Jira, Slack; source identities, permission sync, webhooks, reconciliation, OAuth, admin auth | DONE (with warnings) |
 | M3 | Ingestion and connectors | Acme synthetic data, document model, first connectors with permission sync | NOT STARTED |
 | M4 | Indexing and permission-aware search | Python parsing/embedding workers, pgvector + full-text hybrid search, people search | NOT STARTED |
 | M5 | Grounded answers | Spring AI answer generation with citations, reranking | NOT STARTED |
@@ -276,7 +276,78 @@ targets 3.10+, CI uses 3.12).
 | Group-in-group cycles aren't prevented (only self-membership) | Low | OPEN for M2 |
 | Each running sync holds one DB connection for its lock | Low | Documented |
 
-## M2–M8
+## M2 — Real connectors
+
+The original outline listed "identity and permission model" as M2; the milestone as briefed covered
+real connectors plus the identity and permission sync they need, so the tracker follows that.
+
+### Completed work
+
+- Framework (extended, not rewritten): incremental and reconcile modes with mark-and-sweep
+  deletions; typed errors (rate-limited with Retry-After, auth, transient, permanent) with jittered
+  backoff; permission-only updates by observation time; quarantine for unknown permissions
+  (code + DB constraint); identity batches; webhook hints; run history; Micrometer metrics.
+- Migration V7: `source_identity`, `source_membership`, document permission state, connector auth
+  state and reconcile interval, `sync_run`, `webhook_event`, `oauth_state`.
+- ACL principals `i:` (source account) and `s:` (source group); `Grants` intersection for "and" rules.
+- Source identities and mapping (exact id, verified email, locked manual mapping; one account per
+  source per user).
+- OAuth 2.0 authorization-code flow with encrypted tokens, refresh, Atlassian token rotation,
+  `reauthorization_required`.
+- Connectors: Google Drive (Changes API, permissions.list, export, size limits), Confluence (CQL,
+  space permissions, inherited restrictions), Jira (enhanced JQL, permission schemes, roles,
+  security levels, restricted comments omitted), Slack (users, channels, members, history, threads,
+  private channels opt-in).
+- Webhooks: Slack (signing secret, 5-min replay window), Jira/Confluence (X-Hub-Signature);
+  deduplicated, payload not stored.
+- Admin API behind Keycloak (`teambrain-admin`); create/patch/secrets/test/authorize/sync/reconcile/
+  runs/delete; identities and manual mapping. `make seed` provisions the admin client.
+- Make: `admin-token`, `connectors-test`, `connectors-check`, `test-live-connectors`.
+- Docs: [connector guides](connectors/README.md), [identities and permissions](architecture/identity-and-permissions.md),
+  [ADR 0003](adr/0003-source-permissions-and-admin-auth.md), [connector runbook](runbooks/connectors.md),
+  updated architecture, README, CI docs.
+
+### Verification results (2026-11-28, macOS / Apple Silicon)
+
+| Check | Result |
+|-------|--------|
+| `make test`: 171 Java tests (incl. Modulith, Testcontainers) + 19 Python | PASS |
+| Google Drive (fake API): OAuth + single-use state, every sharing shape, quarantine + release, incremental edits/revocations/deletions, rate limits (429 and 403 quota), token refresh, revoked refresh → reauthorize, cursor resume after failure, expired change token, reconcile sweep, listing/changes scope | PASS (12) |
+| Confluence (fake API): space principals, inherited restriction intersection, space roles narrow, unreadable restrictions quarantine, no-op/edits, restriction change via signed webhook, reconcile catches drift + deletion, deletion webhook, membership change, signature/dedupe, connection test | PASS (10) |
+| Jira (fake API): Browse holders incl. roles/reporter/application role, security level intersection, unreadable scheme quarantine, opt-in tenant-wide app role, no-op/updates, deletion webhook + reconcile, rate limits, group memberships | PASS (8) |
+| Slack (fake API): public-only default, private opt-in never workspace-wide, workspace group excludes guests/bots/deactivated, membership/deactivation propagate, no-op/edits/new replies, signed deletion webhook, forged/stale webhook rejected, bot removed → channel dropped, reconcile sweep, rate limits, OAuth install | PASS (11) |
+| Identity mapping: verified email only, never names, duplicates left unmapped, email change unmaps, exact source id, locked manual mapping, nested groups, unknown group → nobody, sweep | PASS (11) |
+| Engine: permission-only update, quarantine release, failed reconcile sweeps nothing + resumes same run, auth failure, Retry-After honoured, run history | PASS |
+| Mutation testing: 11 deliberate permission/security bugs injected into production code | 11/11 caught (2 needed new tests, added) |
+| Real Keycloak: admin API 401 without/with forged token, 200 with `make admin-token` | PASS |
+| Real Slack API with an invalid token: classified as auth error, not retried, `reauthorization_required`, no secret in logs | PASS |
+| Real Google: authorize URL generated; flow not completed (no Google project) | NOT TESTED |
+| Live sync against real Drive/Confluence/Jira/Slack accounts (`make test-live-connectors`) | NOT TESTED: no credentials; 4 tests report SKIPPED |
+| Deletion latency measured (fakes): webhook → tombstone 31 ms; incremental Drive sync applying a deletion 7 ms | PASS (measured) |
+| 5-minute deletion target | Drive: ≤ ~3 min by polling (2 min interval + 1 min tick + sync). Slack/Jira/Confluence: seconds **with webhooks**; without webhooks only at reconcile (Jira/Confluence 30 min, Slack 6 h) — **not met without webhooks** |
+| Acme + handbook re-ingest under M2 code; `make seed` idempotent; `infra-check` 29/29 | PASS |
+| actionlint; compose config; 111 doc links | PASS |
+
+### Audit findings
+
+| Finding | Severity | Status |
+|---------|----------|--------|
+| Jira computed intersected ACLs before reading group members (first sync → nobody, then flip) | High | FIXED (members read live per run) |
+| Security config broke `seed`/`ingest` (no web server) | High | FIXED (servlet-only) |
+| Drive `user` corpus: change feed included shared-drive files the listing didn't → reconcile flapping | Medium | FIXED + test |
+| PATCH rejected bodies without optional boolean flags (Jackson 3 primitives) | Medium | FIXED |
+| Confluence hints ignored non-numeric ids | Low | FIXED |
+| Manual mapping onto a user locked elsewhere → 500 | Low | FIXED (400) |
+| No read path enforces ACLs yet | — | OPEN: M3 |
+| Google group membership not synced → group-shared Drive files readable by nobody | Medium (availability) | OPEN, documented |
+| Intersected ACLs (Confluence restrictions, Jira security levels) refresh on re-read, so a group removal can take up to the reconcile interval for those items | Medium (security latency) | OPEN, documented |
+| Deletion target not met without webhooks for Slack/Jira/Confluence | Medium | OPEN, documented |
+| Provider behaviour verified against fakes built from the published API specs, not live accounts | Warning | OPEN: run `make test-live-connectors` |
+| Webhook endpoint has no rate limiting; tokens' audience isn't checked (role is) | Low | OPEN |
+| No PKCE (confidential clients only) | Low | OPEN |
+| Identities of a removed connector's source remain (grant nothing) | Low | OPEN |
+
+## M3–M8
 
 Not started. Completed work, pending work, and verification results will be added
 when each milestone begins.

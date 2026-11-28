@@ -1,7 +1,10 @@
 # Connectors
 
-How content gets from a source into TeamBrain. Implemented in M1 (`apps/core`, module
-`connectors`, plus `documents` for storage and events).
+How content gets from a source into TeamBrain (`apps/core`, module `connectors`, plus `documents`
+for storage and events). Built in M1, extended in M2 with real sources (Google Drive, Confluence,
+Jira, Slack), source identities, permission sync, webhooks, reconciliation and OAuth. Setup per
+source: [docs/connectors](../connectors/README.md). Permission model:
+[identity-and-permissions.md](identity-and-permissions.md).
 
 ```
 source ──fetch(page)──> Connector ──SyncPage──> SyncEngine ──> Documents.upsert/delete
@@ -16,16 +19,19 @@ Package `com.teambrain.connectors.spi`:
 
 | Type | Role |
 |------|------|
-| `ConnectorFactory` | One per source type (a Spring bean). `type()`, `validate(config)`, `create(definition, secrets)` |
-| `Connector` | `SyncPage fetch(SyncCursor cursor, SyncContext ctx)`: return the page after `cursor` |
+| `ConnectorFactory` | One per source type (a Spring bean). `type()`, `validate(config)`, `create(definition, credentials)`; optional `oauth()`, `requiredScopes()`, `requiredSecrets()`, default sync/reconcile intervals |
+| `Connector` | `SyncPage fetch(SyncCursor cursor, SyncContext ctx)`; optional `testConnection()` |
 | `ConnectorDefinition` | A configured instance: id, tenant, type, name, non-secret config |
-| `SecretResolver` | Decrypted credentials on demand (`get("apiToken")`) |
+| `Credentials` | Decrypted secrets (`get("apiToken")`) and OAuth access tokens (`accessToken()`, refreshed automatically) |
 | `SyncCursor` | Opaque string the connector defines (usually small JSON). `SyncCursor.START` = from the beginning |
-| `SyncPage` | `documents`, `deletions`, `next` cursor, `hasMore` |
-| `SourceDocument` | `externalId`, `version`, `title`, `url`, `docType`, `updatedAt`, `metadata`, `acl`, `content`, `contentType` |
-| `DeletedDocument` | `externalId`, `version` |
-| `ConnectorException` | A fetch failed; `retryable` decides whether it's retried |
-| `SyncContext` | Connector id, tenant, start time; `cancelled()` for long fetches |
+| `SyncPage` | `documents`, `deletions`, `next` cursor, `hasMore`; optional `identities` (source users/groups/members), `seen` and `sweeps` (deletion detection) |
+| `SourceDocument` | `externalId`, `version`, `title`, `url`, `docType`, `updatedAt`, `metadata`, `acl`, `content`, `contentType`, `permissionsComplete` (+ note) |
+| `DeletedDocument` | `externalId`, `version` (`UNKNOWN_VERSION` when the source doesn't say) |
+| `ConnectorException` | Kind `TRANSIENT`, `RATE_LIMITED` (+ Retry-After), `AUTH`, `PERMANENT` |
+| `SyncContext` | Connector id, tenant, start time, mode (`INCREMENTAL`/`RECONCILE`), run id, webhook `hints`; `cancelled()` |
+| `ConnectionTest`, `OAuthSpec` | Test-connection result; OAuth authorization-code settings |
+
+`connectors.spi` is a Spring Modulith named interface so `admin` can return `ConnectionTest`.
 
 A connector only **reads and translates**. It must:
 
@@ -62,15 +68,27 @@ status = succeeded | failed (+ sanitised error, consecutive_failures)
 - **Incremental and resumable**: the cursor is saved after each page, so a crash or
   failure resumes from the last completed page. Replayed pages are no-ops thanks to versions.
 - **Bounded memory**: one page at a time.
-- **Retries**: `ConnectorException(retryable=true)`, I/O errors, transient DB errors and
-  retryable S3 errors are retried `teambrain.connectors.page-retries` times (default 3) with
-  backoff starting at `retry-backoff` (default 2s, doubling). Anything else fails the run at once.
+- **Retries**: transient errors (5xx, I/O, transient DB/S3) and rate limits are retried
+  `teambrain.connectors.page-retries` times (default 3): exponential backoff from `retry-backoff`
+  (2 s) with jitter, or exactly the server's `Retry-After` for 429s (capped at 10 min). Google's
+  403 `rateLimitExceeded` counts as a rate limit. `AUTH` errors set `authState =
+  reauthorization_required` and stop; other errors fail the run. The page's checkpoint is kept, so
+  only that page is retried, never the whole sync.
+- **Modes**: incremental runs continue from the cursor. Reconcile runs (`POST …/reconcile`, or the
+  scheduler at the reconcile interval) walk the whole source with their own cursor and a run id that
+  survives resume; everything seen is marked, and when the pass *completes* the declared sweep scopes
+  delete what wasn't seen (and identities not seen are marked deleted). A failed pass sweeps nothing.
+- **Webhook hints**: ids from verified webhooks are handed to the next run, which re-checks them
+  first; the events are marked processed only when that run succeeds.
+- **Identities**: a page's identity batch is stored before its documents.
+- **History**: every run is a `sync_run` row (mode, trigger, duration, counters, error).
 - **Errors** are stored as `ExceptionType: message`, with any decrypted secret values replaced
   by `****`, capped at 500 characters.
 - **Cancellation**: the engine stops between pages when its thread is interrupted (e.g. on
   shutdown) and records the run as failed; the cursor stays at the last completed page.
 
-Counters per run: `pages`, `created`, `updated`, `deleted`, `unchanged`, `stale`, `rejected`.
+Counters per run: `pages`, `created`, `updated`, `permissionsUpdated`, `deleted`, `unchanged`,
+`stale`, `rejected`, `quarantined`, `identities`, `retries`, `rateLimited`.
 
 ## Storing documents
 
@@ -135,9 +153,12 @@ docker exec teambrain-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap
 ## Scheduling and locking
 
 - `ConnectorScheduler` ticks every `teambrain.connectors.scheduler.tick` (default 1 min, first
-  tick after 30 s) and starts every enabled connector whose last attempt is older than its
-  interval (`sync_interval_seconds`, else `teambrain.connectors.default-sync-interval`, default
-  **5 minutes**). Disable with `TEAMBRAIN_SCHEDULER_ENABLED=false`.
+  tick after 30 s). For each enabled (and, for OAuth types, authorized) connector it starts a
+  **reconcile** if the reconcile interval has passed since the last successful one, otherwise an
+  **incremental** sync if its interval has passed or webhook events are waiting. Intervals: the
+  connector's own, else the type's default (2 min for the real sources), else
+  `teambrain.connectors.default-sync-interval` (5 min). Disable with
+  `TEAMBRAIN_SCHEDULER_ENABLED=false`.
 - Each sync runs on its own virtual thread, so a slow connector doesn't hold up the others.
 - **One sync per connector across all instances**: a Postgres session-level advisory lock
   (`pg_try_advisory_lock(0x54420001, hash(connector id))`) held on a dedicated pooled connection
@@ -162,23 +183,54 @@ in `config`.
 
 ## Admin API
 
-**Development only: no authentication yet** (M2 adds Keycloak-based auth). The app listens on
-`127.0.0.1` only; don't expose it.
+Requires a Keycloak access token with realm role **`teambrain-admin`** (`make admin-token` gives one
+locally); no token → 401, wrong role → 403. The app still listens on 127.0.0.1 by default.
 
 | Request | Result |
 |---------|--------|
-| `POST /api/v1/admin/connectors` | Register. Body: `tenant`, `type`, `name`, `config`, `secrets`, `enabled` (default true), `syncIntervalSeconds` (≥ 60). `201` + `Location`; `400` invalid/unknown tenant or type/credentials in config; `409` tenant already has a connector of this type |
-| `GET /api/v1/admin/connectors?tenant=acme` | List with sync status |
-| `GET /api/v1/admin/connectors/{id}` | One connector + sync status + last run counters |
-| `POST /api/v1/admin/connectors/{id}/sync` | Start a sync in the background: `202`; `409` if running or disabled; `404` unknown |
+| `POST /api/v1/admin/connectors` | Register. Body: `tenant`, `type`, `name`, `config`, `secrets`, `enabled`, `syncIntervalSeconds` (≥ 60), `reconcileIntervalSeconds` (≥ 300). `201`; `400` invalid config / credentials in config / unknown tenant or type; `409` duplicate type |
+| `GET /api/v1/admin/connectors?tenant=acme`, `GET …/{id}` | Config, `authState`, `secretNames`, `missingSecrets`, `requiredScopes`, sync status, document counts (live/deleted/quarantined) |
+| `PATCH …/{id}` | Name, config, enabled, intervals (`reset*` flags restore defaults) |
+| `PUT …/{id}/secrets` | Set/replace secrets (write-only) |
+| `POST …/{id}/test` | Connection test: `{ok, detail, info}` |
+| `POST …/{id}/authorize` | OAuth authorize URL (single-use state, 10 min) |
+| `POST …/{id}/sync`, `POST …/{id}/reconcile` | Start in background: `202`; `409` running/disabled/unauthorized |
+| `GET …/{id}/runs?limit=` | Run history |
+| `DELETE …/{id}` | Tombstone its documents, then remove it |
+| `GET /api/v1/admin/identities?tenant=&source=&unmapped=` | Source identities |
+| `PUT /api/v1/admin/identities/{id}/mapping`, `DELETE …/mapping/lock` | Manual mapping / unlock |
+
+Open but self-verifying: `GET /api/v1/oauth/callback` (state) and `POST /api/v1/webhooks/{connectorId}`
+(signatures). See [webhooks](#webhooks).
 
 Errors are RFC 9457 problem details. One connector per type per tenant for now, because the
 type is also the document `source` (two Jira sites would need a source like `jira:site-a`).
 
-```sh
-curl -s localhost:8080/api/v1/admin/connectors?tenant=acme | jq
-curl -s -X POST localhost:8080/api/v1/admin/connectors/<id>/sync
-```
+## OAuth
+
+Authorization-code flow for `gdrive`, `confluence`/`jira` with `authMode: oauth`, and `slack`. The
+client secret is a connector secret; `/authorize` stores a SHA-256 of a random state (single use,
+10 minutes) and returns the provider URL; the callback consumes the state, exchanges the code and
+stores `oauth.access_token`, `oauth.refresh_token`, `oauth.expires_at` encrypted (never listed).
+Access tokens are refreshed a minute before expiry and after a 401; a rejected refresh sets
+`reauthorization_required`. Redirect URI: `TEAMBRAIN_OAUTH_REDIRECT_URI`
+(default `http://localhost:8080/api/v1/oauth/callback`).
+
+## Webhooks
+
+`POST /api/v1/webhooks/{connectorId}`, no login:
+
+| Source | Verification | Hint |
+|--------|--------------|------|
+| Slack | `X-Slack-Signature` v0 HMAC-SHA256 of `v0:<ts>:<body>` with secret `signingSecret`; timestamp within 5 minutes; `url_verification` answered | `<channel>/<thread ts>` |
+| Jira | `X-Hub-Signature: sha256=` HMAC of the body with secret `webhookSecret` | issue id |
+| Confluence | same as Jira | page id |
+
+No secret configured → 403; bad signature → 401. Deduplicated per connector by event id
+(`event_id`, `X-Atlassian-Webhook-Identifier`, or a hash of the body), stored without the payload,
+and a sync is started (or picked up by the next scheduler tick if one is running). Webhooks are
+hints, never the source of truth: the connector re-reads the item, and reconciliation catches
+anything a webhook missed.
 
 ## Acme connector (`type: acme`)
 
@@ -243,7 +295,12 @@ Measured locally (HEAD 3f489816f1, 27 Nov 2026): first sync 43 pages, **4,206 pa
 2. Pick a stable external id and a monotonically increasing version per document.
 3. Map source permissions to `Acl`; if you can't determine them, use `Acl.nobody()` (deny), never
    tenant-wide by default.
-4. Put credentials in `secrets` and read them via `SecretResolver`; never log them or put them
-   in exception messages.
+4. Put credentials in `secrets` and read them via `Credentials` (OAuth: implement `oauth()` and use
+   `accessToken()`); never log them or put them in exception messages.
+5. Use `SourceHttp` for HTTP: it maps 429/5xx/401/403/404 to the right errors and keeps tokens out
+   of messages. Quarantine (`withIncompletePermissions`) instead of guessing permissions; use
+   `Grants` when several permission sets must all hold.
+6. For deletions you can't observe incrementally, implement reconcile: walk everything and declare
+   sweep scopes.
 5. Test against a local fixture (see `AcmeConnectorTests`, `HandbookConnectorTests`): first sync,
    no-op second sync, update, ACL change, delete, stale version, resume, missing source.

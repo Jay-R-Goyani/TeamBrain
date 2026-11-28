@@ -8,16 +8,20 @@ import com.teambrain.IntegrationTest;
 import com.teambrain.connectors.ConnectorTestSupport.EventLog;
 import com.teambrain.connectors.spi.ConnectorException;
 import com.teambrain.connectors.spi.DeletedDocument;
+import com.teambrain.connectors.spi.SourceDocument;
 import com.teambrain.connectors.spi.SyncCursor;
 import com.teambrain.connectors.spi.SyncPage;
-import com.teambrain.documents.DocumentChanged.ChangeType;
 import com.teambrain.identity.Tenant;
 import com.teambrain.identity.Tenants;
 import com.teambrain.permissions.Acl;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,7 +71,7 @@ class SyncEngineTests {
     }
 
     SyncPage docs(Object... idVersionText) {
-        var list = new java.util.ArrayList<com.teambrain.connectors.spi.SourceDocument>();
+        var list = new ArrayList<SourceDocument>();
         for (int i = 0; i < idVersionText.length; i += 3) {
             list.add(doc(tenant.slug(), (String) idVersionText[i], (Long) idVersionText[i + 1],
                     (String) idVersionText[i + 2]));
@@ -211,7 +215,7 @@ class SyncEngineTests {
         assertThat(script.secretsSeen).containsExactly("s3cr3t-token-value");
         byte[] stored = jdbc.sql("SELECT ciphertext FROM connector_secret WHERE connector_id = ?")
                 .param(connector.id()).query(byte[].class).single();
-        assertThat(new String(stored, java.nio.charset.StandardCharsets.ISO_8859_1)).doesNotContain("s3cr3t");
+        assertThat(new String(stored, StandardCharsets.ISO_8859_1)).doesNotContain("s3cr3t");
         assertThat(connectors.get(connector.id()).secretNames()).containsExactly("apiToken");
     }
 
@@ -221,13 +225,13 @@ class SyncEngineTests {
         script.pause = new CountDownLatch(1);
         script.started = new CountDownLatch(1);
         connectors.startSync(connector.id());
-        assertThat(script.started.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(script.started.await(10, TimeUnit.SECONDS)).isTrue();
 
         assertThatThrownBy(() -> connectors.syncNow(connector.id())).isInstanceOf(ConnectorErrors.Conflict.class);
         assertThatThrownBy(() -> connectors.startSync(connector.id())).isInstanceOf(ConnectorErrors.Conflict.class);
 
         script.pause.countDown();
-        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10))
+        Awaitility.await().atMost(Duration.ofSeconds(10))
                 .until(() -> "succeeded".equals(connectors.get(connector.id()).sync().status()));
         script.pause = null;
         assertThat(connectors.syncNow(connector.id()).status()).isEqualTo(SyncResult.Status.SUCCEEDED);
@@ -243,11 +247,100 @@ class SyncEngineTests {
         int started = connectors.startDueSyncs();
 
         assertThat(started).isGreaterThanOrEqualTo(2);
-        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).until(() ->
+        Awaitility.await().atMost(Duration.ofSeconds(10)).until(() ->
                 "succeeded".equals(connectors.get(connector.id()).sync().status())
                         && "succeeded".equals(connectors.get(other.id()).sync().status()));
-        // both just ran, so neither is due again
-        assertThat(connectors.startDueSyncs()).isZero();
+        // both just ran, so neither is due again (other tests' connectors may be, e.g. pending webhooks)
+        var before = List.of(connectors.get(connector.id()).sync().lastAttemptAt(),
+                connectors.get(other.id()).sync().lastAttemptAt());
+        connectors.startDueSyncs();
+        assertThat(List.of(connectors.get(connector.id()).sync().lastAttemptAt(),
+                connectors.get(other.id()).sync().lastAttemptAt())).isEqualTo(before);
+    }
+
+    @Test
+    void permissionOnlyChangesAreAppliedWithoutAVersionBump() {
+        pages(docs("a", 1L, "A"));
+        connectors.syncNow(connector.id());
+        var hrOnly = new Acl(List.of("g:" + tenant.slug() + ":hr"));
+        pages(new SyncPage(List.of(doc("a", 1, "A", hrOnly)), List.of(), SyncCursor.START, false));
+        jdbc.sql("UPDATE sync_cursor SET cursor = NULL WHERE connector_id = ?").param(connector.id()).update();
+
+        var result = connectors.syncNow(connector.id());
+
+        assertThat(result.stats().permissionsUpdated()).isEqualTo(1);
+        assertThat(acl("a")).isEqualTo("[\"g:" + tenant.slug() + ":hr\"]");
+        assertThat(events.forTenant(tenant.id())).extracting(e -> e.change().name())
+                .containsExactly("CREATED", "PERMISSIONS");
+    }
+
+    @Test
+    void incompletePermissionsQuarantineUntilKnown() {
+        pages(new SyncPage(List.of(doc(tenant.slug(), "a", 1L, "A").withIncompletePermissions("403 on sharing")),
+                List.of(), SyncCursor.START, false));
+        var first = connectors.syncNow(connector.id());
+        assertThat(first.stats().quarantined()).isEqualTo(1);
+        assertThat(acl("a")).isEqualTo("[]");
+
+        pages(docs("a", 1L, "A"));
+        jdbc.sql("UPDATE sync_cursor SET cursor = NULL WHERE connector_id = ?").param(connector.id()).update();
+        connectors.syncNow(connector.id());
+        assertThat(acl("a")).isEqualTo("[\"t:" + tenant.slug() + ":all\"]");
+    }
+
+    @Test
+    void reconcileSweepsUnseenDocumentsButOnlyWhenThePassCompletes() {
+        pages(docs("a", 1L, "A", "b", 1L, "B"));
+        connectors.syncNow(connector.id());
+
+        // a full pass that no longer contains "b", failing on its second page
+        pages(docs("a", 1L, "A").withSweeps(List.of(SyncPage.SweepScope.everything())), docs("c", 1L, "C"));
+        script.failAtPage = 1;
+        var failed = connectors.syncNow(connector.id(), true);
+        assertThat(failed.status()).isEqualTo(SyncResult.Status.FAILED);
+        assertThat(liveDocuments()).isEqualTo(2); // nothing swept
+
+        // resumes at page 1 in the same run, so "a" (seen before the failure) still counts
+        var resumed = connectors.syncNow(connector.id(), true);
+        assertThat(resumed.status()).isEqualTo(SyncResult.Status.SUCCEEDED);
+        assertThat(resumed.runId()).isEqualTo(failed.runId());
+        assertThat(resumed.stats().deleted()).isEqualTo(1);
+        assertThat(liveDocuments()).isEqualTo(2); // a and c
+    }
+
+    @Test
+    void authFailureMarksTheConnectorForReauthorization() {
+        pages(docs("a", 1L, "A"));
+        script.failures.add(ConnectorException.auth("token revoked"));
+        var result = connectors.syncNow(connector.id());
+        assertThat(result.status()).isEqualTo(SyncResult.Status.FAILED);
+        assertThat(connectors.get(connector.id()).authState()).isEqualTo("reauthorization_required");
+        assertThat(script.cursorsSeen).hasSize(1); // not retried
+    }
+
+    @Test
+    void retryAfterIsHonoured() {
+        pages(docs("a", 1L, "A"));
+        script.failures.add(ConnectorException.rateLimited("429", Duration.ofMillis(300)));
+        long start = System.nanoTime();
+        var result = connectors.syncNow(connector.id());
+        assertThat(result.stats().rateLimited()).isEqualTo(1);
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isGreaterThanOrEqualTo(Duration.ofMillis(300));
+    }
+
+    @Test
+    void runsAreRecorded() {
+        pages(docs("a", 1L, "A"));
+        connectors.syncNow(connector.id());
+        var runs = connectors.runs(connector.id(), 5);
+        assertThat(runs).hasSize(1);
+        assertThat(runs.getFirst()).containsEntry("status", "succeeded").containsEntry("mode", "incremental")
+                .containsKey("durationMs");
+    }
+
+    String acl(String id) {
+        return jdbc.sql("SELECT acl::text FROM document WHERE tenant_id = ? AND external_id = ?")
+                .params(tenant.id(), id).query(String.class).single();
     }
 
     @Test

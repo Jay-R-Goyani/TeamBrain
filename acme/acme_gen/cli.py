@@ -80,6 +80,13 @@ def cmd_keycloak_sync(args) -> int:
             )
             return 1
         result = kc.partial_import(payload)
+        env = read_env_file(Path(args.env_file))
+        admin_secret = setting("TEAMBRAIN_ADMIN_CLIENT_SECRET", env)
+        if admin_secret:
+            kc.ensure_admin_client("teambrain-admin-cli", admin_secret)
+            print("Keycloak client 'teambrain-admin-cli' has the teambrain-admin role (secret from .env)")
+        else:
+            print("TEAMBRAIN_ADMIN_CLIENT_SECRET not set: skipped the admin API client")
     except KeycloakError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

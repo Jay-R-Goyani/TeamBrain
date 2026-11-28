@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,7 +48,7 @@ class HandbookConnectorTests {
     ConnectorView connector;
 
     void git(String... args) throws Exception {
-        var cmd = new java.util.ArrayList<>(List.of("git", "-C", repo.toString(), "-c", "user.name=Test",
+        var cmd = new ArrayList<>(List.of("git", "-C", repo.toString(), "-c", "user.name=Test",
                 "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false"));
         cmd.addAll(List.of(args));
         Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();

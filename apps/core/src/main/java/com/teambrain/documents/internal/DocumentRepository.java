@@ -4,6 +4,7 @@ import com.teambrain.documents.DocumentDeletion;
 import com.teambrain.documents.DocumentWrite;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -26,23 +27,33 @@ public class DocumentRepository {
 
     /** What we compare against to decide whether a write changes anything. */
     public record StoredState(UUID id, long version, String contentHash, List<String> acl, String title, String url,
-            String docType, Map<String, Object> metadata, boolean deleted) {
+            String docType, Map<String, Object> metadata, boolean deleted, String permissionState,
+            Instant aclObservedAt) {
 
         public boolean sameAs(DocumentWrite doc, String hash) {
             return !deleted
                     && Objects.equals(contentHash, hash)
-                    && acl.equals(doc.acl().principals())
+                    && !permissionsDifferFrom(doc)
                     && Objects.equals(title, doc.title())
                     && Objects.equals(url, doc.url())
                     && Objects.equals(docType, doc.docType())
                     && metadata.equals(doc.metadata());
+        }
+
+        public boolean permissionsDifferFrom(DocumentWrite doc) {
+            return !deleted && (!acl.equals(doc.acl().principals()) || !permissionState.equals(doc.permissionState()));
+        }
+
+        public boolean observedBefore(Instant observed) {
+            return aclObservedAt == null || aclObservedAt.isBefore(observed);
         }
     }
 
     public StoredState find(UUID tenantId, String source, String externalId, boolean forUpdate) {
         return jdbc.sql("""
                 SELECT id, source_version, content_hash, acl::text AS acl, title, url, doc_type,
-                       metadata::text AS metadata, deleted_at IS NOT NULL AS deleted
+                       metadata::text AS metadata, deleted_at IS NOT NULL AS deleted, permission_state,
+                       acl_observed_at
                 FROM document WHERE tenant_id = ? AND source = ? AND external_id = ?
                 """ + (forUpdate ? " FOR UPDATE" : ""))
                 .params(tenantId, source, externalId)
@@ -55,35 +66,45 @@ public class DocumentRepository {
                         rs.getString("url"),
                         rs.getString("doc_type"),
                         json.readValue(rs.getString("metadata"), new TypeReference<Map<String, Object>>() { }),
-                        rs.getBoolean("deleted")))
+                        rs.getBoolean("deleted"),
+                        rs.getString("permission_state"),
+                        rs.getTimestamp("acl_observed_at") == null ? null
+                                : rs.getTimestamp("acl_observed_at").toInstant()))
                 .optional()
                 .orElse(null);
     }
 
     /** Returns the new id, or null if a row with this identity appeared concurrently. */
-    public UUID insert(DocumentWrite doc, String hash, String objectKey) {
+    public UUID insert(DocumentWrite doc, String hash, String objectKey, Instant observed) {
+        var p = params(doc, hash, objectKey);
+        p.put("observed", Timestamp.from(observed));
         return jdbc.sql("""
                 INSERT INTO document (tenant_id, connector_id, source, external_id, source_version, content_hash,
-                    title, url, doc_type, metadata, acl, object_key, content_type, content_length, source_updated_at)
+                    title, url, doc_type, metadata, acl, object_key, content_type, content_length, source_updated_at,
+                    permission_state, permission_note, acl_observed_at)
                 VALUES (:tenant, :connector, :source, :external, :version, :hash, :title, :url, :type,
-                    :metadata::jsonb, :acl::jsonb, :key, :ctype, :length, :sourceUpdated)
+                    :metadata::jsonb, :acl::jsonb, :key, :ctype, :length, :sourceUpdated,
+                    :permState, :permNote, :observed)
                 ON CONFLICT (tenant_id, source, external_id) DO NOTHING
                 RETURNING id
                 """)
-                .paramSource(params(doc, hash, objectKey))
+                .paramSource(p)
                 .query(UUID.class)
                 .optional()
                 .orElse(null);
     }
 
-    public void update(UUID id, DocumentWrite doc, String hash, String objectKey) {
+    public void update(UUID id, DocumentWrite doc, String hash, String objectKey, Instant observed) {
         var p = params(doc, hash, objectKey);
         p.put("id", id);
+        p.put("observed", Timestamp.from(observed));
         jdbc.sql("""
                 UPDATE document SET connector_id = :connector, source_version = :version, content_hash = :hash,
                     title = :title, url = :url, doc_type = :type, metadata = :metadata::jsonb, acl = :acl::jsonb,
                     object_key = :key, content_type = :ctype, content_length = :length,
-                    source_updated_at = :sourceUpdated, deleted_at = NULL, updated_at = now()
+                    source_updated_at = :sourceUpdated, deleted_at = NULL, updated_at = now(),
+                    permission_state = :permState, permission_note = :permNote,
+                    acl_observed_at = GREATEST(acl_observed_at, :observed)
                 WHERE id = :id AND source_version < :version
                 """)
                 .paramSource(p)
@@ -103,6 +124,41 @@ public class DocumentRepository {
                 .update() == 1;
     }
 
+    public void updatePermissions(UUID id, DocumentWrite doc, Instant observed) {
+        jdbc.sql("""
+                UPDATE document SET acl = :acl::jsonb, permission_state = :permState, permission_note = :permNote,
+                    acl_observed_at = :observed, updated_at = now()
+                WHERE id = :id AND (acl_observed_at IS NULL OR acl_observed_at < :observed)
+                """)
+                .param("id", id)
+                .param("acl", json.writeValueAsString(doc.acl().principals()))
+                .param("permState", doc.permissionState())
+                .param("permNote", doc.permissionNote())
+                .param("observed", Timestamp.from(observed))
+                .update();
+    }
+
+    public void markSeen(UUID tenantId, String source, List<String> externalIds, UUID runId) {
+        jdbc.sql("""
+                UPDATE document SET last_seen_run = :run
+                WHERE tenant_id = :t AND source = :s AND external_id IN (:ids)
+                """).param("run", runId).param("t", tenantId).param("s", source).param("ids", externalIds).update();
+    }
+
+    public List<String> unseen(UUID tenantId, String source, UUID runId, String prefix, Instant notBefore) {
+        return jdbc.sql("""
+                SELECT external_id FROM document
+                WHERE tenant_id = :t AND source = :s AND deleted_at IS NULL
+                  AND last_seen_run IS DISTINCT FROM :run
+                  AND starts_with(external_id, :prefix)
+                  AND (CAST(:notBefore AS timestamptz) IS NULL OR source_updated_at >= :notBefore)
+                ORDER BY external_id
+                """)
+                .param("t", tenantId).param("s", source).param("run", runId).param("prefix", prefix)
+                .param("notBefore", notBefore == null ? null : Timestamp.from(notBefore))
+                .query(String.class).list();
+    }
+
     public void markDeleted(UUID id, long version, UUID connectorId) {
         jdbc.sql("""
                 UPDATE document SET deleted_at = now(), source_version = :version,
@@ -115,18 +171,18 @@ public class DocumentRepository {
                 .update();
     }
 
-    public void insertTombstone(DocumentDeletion d) {
+    public void insertTombstone(DocumentDeletion d, long version) {
         jdbc.sql("""
                 INSERT INTO document (tenant_id, connector_id, source, external_id, source_version, acl, deleted_at)
                 VALUES (?, ?, ?, ?, ?, '[]'::jsonb, now())
                 ON CONFLICT (tenant_id, source, external_id) DO NOTHING
                 """)
-                .params(d.tenantId(), d.connectorId(), d.source(), d.externalId(), d.version())
+                .params(d.tenantId(), d.connectorId(), d.source(), d.externalId(), version)
                 .update();
     }
 
-    private java.util.HashMap<String, Object> params(DocumentWrite doc, String hash, String objectKey) {
-        var p = new java.util.HashMap<String, Object>();
+    private HashMap<String, Object> params(DocumentWrite doc, String hash, String objectKey) {
+        var p = new HashMap<String, Object>();
         p.put("tenant", doc.tenantId());
         p.put("connector", doc.connectorId());
         p.put("source", doc.source());
@@ -142,6 +198,8 @@ public class DocumentRepository {
         p.put("ctype", doc.contentType());
         p.put("length", (long) doc.content().length);
         p.put("sourceUpdated", doc.sourceUpdatedAt() == null ? null : Timestamp.from(doc.sourceUpdatedAt()));
+        p.put("permState", doc.permissionState());
+        p.put("permNote", doc.permissionNote());
         return p;
     }
 }

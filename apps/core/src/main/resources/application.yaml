@@ -24,6 +24,13 @@ spring:
       properties:
         enable.idempotence: true
 
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # admin API tokens come from Keycloak (realm role teambrain-admin)
+          issuer-uri: ${KEYCLOAK_ISSUER:http://localhost:${KEYCLOAK_HOST_PORT:18080}/realms/teambrain}
+
   modulith:
     events:
       jdbc:
@@ -82,6 +89,18 @@ teambrain:
     scheduler:
       enabled: ${TEAMBRAIN_SCHEDULER_ENABLED:true}
       tick: PT1M
+    # real services by default; tests point these at local fakes
+    endpoints:
+      google-authorize: https://accounts.google.com/o/oauth2/v2/auth
+      google-token: https://oauth2.googleapis.com/token
+      google-api: https://www.googleapis.com
+      atlassian-authorize: https://auth.atlassian.com/authorize
+      atlassian-token: https://auth.atlassian.com/oauth/token
+      atlassian-api: https://api.atlassian.com
+      slack-authorize: https://slack.com/oauth/v2/authorize
+      slack-token: https://slack.com/api/oauth.v2.access
+      slack-api: https://slack.com/api
+      oauth-redirect-uri: ${TEAMBRAIN_OAUTH_REDIRECT_URI:http://localhost:8080/api/v1/oauth/callback}
   # set by `make seed` / `make ingest`; the app runs the task and exits
   task: ${TEAMBRAIN_TASK:}
   acme:

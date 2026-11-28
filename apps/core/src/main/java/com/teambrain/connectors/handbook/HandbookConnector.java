@@ -14,8 +14,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -117,26 +119,26 @@ class HandbookConnector implements Connector {
                 .toList();
     }
 
-    private java.util.Optional<SourceDocument> read(String relPath, Cursor c, String tenant) throws ConnectorException {
+    private Optional<SourceDocument> read(String relPath, Cursor c, String tenant) throws ConnectorException {
         Path file = settings.repo().resolve(relPath).normalize();
         if (!file.startsWith(settings.repo()) || !Files.isRegularFile(file)) {
-            return java.util.Optional.empty();
+            return Optional.empty();
         }
         try {
             if (Files.size(file) > settings.maxFileBytes()) {
                 log.debug("Skipping {} (larger than {} bytes)", relPath, settings.maxFileBytes());
-                return java.util.Optional.empty();
+                return Optional.empty();
             }
             byte[] bytes = Files.readAllBytes(file);
             for (byte b : bytes) {
                 if (b == 0) {
-                    return java.util.Optional.empty(); // binary, not Markdown
+                    return Optional.empty(); // binary, not Markdown
                 }
             }
             String text = new String(bytes, StandardCharsets.UTF_8);
             Map<String, String> front = frontMatter(text);
             String title = front.getOrDefault("title", heading(text, relPath));
-            var metadata = new java.util.HashMap<String, Object>();
+            var metadata = new HashMap<String, Object>();
             metadata.put("path", relPath);
             metadata.put("commit", c.target());
             metadata.put("source_repository", REPOSITORY);
@@ -144,7 +146,7 @@ class HandbookConnector implements Connector {
             if (front.containsKey("description")) {
                 metadata.put("description", front.get("description"));
             }
-            return java.util.Optional.of(new SourceDocument(relPath, c.version(), title, url(relPath, front),
+            return Optional.of(new SourceDocument(relPath, c.version(), title, url(relPath, front),
                     "handbook_page", null, metadata, Acl.tenantWide(tenant), bytes,
                     "text/markdown; charset=utf-8"));
         } catch (IOException e) {
@@ -155,7 +157,7 @@ class HandbookConnector implements Connector {
     /** Flat key: value pairs from YAML front matter; enough for title/description/url. */
     static Map<String, String> frontMatter(String text) {
         Matcher m = FRONT_MATTER.matcher(text);
-        var out = new java.util.HashMap<String, String>();
+        var out = new HashMap<String, String>();
         if (!m.find()) {
             return out;
         }

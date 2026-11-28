@@ -28,9 +28,9 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v6
-      # compiles with -Werror and runs every test, including Spring Modulith verification and the
-      # Testcontainers integration tests (Postgres/pgvector, Kafka, SeaweedFS). git is needed by the
-      # handbook connector tests, which build their own fixture repositories.
+      # -Werror build plus every test: Modulith boundaries, Testcontainers integration tests
+      # (Postgres/pgvector, Kafka, SeaweedFS), and the Drive/Confluence/Jira/Slack connectors against
+      # local fake APIs. Live tests (tag "live") need real accounts and never run here.
       - name: Build and test
         run: ./gradlew build --no-daemon
       - name: Upload test reports
@@ -68,6 +68,6 @@ jobs:
       - name: Validate docker compose file with the example env
         run: cp .env.example .env && docker compose -f infra/docker-compose.yml config --quiet
       - name: Shell syntax
-        run: bash -n infra/scripts/check.sh infra/scripts/reset.sh apps/core/scripts/check.sh
+        run: bash -n infra/scripts/*.sh apps/core/scripts/*.sh
       - name: Keycloak realm is valid JSON
         run: python3 -m json.tool infra/keycloak/teambrain-realm.json > /dev/null

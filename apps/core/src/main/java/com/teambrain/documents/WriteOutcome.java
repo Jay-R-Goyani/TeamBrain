@@ -5,6 +5,8 @@ public enum WriteOutcome {
     CREATED,
     /** content, ACL or metadata changed (or a deleted document came back) */
     UPDATED,
+    /** content version unchanged, but a newer observation of its permissions differed */
+    PERMISSIONS_UPDATED,
     /** marked deleted */
     DELETED,
     /** newer version, but nothing we store changed; no event */

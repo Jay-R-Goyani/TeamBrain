@@ -3,7 +3,7 @@ package com.teambrain.connectors.handbook;
 import com.teambrain.connectors.spi.Connector;
 import com.teambrain.connectors.spi.ConnectorDefinition;
 import com.teambrain.connectors.spi.ConnectorFactory;
-import com.teambrain.connectors.spi.SecretResolver;
+import com.teambrain.connectors.spi.Credentials;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Map;
@@ -51,7 +51,7 @@ class HandbookConnectorFactory implements ConnectorFactory {
     }
 
     @Override
-    public Connector create(ConnectorDefinition d, SecretResolver secrets) {
+    public Connector create(ConnectorDefinition d, Credentials credentials) {
         var settings = new HandbookConnector.Settings(
                 Path.of(d.requireString("repoPath")).toAbsolutePath().normalize(),
                 (String) d.config().getOrDefault("contentDir", "content/handbook"),
