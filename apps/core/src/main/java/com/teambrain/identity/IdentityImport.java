@@ -1,6 +1,8 @@
 package com.teambrain.identity;
 
 import com.teambrain.identity.internal.IdentityRepository;
+import java.util.Set;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,10 +16,15 @@ public class IdentityImport {
 
     private final Tenants tenants;
     private final IdentityRepository repository;
+    private final ApplicationEventPublisher events;
+    private final SourceIdentities sourceIdentities;
 
-    IdentityImport(Tenants tenants, IdentityRepository repository) {
+    IdentityImport(Tenants tenants, IdentityRepository repository, ApplicationEventPublisher events,
+            SourceIdentities sourceIdentities) {
         this.tenants = tenants;
         this.repository = repository;
+        this.events = events;
+        this.sourceIdentities = sourceIdentities;
     }
 
     @Transactional
@@ -26,6 +33,10 @@ public class IdentityImport {
         int users = repository.upsertUsers(tenant.id(), snapshot.users());
         int groups = repository.upsertGroups(tenant.id(), snapshot.groups());
         var memberships = repository.replaceMemberships(tenant.id(), snapshot.memberships());
+        // imports are rare and can reshape the whole group tree: drop every cached principal set
+        events.publishEvent(new MembershipChanged(tenant.id(), "teambrain", Set.of(), true));
+        // emails or source ids may have changed: mappings that relied on them must follow
+        sourceIdentities.remap(tenant.id());
         return new Result(tenant, users, groups, memberships.total(), memberships.added(), memberships.removed());
     }
 

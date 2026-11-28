@@ -14,6 +14,7 @@ and run automatically when the core app starts (including `make seed` / `make in
 | V4 | `V4__connectors.sql` | `connector`, `connector_secret`, `sync_cursor` |
 | V5 | `V5__documents.sql` | `document`, `chunk` (empty in M1) |
 | V6 | `V6__document_connector_same_tenant.sql` | Makes `document.connector_id` a same-tenant reference (fix found in the M1 audit) |
+| V8 | `V8__permissions.sql` | M3: `sync_cursor.permissions_synced_at`; ACL GIN indexes switched to `jsonb_ops` (needed for `?|`), partial on live readable documents; title index; source membership / identity reverse indexes; `audit_event` |
 | V7 | `V7__source_identities_permissions_runs.sql` | M2: `source_identity`, `source_membership`, document `permission_state` / `acl_observed_at` / `last_seen_run`, connector `auth_state` / reconcile interval, reconcile cursor, `sync_run`, `webhook_event`, `oauth_state` |
 
 Rules:
@@ -55,8 +56,9 @@ Direct membership edges. Each row has exactly one of `member_user_id` or `member
 Confluence allow) are representable. Indexed for "which groups is this user/group in".
 
 **Effective membership** of a user = their direct groups + every ancestor via
-`parent_group_id` + groups reached through `member_group_id` edges, transitively. Computing
-it is deliberately left to the permissions milestone (M2); M1 stores the facts.
+`parent_group_id` + groups reached through `member_group_id` edges, transitively. Computed by
+`Users.access` with a recursive CTE (`UNION`, so cycles terminate); see
+[permissions.md](permissions.md#effective-principals-principalsofuser).
 
 ### `event_publication`
 Spring Modulith's registry, copied verbatim from the v2 schema in
@@ -95,8 +97,9 @@ One row per connector: opaque `cursor` (connector-defined), `status`
 | `deleted_at` | tombstone: set when the source deleted it |
 | `connector_id` | connector that last wrote it (same tenant) |
 
-Indexes: live documents per tenant/source; GIN on `acl` (for permission filtering later);
-connector; quarantined documents.
+Indexes: live documents per tenant/source; GIN on `acl` (`document_acl_visible_idx`, default
+`jsonb_ops`, partial: live and complete), used by the visibility filter's `acl ?| principals`;
+tenant + title; connector; quarantined documents.
 
 ### M2 tables and columns
 
@@ -118,6 +121,17 @@ connector; quarantined documents.
 
 See [identity-and-permissions.md](identity-and-permissions.md) for how they're used.
 
+### M3: `audit_event`, permission freshness
+
+- `audit_event`: id, tenant, time, actor (`system` or `admin:<token subject>`), action
+  (`identity.linked`, `identity.unlinked`, `user.status_changed`, `identity.account_status_changed`,
+  `membership.changed`, `access.cross_tenant_denied`, `permissions.revoked_at_source`,
+  `permissions.changed_at_source`, `permissions.deleted_at_source`, `permissions.source_check_failed`,
+  `permissions.cache_dropped`, `permissions.refresh_requested`), subject, details (ids, reasons,
+  counts only). Check constraints on the action format and details shape.
+- `sync_cursor.permissions_synced_at`: when the connector last finished a run that would have seen
+  every permission change (see [permissions.md](permissions.md#freshness)).
+
 ### `chunk`
 Prepared for the indexing milestone and **empty in M1**: `document_id` (same tenant),
 `ordinal`, `content`, `metadata`, `acl` (copied from the document so retrieval can filter
@@ -133,6 +147,8 @@ added then), and a generated `content_tsv` with a GIN index for full-text search
 | `t:<tenant>:all` | everyone in the tenant |
 | `g:<tenant>:<group_key>` | members of the group, including members of its subgroups |
 | `u:<tenant>:<email>` | one user |
+| `i:<tenant>:<source>:<id>` | a source account (mapped to a user through `source_identity`) |
+| `s:<tenant>:<source>:<id>` | a source group (members in `source_membership`) |
 
 An empty array means **nobody** can read it. Principals of another tenant are rejected before
 anything is written. Groups are stored as groups (not expanded to users), so a membership

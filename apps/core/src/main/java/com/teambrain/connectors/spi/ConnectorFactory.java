@@ -35,6 +35,14 @@ public interface ConnectorFactory {
         return null;
     }
 
+    /**
+     * True if an incremental sync sees every permission change (e.g. Drive's change feed reports
+     * sharing changes). Otherwise only a reconcile confirms that stored permissions are current.
+     */
+    default boolean incrementalSyncTracksPermissions() {
+        return false;
+    }
+
     /** Suggested full reconciliation interval (null = never automatically). */
     default Duration defaultReconcileInterval() {
         return null;

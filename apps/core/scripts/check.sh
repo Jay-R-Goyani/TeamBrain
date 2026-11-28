@@ -37,6 +37,8 @@ expect "wrong method gives 405"       POST /api/v1/ping               405 '"titl
 expect "anonymous API call is refused" GET /api/v1/does-not-exist     401 ''
 expect "admin API needs a token"      GET  "/api/v1/admin/connectors?tenant=acme" 401 ''
 expect "/actuator/env is not open"    GET  /actuator/env              401 ''
+expect "permission debug needs a token" GET "/api/v1/admin/permissions/status?tenant=acme" 401 ''
+expect "audit log needs a token"      GET  "/api/v1/admin/audit?tenant=acme" 401 ''
 
 if curl -s -m 5 "$url/actuator/health" | grep -q '"components"'; then
   printf '  [FAIL] health exposes component details\n'

@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record ConnectorsProperties(Duration defaultSyncInterval, int pageRetries, Duration retryBackoff,
         Scheduler scheduler) {
 
-    public record Scheduler(boolean enabled, Duration tick) {
+    /** maxConcurrentSyncs: per instance; each running sync holds a database connection for its lock. */
+    public record Scheduler(boolean enabled, Duration tick, int maxConcurrentSyncs) {
     }
 }

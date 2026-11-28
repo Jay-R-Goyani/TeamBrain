@@ -55,14 +55,17 @@ Local alternative: `"config": {"authMode": "token"}`, secret `botToken` (`xoxb-�
 | `#channel: first line`, permalink | title, url |
 | channel, channelName, private, author, replyCount | metadata |
 | users (id, verified email, deleted, bot, guest) | `source_identity` (deactivated → inactive) |
-| channel members | group `s:…:slack:<channel id>` |
+| channel members (+ `workspace` if public) | group `s:…:slack:<channel id>` |
 | non-guest, non-bot, active users | group `s:…:slack:workspace` |
 
 ## Permissions
 
-- **Public channel**: `s:<tenant>:slack:workspace` or `s:<tenant>:slack:<channel>`. Guests only via
-  channels they're in.
-- **Private channel**: `s:<tenant>:slack:<channel>` only. Never workspace-wide.
+- Every message's ACL is just `s:<tenant>:slack:<channel>`.
+- **Public channel**: the channel's group contains its members *and* the `workspace` group (active,
+  non-guest humans). Guests only through channels they're in.
+- **Private channel**: the group contains only the channel's members. Never workspace-wide.
+- Making a public channel private (or the reverse) is therefore a membership change, applied on the
+  next sync to every message of the channel, however old.
 - Private channels are read only with `includePrivateChannels: true` *and* the bot invited.
 - Membership is resolved when someone searches, so a person leaving a channel loses access at the
   next sync without any document changing.

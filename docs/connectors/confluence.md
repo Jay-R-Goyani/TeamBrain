@@ -93,8 +93,8 @@ Deletion/revocation latency: seconds with webhooks; up to the reconcile interval
 - Webhooks with a shared secret are available to Confluence admins (Data Center / system webhooks);
   without them deletions and restriction changes wait for reconcile.
 - Blog posts, comments and attachments aren't synced yet.
-- Emails are often hidden by Atlassian profile visibility, so many accounts can't be mapped to
-  TeamBrain users automatically; map them with `PUT /api/v1/admin/identities/{id}/mapping`.
+- Emails are often hidden by Atlassian profile visibility, and only `atlassian` account types count
+  as verified, so many accounts can't be mapped to TeamBrain users automatically; map them with `PUT /api/v1/admin/identities/{id}/mapping`.
 
 ## Troubleshooting
 

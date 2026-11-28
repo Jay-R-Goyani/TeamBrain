@@ -27,6 +27,7 @@ endef
 
 .PHONY: help up down seed ingest test eval require-env acme-venv acme-generate acme-test acme-verify \
         handbook-clone handbook-update admin-token connectors-test connectors-check test-live-connectors \
+        permissions-test permissions-leak-test permissions-performance-test \
         infra-up infra-down infra-ps infra-logs infra-check infra-config infra-reset \
         app-build app-test app-modules app-run app-check
 
@@ -133,7 +134,19 @@ connectors-check: require-env ## Check every connector of the running app: autho
 test-live-connectors: ## Opt-in tests against real accounts (set TB_LIVE_* vars; see docs/connectors/README.md)
 	$(GRADLE) liveTest
 
-test: app-test acme-test ## Run all tests (Java + Python)
+permissions-test: acme-generate ## Permission tests: principals, cache, filters, late checks, Acme truth oracle, leak suite
+	$(GRADLE) test --tests 'com.teambrain.permissions.*' --tests '*SourcePermissionCheckTests' \
+		--tests '*RevocationFreshnessTests' --tests '*PermissionAdminApiTests'
+	@cat apps/core/build/reports/permission-leak-summary.txt apps/core/build/reports/revocation-freshness.txt 2>/dev/null || true
+
+permissions-leak-test: ## Randomized permission leak suite only (jqwik, >= 10,000 checks vs an independent oracle)
+	$(GRADLE) test --tests '*PermissionLeakPropertyTests'
+	@cat apps/core/build/reports/permission-leak-summary.txt
+
+permissions-performance-test: ## Measure principalsOf / visibleDocuments latency (report: apps/core/build/reports)
+	$(GRADLE) performanceTest
+
+test: acme-generate app-test acme-test ## Run all tests (Java + Python; generates the Acme data the permission oracle needs)
 
 eval: ## (not implemented) Run retrieval/answer/permission evals
 	$(call not_implemented,eval,a later milestone)

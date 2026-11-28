@@ -76,10 +76,11 @@ class SourceIdentitiesTests {
     }
 
     @Test
-    void secondAccountWithTheSameEmailIsLeftForAnAdmin() {
+    void twoAccountsWithTheSameVerifiedEmailAreBothLeftForAnAdmin() {
         apply(user("U1", "priya@acme.in", true));
-        apply(user("U2", "priya@acme.in", true));
         assertThat(mappedUser("U1")).isEqualTo(priya);
+        apply(user("U2", "priya@acme.in", true));
+        assertThat(mappedUser("U1")).isNull();
         assertThat(mappedUser("U2")).isNull();
     }
 

@@ -6,7 +6,9 @@ import java.util.TreeSet;
 
 /**
  * Who may read a piece of content: a set of principals. Anyone matching at least one
- * principal can read it; an empty ACL means nobody can.
+ * principal can read it (OR); an empty ACL means nobody can. There are no deny entries: sources
+ * whose rules need AND (Confluence restrictions, Jira security levels) are intersected into a
+ * plain list at sync time, which can only narrow access.
  *
  * <p>Principals are kept sorted and de-duplicated so two ACLs with the same readers are
  * equal regardless of the order a source returned them in.
@@ -16,7 +18,7 @@ public record Acl(List<String> principals) {
     public Acl {
         var sorted = new TreeSet<String>();
         for (String p : principals) {
-            sorted.add(Principal.parse(p).toString());
+            sorted.add(Principal.normalize(p));
         }
         principals = List.copyOf(sorted);
     }

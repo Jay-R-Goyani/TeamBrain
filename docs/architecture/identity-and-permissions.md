@@ -1,7 +1,8 @@
 # Identities and permissions
 
-How TeamBrain records who may read each document, and who those people are. Reads aren't
-filtered yet (that's M3); everything here is what reads will be filtered against.
+How TeamBrain records who may read each document, and who those people are. How reads are
+checked against this (principal sets, early filter, late check, cache):
+[permissions.md](permissions.md).
 
 ## Principals
 
@@ -33,7 +34,7 @@ Where identities come from:
 | Google Drive | accounts named in sharing | groups named in sharing, members **not** listed |
 | Confluence | group members and restriction users | all groups + members |
 | Jira | holders, actors, reporters, assignees, group members | groups referenced by grants + members |
-| Slack | all workspace users | each joined channel's members; `workspace` = active non-guest humans |
+| Slack | all workspace users | each joined channel's members (+ the `workspace` group while the channel is public); `workspace` = active non-guest humans |
 
 ## Mapping to TeamBrain users
 
@@ -44,13 +45,17 @@ In order, never by display name:
    back to automatic mapping.
 2. **Exact source id**: an `app_user` whose `attributes.source_ids.<source>` equals the id (for
    identity systems that know the source ids).
-3. **Verified email**: the source vouches for the email (Google, Slack; Atlassian when visible) and
-   exactly one user in the tenant has it.
+3. **Verified email**: the source vouches for the email (Google, Slack; Atlassian only for real
+   `atlassian` accounts, not service-desk `customer` or `app` accounts) and exactly one user in the
+   tenant has it, **and no other account of the same source carries the same verified email**. If two
+   do, neither is mapped automatically (whatever order they arrive in); an admin decides.
 
 Safeguards:
 
-- one account per source per user (unique index); a second account with the same email stays
-  unmapped and shows up in `GET /api/v1/admin/identities?tenant=…&unmapped=true`;
+- one account per source per user (unique index); two accounts with the same verified email both
+  stay unmapped and show up in `GET /api/v1/admin/identities?tenant=…&unmapped=true`;
+- an identity import re-applies the rules to every unlocked account (a changed email moves or drops
+  the mapping);
 - if an automatically mapped email changes or stops matching, the mapping is removed;
 - tenants are separate: an identity can only map to a user in its own tenant (FK);
 - deactivated accounts keep their mapping but are `inactive` and don't count as group members;

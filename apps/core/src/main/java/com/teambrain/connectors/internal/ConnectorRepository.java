@@ -27,6 +27,7 @@ public class ConnectorRepository {
                    c.sync_interval_seconds, c.reconcile_interval_seconds, c.auth_state, c.created_at,
                    s.status, s.last_attempt_at, s.last_success_at, s.last_error, s.consecutive_failures,
                    s.last_run_stats::text AS stats, s.last_reconcile_at, s.last_reconcile_success_at,
+                   s.permissions_synced_at,
                    (SELECT coalesce(array_agg(name ORDER BY name), '{}') FROM connector_secret cs
                      WHERE cs.connector_id = c.id AND cs.name NOT LIKE 'oauth.%') AS secret_names,
                    (SELECT count(*) FILTER (WHERE deleted_at IS NULL) FROM document d
@@ -161,6 +162,17 @@ public class ConnectorRepository {
                 .params(cursor, json.writeValueAsString(stats.toMap()), connectorId).update();
     }
 
+    public Instant runStartedAt(UUID runId) {
+        return jdbc.sql("SELECT started_at FROM sync_run WHERE id = ?").param(runId).query(Timestamp.class).single()
+                .toInstant();
+    }
+
+    public void permissionsConfirmed(UUID connectorId, Instant asOf) {
+        jdbc.sql("""
+                UPDATE sync_cursor SET permissions_synced_at = GREATEST(permissions_synced_at, ?)
+                WHERE connector_id = ?""").params(Timestamp.from(asOf), connectorId).update();
+    }
+
     public void finishRun(UUID connectorId, boolean reconcile, SyncResult result) {
         boolean ok = result.status() == SyncResult.Status.SUCCEEDED;
         jdbc.sql("""
@@ -237,7 +249,8 @@ public class ConnectorRepository {
         var sync = new ConnectorView.SyncStatus(rs.getString("status"), instant(rs, "last_attempt_at"),
                 instant(rs, "last_success_at"), rs.getString("last_error"), rs.getInt("consecutive_failures"),
                 stats == null ? Map.of() : json.readValue(stats, new TypeReference<Map<String, Object>>() { }),
-                instant(rs, "last_reconcile_at"), instant(rs, "last_reconcile_success_at"));
+                instant(rs, "last_reconcile_at"), instant(rs, "last_reconcile_success_at"),
+                instant(rs, "permissions_synced_at"));
         var docs = new ConnectorView.DocumentCounts(rs.getLong("live_docs"), rs.getLong("deleted_docs"),
                 rs.getLong("quarantined_docs"));
         return new Row(definition, rs.getBoolean("enabled"), (Integer) rs.getObject("sync_interval_seconds"),

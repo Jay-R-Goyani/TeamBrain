@@ -35,6 +35,12 @@ class HandbookConnectorFactory implements ConnectorFactory {
         this.clock = clock;
     }
 
+    // handbook pages are always tenant-wide
+    @Override
+    public boolean incrementalSyncTracksPermissions() {
+        return true;
+    }
+
     @Override
     public String type() {
         return TYPE;

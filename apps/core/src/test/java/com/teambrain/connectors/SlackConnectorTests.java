@@ -98,7 +98,8 @@ class SlackConnectorTests {
 
         assertThat(result.status()).isEqualTo(SyncResult.Status.SUCCEEDED);
         assertThat(live(jdbc, tenant.id(), "slack")).isEqualTo(2); // C1's two threads; G1 private, C9 not joined
-        assertThat(row(threadId()).get("acl")).isEqualTo("[\"s:" + t() + ":slack:C1\", \"s:" + t() + ":slack:workspace\"]");
+        // documents name only their channel; a public channel's group contains the workspace group
+        assertThat(row(threadId()).get("acl")).isEqualTo("[\"s:" + t() + ":slack:C1\"]");
         String content = new String(objects.get((String) row(threadId()).get("object_key")), StandardCharsets.UTF_8);
         assertThat(content).contains("Deploy at 5?").contains("Yes, after QA");
         assertThat((String) row(threadId()).get("url")).startsWith("https://acme-test.slack.com/archives/C1/p");
@@ -124,7 +125,7 @@ class SlackConnectorTests {
         var channel = jdbc.sql("""
                 SELECT member_source_id FROM source_membership WHERE tenant_id = ? AND source = 'slack'
                   AND group_source_id = 'C1' ORDER BY 1""").param(tenant.id()).query(String.class).list();
-        assertThat(channel).containsExactly("U1", "U2", "U3");
+        assertThat(channel).containsExactly("U1", "U2", "U3", "workspace");
         String status = jdbc.sql("SELECT status FROM source_identity WHERE tenant_id = ? AND source = 'slack' AND source_id = 'UX'")
                 .param(tenant.id()).query(String.class).single();
         assertThat(status).isEqualTo("inactive");
@@ -139,7 +140,7 @@ class SlackConnectorTests {
         var channel = jdbc.sql("""
                 SELECT member_source_id FROM source_membership WHERE tenant_id = ? AND source = 'slack'
                   AND group_source_id = 'C1' ORDER BY 1""").param(tenant.id()).query(String.class).list();
-        assertThat(channel).containsExactly("U1", "U3");
+        assertThat(channel).containsExactly("U1", "U3", "workspace");
         String status = jdbc.sql("SELECT status FROM source_identity WHERE tenant_id = ? AND source = 'slack' AND source_id = 'U1'")
                 .param(tenant.id()).query(String.class).single();
         assertThat(status).isEqualTo("inactive");

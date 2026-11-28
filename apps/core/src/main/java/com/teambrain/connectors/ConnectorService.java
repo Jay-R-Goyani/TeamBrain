@@ -12,7 +12,10 @@ import com.teambrain.connectors.spi.ConnectorDefinition;
 import com.teambrain.connectors.spi.ConnectorException;
 import com.teambrain.connectors.spi.ConnectorFactory;
 import com.teambrain.connectors.spi.Credentials;
+import com.teambrain.connectors.spi.SourcePermissions;
+import com.teambrain.connectors.spi.SyncContext;
 import com.teambrain.documents.Documents;
+import com.teambrain.documents.SourcePermissionCheck;
 import com.teambrain.identity.Tenant;
 import com.teambrain.identity.Tenants;
 import java.time.Clock;
@@ -25,6 +28,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -54,6 +58,8 @@ public class ConnectorService {
     private final ExecutorService executor;
     private final ConnectorsProperties props;
     private final Clock clock;
+    // syncs this instance's scheduler has running
+    private final AtomicInteger scheduled = new AtomicInteger();
 
     ConnectorService(ConnectorRepository repository, List<ConnectorFactory> factories, Tenants tenants,
             SecretStore secrets, OAuthTokens oauth, ConnectorLocks locks, SyncEngine engine, Documents documents,
@@ -217,6 +223,51 @@ public class ConnectorService {
         }
     }
 
+    /**
+     * One document's permissions straight from its source, for the late permission check. Never
+     * throws: anything that stops us asking is UNAVAILABLE, which the caller treats as a denial.
+     */
+    SourcePermissionCheck.Result checkPermissions(UUID tenantId, UUID connectorId, String externalId) {
+        var row = repository.find(connectorId).orElse(null);
+        if (row == null || !row.definition().tenantId().equals(tenantId)) {
+            return SourcePermissionCheck.Result.unavailable("no such connector in this tenant");
+        }
+        var def = row.definition();
+        if (!row.enabled()) {
+            return SourcePermissionCheck.Result.unavailable("connector disabled");
+        }
+        var factory = factories.get(def.type());
+        if (factory == null) {
+            return SourcePermissionCheck.Result.unavailable("unknown connector type");
+        }
+        if (factory.oauth(def) != null && !"authorized".equals(row.authState())) {
+            return SourcePermissionCheck.Result.unavailable("connector not authorized");
+        }
+        var connector = factory.create(def, credentials(def, new CopyOnWriteArrayList<>()));
+        if (!connector.checksPermissions()) {
+            return SourcePermissionCheck.Result.unsupported();
+        }
+        var ctx = new SyncContext(def.id(), def.tenantSlug(), clock.instant(), SyncContext.Mode.INCREMENTAL,
+                UUID.randomUUID(), List.of());
+        try {
+            SourcePermissions p = connector.currentPermissions(externalId, ctx);
+            if (!p.exists()) {
+                return SourcePermissionCheck.Result.gone();
+            }
+            p.acl().requireTenant(def.tenantSlug());
+            return SourcePermissionCheck.Result.current(p.acl(), p.complete(), p.note());
+        } catch (ConnectorException e) {
+            if (e.kind() == ConnectorException.Kind.AUTH) {
+                repository.setAuthState(def.id(), "reauthorization_required");
+            }
+            return SourcePermissionCheck.Result.unavailable("source error: " + e.kind().name().toLowerCase());
+        } catch (IllegalArgumentException e) {
+            return SourcePermissionCheck.Result.unavailable("source returned principals of another tenant");
+        } catch (RuntimeException e) {
+            return SourcePermissionCheck.Result.unavailable(e.getClass().getSimpleName());
+        }
+    }
+
     /** Starts a sync in the background. Conflict if it's disabled, unauthorized or already running. */
     public void startSync(UUID id, boolean reconcile, String trigger) {
         Row row = row(id);
@@ -261,6 +312,9 @@ public class ConnectorService {
         int started = 0;
         Instant now = clock.instant();
         for (Row row : repository.enabled()) {
+            if (scheduled.get() >= props.scheduler().maxConcurrentSyncs()) {
+                break;  // the rest are still due on the next tick
+            }
             var factory = factories.get(row.definition().type());
             if (factory == null || (factory.oauth(row.definition()) != null && !"authorized".equals(row.authState()))) {
                 continue;
@@ -269,15 +323,23 @@ public class ConnectorService {
             if (reconcile == null) {
                 continue;
             }
-            var lock = locks.tryAcquire(row.definition().id());
+            Optional<ConnectorLocks.Lock> lock;
+            try {
+                lock = locks.tryAcquire(row.definition().id());
+            } catch (IllegalStateException e) {
+                log.warn("Scheduler couldn't get a database connection for a sync lock; trying again next tick");
+                break;
+            }
             if (lock.isEmpty()) {
                 continue;
             }
+            scheduled.incrementAndGet();
             executor.submit(() -> {
                 try {
                     runLocked(row.definition(), reconcile, "schedule");
                 } finally {
                     lock.get().close();
+                    scheduled.decrementAndGet();
                 }
             });
             started++;
@@ -307,8 +369,9 @@ public class ConnectorService {
 
     private SyncResult runLocked(ConnectorDefinition def, boolean reconcile, String trigger) {
         var values = new CopyOnWriteArrayList<String>();
-        var connector = factory(def.type()).create(def, credentials(def, values));
-        return engine.run(def, connector, values, reconcile, trigger);
+        var factory = factory(def.type());
+        var connector = factory.create(def, credentials(def, values));
+        return engine.run(def, connector, values, reconcile, trigger, factory.incrementalSyncTracksPermissions());
     }
 
     private Credentials credentials(ConnectorDefinition def, List<String> decrypted) {

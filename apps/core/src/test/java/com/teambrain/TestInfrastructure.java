@@ -11,7 +11,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * Real Postgres, Kafka and SeaweedFS for integration tests, same images as docker-compose.
+ * Real Postgres, Kafka, SeaweedFS and Redis for integration tests, same images as docker-compose.
  *
  * <p>Started once per JVM and deliberately <em>not</em> registered as Spring beans: Spring would
  * stop them when the first cached test context closes, and every later context would then hang
@@ -36,8 +36,11 @@ public class TestInfrastructure {
             .withExposedPorts(8333)
             .waitingFor(Wait.forHttp("/healthz").forPort(8333));
 
+    static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:8.8.4-alpine"))
+            .withExposedPorts(6379);
+
     static {
-        Startables.deepStart(POSTGRES, KAFKA, SEAWEEDFS).join();
+        Startables.deepStart(POSTGRES, KAFKA, SEAWEEDFS, REDIS).join();
     }
 
     @Bean
@@ -51,6 +54,9 @@ public class TestInfrastructure {
                     () -> "http://" + SEAWEEDFS.getHost() + ":" + SEAWEEDFS.getMappedPort(8333));
             registry.add("teambrain.storage.access-key", () -> S3_ACCESS_KEY);
             registry.add("teambrain.storage.secret-key", () -> S3_SECRET_KEY);
+            registry.add("spring.data.redis.host", REDIS::getHost);
+            registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+            registry.add("spring.data.redis.password", () -> "");
         };
     }
 

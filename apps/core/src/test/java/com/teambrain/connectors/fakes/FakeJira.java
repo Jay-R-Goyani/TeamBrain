@@ -142,7 +142,8 @@ public final class FakeJira {
                 "isLast", true)));
         api.on("GET", PREFIX + "/rest/api/3/group/member", r -> json(Map.of("values",
                 groups.getOrDefault(r.q("groupId"), List.of()).stream().map(u -> Map.of("accountId", u,
-                        "emailAddress", u + "@acme.test", "displayName", u, "active", true)).toList(), "isLast", true)));
+                        "emailAddress", u + "@acme.test", "displayName", u, "active", true, "accountType", "atlassian")).toList(),
+                "isLast", true)));
         api.on("GET", PREFIX + "/rest/api/3/issue/*", r -> {
             Issue i = issues.get(r.wildcards().getFirst());
             return i == null ? json(404, Map.of()) : json(render(i));

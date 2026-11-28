@@ -13,4 +13,17 @@ public interface Connector {
     default ConnectionTest testConnection() throws ConnectorException {
         return ConnectionTest.ok("no connection check for this connector type", null);
     }
+
+    /** Whether {@link #currentPermissions} is implemented. */
+    default boolean checksPermissions() {
+        return false;
+    }
+
+    /**
+     * Reads one document's current permissions from the source, for the late permission check.
+     * Must be read-only and quick; the caller enforces a timeout and interrupts on expiry.
+     */
+    default SourcePermissions currentPermissions(String externalId, SyncContext context) throws ConnectorException {
+        throw new UnsupportedOperationException("this connector can't check permissions of a single document");
+    }
 }

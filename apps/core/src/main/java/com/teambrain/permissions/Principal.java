@@ -21,6 +21,10 @@ import java.util.regex.Pattern;
  *
  * Group expansion is deliberately not done here; ACLs store the group itself so membership
  * changes don't require rewriting every document.
+ *
+ * <p>The string form is the identity: two principals are the same exactly when their strings
+ * are equal, so always go through {@link #normalize} (or the factories) before comparing.
+ * The tenant is part of every principal, which is what keeps tenants apart in ACL matching.
  */
 public record Principal(Kind kind, String tenant, String value) {
 
@@ -86,6 +90,36 @@ public record Principal(Kind kind, String tenant, String value) {
 
     public static Principal sourceGroup(String tenant, String source, String id) {
         return new Principal(Kind.SOURCE_GROUP, tenant, source + ":" + id);
+    }
+
+    /** Canonical string form: trimmed, emails lower-cased. Throws if it isn't a valid principal. */
+    public static String normalize(String s) {
+        if (s == null) {
+            throw new IllegalArgumentException("principal is null");
+        }
+        String trimmed = s.strip();
+        if (trimmed.startsWith("u:")) {
+            trimmed = trimmed.toLowerCase(Locale.ROOT);
+        }
+        return parse(trimmed).toString();
+    }
+
+    public static boolean isValid(String s) {
+        try {
+            normalize(s);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    public boolean belongsTo(String tenantSlug) {
+        return tenant.equals(tenantSlug);
+    }
+
+    /** {@code g:} and {@code s:} principals: membership-derived. */
+    public boolean isGroup() {
+        return kind == Kind.GROUP || kind == Kind.SOURCE_GROUP;
     }
 
     public static Principal parse(String s) {

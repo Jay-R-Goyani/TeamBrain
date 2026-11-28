@@ -35,6 +35,13 @@ class SlackConnectorFactory implements ConnectorFactory {
         this.clock = clock;
     }
 
+    // documents name only their channel; channel membership (which includes the workspace group
+    // for public channels, so privacy too) is re-read on every run
+    @Override
+    public boolean incrementalSyncTracksPermissions() {
+        return true;
+    }
+
     @Override
     public String type() {
         return TYPE;

@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.awaitility.Awaitility;
@@ -244,18 +245,58 @@ class SyncEngineTests {
                 "other", Map.of(), Map.of(), true, null));
         fake.script(other.id()).pages.add(docs("z", 1L, "Z"));
 
-        int started = connectors.startDueSyncs();
-
-        assertThat(started).isGreaterThanOrEqualTo(2);
-        Awaitility.await().atMost(Duration.ofSeconds(10)).until(() ->
-                "succeeded".equals(connectors.get(connector.id()).sync().status())
-                        && "succeeded".equals(connectors.get(other.id()).sync().status()));
+        // other tests' connectors may be due as well; the scheduler starts a few per tick
+        assertThat(connectors.startDueSyncs()).isPositive();
+        Awaitility.await().atMost(Duration.ofSeconds(30)).until(() -> {
+            connectors.startDueSyncs();
+            return "succeeded".equals(connectors.get(connector.id()).sync().status())
+                    && "succeeded".equals(connectors.get(other.id()).sync().status());
+        });
         // both just ran, so neither is due again (other tests' connectors may be, e.g. pending webhooks)
         var before = List.of(connectors.get(connector.id()).sync().lastAttemptAt(),
                 connectors.get(other.id()).sync().lastAttemptAt());
         connectors.startDueSyncs();
         assertThat(List.of(connectors.get(connector.id()).sync().lastAttemptAt(),
                 connectors.get(other.id()).sync().lastAttemptAt())).isEqualTo(before);
+    }
+
+    @Test
+    void schedulerRunsAtMostTheConfiguredNumberOfSyncsAtOnce() {
+        var hold = new CountDownLatch(1);
+        var ids = new ArrayList<UUID>();
+        for (int i = 0; i < 6; i++) {
+            var c = connectors.create(new CreateConnector(ConnectorTestSupport.newTenant(tenants).slug(), "fake",
+                    "held-" + i, Map.of(), Map.of(), true, null));
+            fake.script(c.id()).pause = hold;
+            ids.add(c.id());
+        }
+        try {
+            for (int tick = 0; tick < 3; tick++) {
+                connectors.startDueSyncs();
+            }
+            long running = ids.stream().filter(id -> "running".equals(connectors.get(id).sync().status())).count();
+            assertThat(running).isBetween(1L, 4L);
+        } finally {
+            hold.countDown();
+        }
+        Awaitility.await().atMost(Duration.ofSeconds(30)).until(() -> {
+            connectors.startDueSyncs();
+            return ids.stream().allMatch(id -> "succeeded".equals(connectors.get(id).sync().status()));
+        });
+    }
+
+    @Test
+    void aRunThatRejectedADocumentDoesntVouchForPermissions() {
+        var foreign = new Acl(List.of("t:somewhere-else:all"));
+        pages(new SyncPage(List.of(doc("a", 1, "A", foreign), doc(tenant.slug(), "b", 1L, "B")), List.of(),
+                SyncCursor.START, false));
+        var result = connectors.syncNow(connector.id(), true);
+        assertThat(result.stats().rejected()).isEqualTo(1);
+        assertThat(connectors.get(connector.id()).sync().permissionsSyncedAt()).isNull();
+
+        pages(docs("c", 1L, "C"));
+        connectors.syncNow(connector.id(), true);
+        assertThat(connectors.get(connector.id()).sync().permissionsSyncedAt()).isNotNull();
     }
 
     @Test

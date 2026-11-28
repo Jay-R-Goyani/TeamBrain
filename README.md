@@ -7,11 +7,12 @@ actions from one place: a web app, Slack, or any MCP-compatible client.
 
 It is similar in concept to Glean, Microsoft 365 Copilot, and Atlassian Rovo.
 
-> **Status: Milestone 2 complete (with warnings).** Real connectors for Google Drive, Confluence,
-> Jira and Slack sync content **with the source's permissions** (fail-closed when they can't be
-> read), source users/groups and memberships, deletions, webhooks and reconciliation, behind a
-> Keycloak-protected admin API. Live accounts haven't been connected in this environment, and
-> search/answers (M3+) don't exist yet. See [docs/project-progress.md](docs/project-progress.md).
+> **Status: Milestone 3 complete with warnings — v0.3, permission-aware knowledge foundation.** Every document's
+> visibility is decided from synced identities, nested groups and ACLs, in PostgreSQL, with a
+> late check that re-verifies stale permissions at the source and fails closed. Proven against
+> two independent oracles (randomized leak suite, the Acme generator's ground truth). Live
+> Google/Atlassian/Slack accounts haven't been connected here; search/answers start in M4.
+> See [docs/project-progress.md](docs/project-progress.md).
 
 ---
 
@@ -92,6 +93,8 @@ Everything else in the diagram is planned. Details:
 - [docs/adr/0002-connector-sync-model.md](docs/adr/0002-connector-sync-model.md) — how syncing, versions and ACLs work
 - [docs/architecture/identity-and-permissions.md](docs/architecture/identity-and-permissions.md) — source identities, ACL principals, fail-closed rules
 - [docs/connectors/](docs/connectors/README.md) — setup guides for Google Drive, Confluence, Jira, Slack
+- [docs/architecture/permissions.md](docs/architecture/permissions.md) — how access is decided (principals, early filter, late check, cache)
+- [docs/development/permissions-guide.md](docs/development/permissions-guide.md) and [docs/testing/security-testing.md](docs/testing/security-testing.md) — using and testing it
 
 ## Technology stack
 
@@ -216,6 +219,9 @@ Run `make help` to list targets. Current state:
 | `make connectors-test` | Connector tests (fake Google/Atlassian/Slack APIs) |
 | `make connectors-check` | PASS/FAIL per connector of the running app |
 | `make test-live-connectors` | Opt-in tests against real accounts (`TB_LIVE_*` variables) |
+| `make permissions-test` | All permission tests (targeted, cache, source checks, Acme truth oracle, leak suite) |
+| `make permissions-leak-test` | Randomized leak suite only (≥ 10,000 checks vs an independent oracle) |
+| `make permissions-performance-test` | `principalsOf` / visibility latency report |
 | `make test` | All tests (Java + Python) |
 | `make eval` | Not implemented (fails with a message) |
 
@@ -244,6 +250,7 @@ commit, testing, and AI-assistant conventions.
 - **M1-D…J — Schema, Acme data, Keycloak, connector framework, Acme + handbook connectors, CI:** done.
 - **Milestone 1:** complete with documented warnings.
 - **Milestone 2 — real connectors:** complete with warnings (see the tracker).
-- M3–M8: not started.
+- **Milestone 3 — permissions you can prove (v0.3):** complete with warnings (see the tracker).
+- M4–M8: not started.
 
 Full tracker: [docs/project-progress.md](docs/project-progress.md).

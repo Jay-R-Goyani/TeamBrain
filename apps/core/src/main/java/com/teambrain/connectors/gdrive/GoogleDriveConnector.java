@@ -8,6 +8,7 @@ import com.teambrain.connectors.spi.ConnectorException;
 import com.teambrain.connectors.spi.Credentials;
 import com.teambrain.connectors.spi.DeletedDocument;
 import com.teambrain.connectors.spi.SourceDocument;
+import com.teambrain.connectors.spi.SourcePermissions;
 import com.teambrain.connectors.spi.SyncContext;
 import com.teambrain.connectors.spi.SyncCursor;
 import com.teambrain.connectors.spi.SyncPage;
@@ -204,6 +205,32 @@ class GoogleDriveConnector implements Connector {
         }
         return new SourceDocument(doc.externalId(), doc.version(), doc.title(), doc.url(), doc.docType(),
                 doc.updatedAt(), doc.metadata(), resolved.acl(), doc.content(), doc.contentType());
+    }
+
+    @Override
+    public boolean checksPermissions() {
+        return true;
+    }
+
+    // two calls: is the file still there (and in scope), then its sharing
+    @Override
+    public SourcePermissions currentPermissions(String externalId, SyncContext ctx) throws ConnectorException {
+        JsonNode file;
+        try {
+            file = http.getJson(api + "/drive/v3/files/" + SourceHttp.enc(externalId)
+                    + "?supportsAllDrives=true&fields=id,trashed,driveId", auth);
+        } catch (SourceHttp.NotFound e) {
+            return SourcePermissions.gone();
+        } catch (SourceHttp.Forbidden e) {
+            return new SourcePermissions(true, Acl.nobody(), false, "Drive refused to show this file");
+        }
+        String fileDrive = file.path("driveId").asString(null);
+        boolean inScope = "drive".equals(corpus) ? driveId.equals(fileDrive) : fileDrive == null;
+        if (file.path("trashed").asBoolean(false) || !inScope) {
+            return SourcePermissions.gone();
+        }
+        var resolved = permissions(externalId, new Identities()).toAcl(ctx.tenantSlug(), GoogleDriveConnectorFactory.TYPE);
+        return new SourcePermissions(true, resolved.acl(), resolved.complete(), resolved.note());
     }
 
     record Content(byte[] bytes, String type, String status) {

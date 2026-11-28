@@ -94,8 +94,12 @@ Users are mapped to TeamBrain users by their Google account email (Google verifi
   account lost access) → deleted.
 - If the token is rejected, the connector starts over with a full listing (logged).
 - Reconcile (daily by default): full listing; files not seen are deleted.
-- Every 2 minutes by default, so a deletion or revoked share is reflected in ≤ ~3 minutes
+- Every 2 minutes by default, so a deletion or revoked share on a file is reflected in ≤ ~3 minutes
   (interval + 1 min scheduler tick + sync time). Drive push notifications aren't used.
+- Sharing inherited from a folder or a shared drive can change without a change entry for each
+  file, so an incremental run only confirms the permissions of files it re-read. Other files count
+  as stale 10 minutes after their last read or reconcile, and reads then ask Drive about that file
+  (`files.get` + `permissions.list`, 200 ms budget; denied if slower or failing).
 
 ## Limitations
 

@@ -95,6 +95,15 @@ public class SyncEngine {
 
     public SyncResult run(ConnectorDefinition def, Connector connector, Collection<String> secretValues,
             boolean reconcile, String trigger) {
+        return run(def, connector, secretValues, reconcile, trigger, false);
+    }
+
+    /**
+     * {@code tracksPermissions}: an incremental run of this source sees every permission change,
+     * so its success confirms all stored ACLs as of the run's start (reconcile always does).
+     */
+    public SyncResult run(ConnectorDefinition def, Connector connector, Collection<String> secretValues,
+            boolean reconcile, String trigger, boolean tracksPermissions) {
         var start = repository.startRun(def.id(), reconcile);
         var hints = repository.pendingHints(def.id());
         repository.insertRun(start.runId(), def, reconcile, trigger);
@@ -166,6 +175,11 @@ public class SyncEngine {
                 identities.sweep(def.tenantId(), def.type(), start.runId());
             }
             repository.markProcessed(hints.eventIds());
+            // a rejected document kept its old ACL, so the run can't vouch for everything; a resumed
+            // reconcile only vouches from when the pass first started
+            if ((reconcile || tracksPermissions) && counts.rejected == 0) {
+                repository.permissionsConfirmed(def.id(), repository.runStartedAt(start.runId()));
+            }
             return finish(def, start.runId(), reconcile, counts, null, timer);
         } catch (Exception e) {
             if (e instanceof InterruptedException) {

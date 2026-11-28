@@ -132,6 +132,8 @@ advisory locks over ShedLock).
 
 Decision: [ADR 0003](../adr/0003-source-permissions-and-admin-auth.md).
 
+M3 concepts (principals, nested groups, recursive SQL, caching, oracles, property tests): [m3-permissions.md](m3-permissions.md).
+
 ## Notes
 
 _Add personal notes, links, and takeaways here._

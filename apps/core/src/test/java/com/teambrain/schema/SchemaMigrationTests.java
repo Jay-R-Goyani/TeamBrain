@@ -25,12 +25,12 @@ class SchemaMigrationTests {
     void allMigrationsAppliedInOrder() {
         var applied = flyway.info().applied();
         assertThat(applied).extracting(m -> m.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5", "6", "7");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
         assertThat(applied).allSatisfy(m -> assertThat(m.getState().isApplied()).isTrue());
         assertThat(flyway.info().pending()).isEmpty();
         assertThat(applied).extracting(MigrationInfo::getDescription)
                 .containsExactly("extensions", "identity", "event publication", "connectors", "documents",
-                        "document connector same tenant", "source identities permissions runs");
+                        "document connector same tenant", "source identities permissions runs", "permissions");
     }
 
     @Test
@@ -204,6 +204,26 @@ class SchemaMigrationTests {
         assertThatThrownBy(() -> jdbc.sql("""
                 INSERT INTO document (tenant_id, source, external_id, source_version, acl) VALUES (?, 's', 'x', 1, '[]')
                 """).param(t).update()).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void visibilityQueryCanUseTheAclIndex() {
+        var indexes = jdbc.sql("SELECT indexdef FROM pg_indexes WHERE tablename = 'document'").query(String.class).list();
+        // ?| needs the default jsonb_ops operator class; jsonb_path_ops would silently force a scan
+        assertThat(indexes).anySatisfy(d -> assertThat(d).contains("document_acl_visible_idx").contains("gin (acl)")
+                .doesNotContain("jsonb_path_ops"));
+        assertThat(indexes).noneSatisfy(d -> assertThat(d).contains("jsonb_path_ops"));
+    }
+
+    @Test
+    void auditEventsNeedAWellFormedAction() {
+        UUID t = tenant();
+        jdbc.sql("INSERT INTO audit_event (tenant_id, actor, action) VALUES (?, 'system', 'identity.linked')").param(t).update();
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO audit_event (tenant_id, actor, action) VALUES (?, 'system', 'DROP TABLE')")
+                .param(t).update()).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.sql("""
+                INSERT INTO audit_event (tenant_id, actor, action, details) VALUES (?, 'system', 'x.y', '[]'::jsonb)""")
+                .param(t).update()).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     private UUID tenant() {

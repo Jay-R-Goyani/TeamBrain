@@ -36,6 +36,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-kafka")
+    implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
 
@@ -56,6 +57,7 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-postgresql")
     testImplementation("org.testcontainers:testcontainers-kafka")
     testImplementation("org.awaitility:awaitility")
+    testImplementation("net.jqwik:jqwik:1.10.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -68,12 +70,28 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 tasks.test {
-    // live tests talk to real Google/Atlassian/Slack accounts: only via the liveTest task
-    useJUnitPlatform { excludeTags("live") }
+    // live tests talk to real Google/Atlassian/Slack accounts: only via the liveTest task;
+    // performance tests run on their own (performanceTest)
+    useJUnitPlatform { excludeTags("live", "performance") }
     // tests get their infrastructure from Testcontainers, not the developer's .env
     environment("TEAMBRAIN_ENV_FILE", "none")
     testLogging {
         events("failed")
+        exceptionFormat = TestExceptionFormat.FULL
+    }
+}
+
+tasks.register<Test>("performanceTest") {
+    description = "Measures principalsOf / visibleDocuments latency (report in build/reports)."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("performance") }
+    environment("TEAMBRAIN_ENV_FILE", "none")
+    outputs.upToDateWhen { false }
+    testLogging {
+        events("passed", "failed")
+        showStandardStreams = true
         exceptionFormat = TestExceptionFormat.FULL
     }
 }

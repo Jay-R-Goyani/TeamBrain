@@ -102,6 +102,14 @@ public final class FakeSlack {
                     .map(c -> Map.of("id", c.id, "name", c.name, "is_private", c.isPrivate, "is_member", c.botIsMember))
                     .toList(), "response_metadata", Map.of("next_cursor", ""));
         }));
+        api.on("GET", "/slack/api/conversations.info", r -> call(r, () -> {
+            var c = channels.get(r.q("channel"));
+            if (c == null) {
+                return Map.of("ok", false, "error", "channel_not_found");
+            }
+            return Map.of("channel", Map.of("id", c.id, "name", c.name, "is_private", c.isPrivate,
+                    "is_member", c.botIsMember, "is_im", false, "is_mpim", false));
+        }));
         api.on("GET", "/slack/api/conversations.members", r -> call(r, () -> {
             var c = channels.get(r.q("channel"));
             return Map.of("members", c.members, "response_metadata", Map.of("next_cursor", ""));

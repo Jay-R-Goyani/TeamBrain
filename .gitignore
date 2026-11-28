@@ -99,3 +99,6 @@ evals/reports/
 # --- Logs -------------------------------------------------------------------
 *.log
 logs/
+
+# jqwik remembers failing samples here
+.jqwik-database

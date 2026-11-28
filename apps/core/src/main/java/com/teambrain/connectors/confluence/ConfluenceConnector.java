@@ -9,6 +9,7 @@ import com.teambrain.connectors.spi.ConnectorException;
 import com.teambrain.connectors.spi.Credentials;
 import com.teambrain.connectors.spi.DeletedDocument;
 import com.teambrain.connectors.spi.SourceDocument;
+import com.teambrain.connectors.spi.SourcePermissions;
 import com.teambrain.connectors.spi.SyncContext;
 import com.teambrain.connectors.spi.SyncCursor;
 import com.teambrain.connectors.spi.SyncPage;
@@ -16,6 +17,7 @@ import com.teambrain.connectors.support.Grants;
 import com.teambrain.connectors.support.Html;
 import com.teambrain.identity.SourceIdentities;
 import com.teambrain.identity.SourceIdentityBatch;
+import com.teambrain.permissions.Acl;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -198,6 +200,22 @@ class ConfluenceConnector implements Connector {
                 : new Cursor("reconcile", c.since(), c.highWater(), null, spaces, c.spaceIndex() + 1, c.run());
         boolean more = next != null || c.spaceIndex() + 1 < spaces.size();
         return new SyncPage(docs, List.of(), cursor(cursor), more).withIdentities(found.drain());
+    }
+
+    @Override
+    public boolean checksPermissions() {
+        return true;
+    }
+
+    @Override
+    public SourcePermissions currentPermissions(String externalId, SyncContext ctx) throws ConnectorException {
+        try {
+            return SourcePermissions.of(page(externalId, ctx));
+        } catch (SourceHttp.NotFound e) {
+            return SourcePermissions.gone();
+        } catch (SourceHttp.Forbidden e) {
+            return new SourcePermissions(true, Acl.nobody(), false, "Confluence refused to show this page");
+        }
     }
 
     /** The page as a document, or null if it's trashed/archived (= deleted for us). */
@@ -391,7 +409,9 @@ class ConfluenceConnector implements Connector {
             String email = u.path("email").asString(null);
             boolean active = !"app".equals(u.path("accountType").asString("atlassian"));
             users.put(id, new SourceIdentityBatch.User(id, email == null || email.isBlank() ? null : email,
-                    email != null && !email.isBlank(), u.path("displayName").asString(null), active,
+                    // customer (service desk) and app accounts can carry addresses nobody verified
+                    email != null && !email.isBlank() && "atlassian".equals(u.path("accountType").asString("")),
+                    u.path("displayName").asString(null), active,
                     Map.of("accountType", u.path("accountType").asString(""))));
         }
 

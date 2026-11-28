@@ -24,6 +24,15 @@ spring:
       properties:
         enable.idempotence: true
 
+  data:
+    redis:
+      # principal cache; on any Redis error the app computes from PostgreSQL instead
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_HOST_PORT:16379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 200ms
+      connect-timeout: 500ms
+
   security:
     oauth2:
       resourceserver:
@@ -53,6 +62,10 @@ server:
       enabled: false
 
 management:
+  health:
+    # Redis is an optional cache: its outage mustn't mark the app unhealthy
+    redis:
+      enabled: false
   endpoints:
     web:
       exposure:
@@ -89,6 +102,8 @@ teambrain:
     scheduler:
       enabled: ${TEAMBRAIN_SCHEDULER_ENABLED:true}
       tick: PT1M
+      # each running sync holds a pooled connection (its lock); stay well under the pool size (10)
+      max-concurrent-syncs: 4
     # real services by default; tests point these at local fakes
     endpoints:
       google-authorize: https://accounts.google.com/o/oauth2/v2/auth
@@ -101,6 +116,16 @@ teambrain:
       slack-token: https://slack.com/api/oauth.v2.access
       slack-api: https://slack.com/api
       oauth-redirect-uri: ${TEAMBRAIN_OAUTH_REDIRECT_URI:http://localhost:8080/api/v1/oauth/callback}
+  permissions:
+    cache-enabled: ${TEAMBRAIN_PERMISSION_CACHE:true}
+    cache-ttl: PT5M
+    redis-retry-after: PT5S
+    invalidation-retry: PT5S
+    # older than this, the late check asks the source before allowing access
+    max-staleness: PT10M
+    source-check-timeout: PT0.2S
+    max-concurrent-source-checks: 32
+    max-visible-results: 200
   # set by `make seed` / `make ingest`; the app runs the task and exits
   task: ${TEAMBRAIN_TASK:}
   acme:

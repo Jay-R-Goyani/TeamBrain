@@ -28,6 +28,13 @@ class AcmeConnectorFactory implements ConnectorFactory {
         this.json = json;
     }
 
+    // every changed dataset is walked in full, so a successful run means
+    // every ACL is current
+    @Override
+    public boolean incrementalSyncTracksPermissions() {
+        return true;
+    }
+
     @Override
     public String type() {
         return TYPE;

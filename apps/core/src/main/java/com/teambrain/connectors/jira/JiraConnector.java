@@ -9,6 +9,7 @@ import com.teambrain.connectors.spi.ConnectorException;
 import com.teambrain.connectors.spi.Credentials;
 import com.teambrain.connectors.spi.DeletedDocument;
 import com.teambrain.connectors.spi.SourceDocument;
+import com.teambrain.connectors.spi.SourcePermissions;
 import com.teambrain.connectors.spi.SyncContext;
 import com.teambrain.connectors.spi.SyncCursor;
 import com.teambrain.connectors.spi.SyncPage;
@@ -154,6 +155,22 @@ class JiraConnector implements Connector {
         }
         return new SyncPage(docs, deletions, new SyncCursor(json.writeValueAsString(next)), true)
                 .withIdentities(drainIdentities());
+    }
+
+    @Override
+    public boolean checksPermissions() {
+        return true;
+    }
+
+    @Override
+    public SourcePermissions currentPermissions(String externalId, SyncContext ctx) throws ConnectorException {
+        try {
+            JsonNode issue = client().get("/rest/api/3/issue/" + SourceHttp.enc(externalId) + "?fields=" + FIELDS);
+            return SourcePermissions.of(issue(issue, ctx));
+        } catch (SourceHttp.NotFound | SourceHttp.Forbidden e) {
+            // same as a webhook hint: gone, or the connector can't see it any more
+            return SourcePermissions.gone();
+        }
     }
 
     private SourceDocument issue(JsonNode issue, SyncContext ctx) throws ConnectorException {
@@ -384,7 +401,9 @@ class JiraConnector implements Connector {
         String id = user.path("accountId").asString(null);
         if (id != null) {
             String email = user.path("emailAddress").asString(null);
-            users.put(id, new SourceIdentityBatch.User(id, email, email != null, user.path("displayName").asString(null),
+            // customer (service desk) and app accounts can carry addresses nobody verified
+            boolean verified = email != null && "atlassian".equals(user.path("accountType").asString(""));
+            users.put(id, new SourceIdentityBatch.User(id, email, verified, user.path("displayName").asString(null),
                     user.path("active").asBoolean(true), Map.of()));
         }
         return id;

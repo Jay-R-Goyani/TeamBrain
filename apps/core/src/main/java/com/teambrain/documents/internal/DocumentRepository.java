@@ -47,6 +47,11 @@ public class DocumentRepository {
         public boolean observedBefore(Instant observed) {
             return aclObservedAt == null || aclObservedAt.isBefore(observed);
         }
+
+        /** Whether {@code doc} grants nobody that the stored ACL doesn't: always safe to apply. */
+        public boolean narrowedBy(DocumentWrite doc) {
+            return !doc.permissionsComplete() || acl.containsAll(doc.acl().principals());
+        }
     }
 
     public StoredState find(UUID tenantId, String source, String externalId, boolean forUpdate) {
@@ -127,13 +132,47 @@ public class DocumentRepository {
     public void updatePermissions(UUID id, DocumentWrite doc, Instant observed) {
         jdbc.sql("""
                 UPDATE document SET acl = :acl::jsonb, permission_state = :permState, permission_note = :permNote,
-                    acl_observed_at = :observed, updated_at = now()
-                WHERE id = :id AND (acl_observed_at IS NULL OR acl_observed_at < :observed)
+                    acl_observed_at = GREATEST(acl_observed_at, :observed), updated_at = now()
+                WHERE id = :id
                 """)
                 .param("id", id)
                 .param("acl", json.writeValueAsString(doc.acl().principals()))
                 .param("permState", doc.permissionState())
                 .param("permNote", doc.permissionNote())
+                .param("observed", Timestamp.from(observed))
+                .update();
+    }
+
+    public record PermissionRow(UUID id, UUID connectorId, String source, String externalId, long version,
+            boolean deleted, List<String> acl, String permissionState, Instant aclObservedAt) {
+    }
+
+    public PermissionRow lockPermissions(UUID tenantId, UUID id) {
+        return jdbc.sql("""
+                SELECT id, connector_id, source, external_id, source_version, deleted_at IS NOT NULL AS deleted,
+                       acl::text AS acl, permission_state, acl_observed_at
+                FROM document WHERE tenant_id = ? AND id = ? FOR UPDATE
+                """)
+                .params(tenantId, id)
+                .query((rs, n) -> new PermissionRow(rs.getObject("id", UUID.class),
+                        rs.getObject("connector_id", UUID.class), rs.getString("source"), rs.getString("external_id"),
+                        rs.getLong("source_version"), rs.getBoolean("deleted"),
+                        json.readValue(rs.getString("acl"), new TypeReference<List<String>>() { }),
+                        rs.getString("permission_state"),
+                        rs.getTimestamp("acl_observed_at") == null ? null : rs.getTimestamp("acl_observed_at").toInstant()))
+                .optional()
+                .orElse(null);
+    }
+
+    /** One statement, so the ACL and its state never change separately. */
+    public void setPermissions(UUID id, List<String> acl, String state, String note, Instant observed) {
+        jdbc.sql("""
+                UPDATE document SET acl = :acl::jsonb, permission_state = :state, permission_note = :note,
+                    acl_observed_at = :observed,
+                    updated_at = CASE WHEN acl = :acl::jsonb AND permission_state = :state THEN updated_at ELSE now() END
+                WHERE id = :id
+                """)
+                .param("id", id).param("acl", json.writeValueAsString(acl)).param("state", state).param("note", note)
                 .param("observed", Timestamp.from(observed))
                 .update();
     }

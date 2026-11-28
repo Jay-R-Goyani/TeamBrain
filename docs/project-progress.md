@@ -1,7 +1,7 @@
 # Project Progress
 
-- **Current milestone:** M2 — Real connectors (**complete with warnings**)
-- **Current stage:** M2 done. Next: M3 (not started)
+- **Current milestone:** M3 — Permissions you can prove, v0.3 (**complete with warnings**)
+- **Current stage:** M3 done. Next: M4 (not started)
 - **Last updated:** 2026-11-28
 
 Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
@@ -15,7 +15,7 @@ Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
 |---|-----------|-----------------|--------|
 | M1 | Foundation | Repository, infrastructure, core app, schema, Acme data, Keycloak, connectors, CI | DONE (with warnings) |
 | M2 | Real connectors | Google Drive, Confluence, Jira, Slack; source identities, permission sync, webhooks, reconciliation, OAuth, admin auth | DONE (with warnings) |
-| M3 | Ingestion and connectors | Acme synthetic data, document model, first connectors with permission sync | NOT STARTED |
+| M3 | Permissions you can prove (v0.3) | Principals, nested groups, principalsOf + Redis cache + invalidation, early filter, late check with source re-verification, audit, oracle + property leak tests | DONE (with warnings) |
 | M4 | Indexing and permission-aware search | Python parsing/embedding workers, pgvector + full-text hybrid search, people search | NOT STARTED |
 | M5 | Grounded answers | Spring AI answer generation with citations, reranking | NOT STARTED |
 | M6 | Web and admin apps | React + TypeScript end-user and admin front ends | NOT STARTED |
@@ -347,7 +347,99 @@ real connectors plus the identity and permission sync they need, so the tracker 
 | No PKCE (confidential clients only) | Low | OPEN |
 | Identities of a removed connector's source remain (grant nothing) | Low | OPEN |
 
-## M3–M8
+## M3 — Permissions you can prove (v0.3)
+
+Built on the M2 identities and ACLs; nothing was duplicated (the existing `Principal`/`Acl`,
+`source_identity`, `document.acl` and event machinery were extended).
+
+### Completed work
+
+| Stage | Result |
+|-------|--------|
+| A Review | M1/M2 inspected; plan: rules in `permissions`, the read gate in `documents` (only module allowed to read documents), source checks behind an interface implemented by `connectors` |
+| B Principals | `Principal.normalize/isValid/belongsTo/isGroup`; tenant in every principal; `Acl` normalizes |
+| C Identity | ambiguity rule (same verified email twice → nobody), Atlassian `customer`/`app` emails unverified, remap after import, `AccessChange` events on every link/unlink/status/membership change, audit trail |
+| D Groups | one recursive SQL statement (`Users.access`): group tree + nested groups + source groups, `UNION` (cycle-safe), only active groups and accounts |
+| E ACLs | OR semantics documented; atomic updates; narrower ACLs always apply; V8 `jsonb_ops` GIN index for `?|`; `connector_one_per_type` |
+| F principalsOf | `AccessPrincipals.principalsOf/groupsOf/compute`; immutable, sorted |
+| G Cache | Redis, 5 min TTL, per tenant+user, generation counters (no stale write-back), fallback to PostgreSQL, retry of failed invalidations; `TenantStatusChanged`, `UserStatusChanged` |
+| H Early filter | `DocumentAccess.visibleDocuments`: ACL test in SQL, tenant-scoped, no deleted/quarantined |
+| I Late check | `DocumentAccess.canRead` + `AccessPolicy`: freshness (10 min), source check (200 ms, 32 concurrent), source answer can only narrow; Drive/Confluence/Jira/Slack `currentPermissions` |
+| J Oracle | `PermissionOracle` (independent) and the Acme `truth.json` |
+| K Targeted tests | principals, policy, resolution, identity, cache, document access, source checks, admin API, architecture |
+| L Property tests | jqwik leak suite, fixed seed + random seed |
+| M Freshness / performance | `RevocationFreshnessTests`, `PrincipalPerformanceTests` |
+| N Observability | `teambrain.permissions.*` metrics, `teambrain.security` log, `audit_event` |
+| O Admin | `/api/v1/admin/permissions/**`, `/users/{id}/status`, `/tenants/{slug}/status`, `/audit` |
+| P CI + docs | Acme data generated in CI, leak suite gates the build, perf report; docs below |
+| Q–R Audit + fixes | below |
+
+Also fixed while testing: the scheduler started every due connector at once and could exhaust the
+connection pool (each sync holds one for its lock): now `max-concurrent-syncs` (4); `@Async` work
+(Kafka externalization) ran on the single scheduler thread: now its own executor.
+
+### M3 measured results
+
+All measured on 2026-11-28, macOS (Apple Silicon, 16 CPUs), local Docker, Testcontainers
+PostgreSQL 17 + Redis 8, fake source APIs. **No live Google/Atlassian/Slack account was used.**
+
+| Check | Result |
+|-------|--------|
+| `make test`: 266 Java tests + 19 Python | PASS |
+| Leak suite (jqwik): 115 worlds (≈60 with group cycles), ≈335 random changes, ≈19,200 user×document checks (≈2,400 grants), plus cross-tenant user refs | **0 leaks, 0 wrong denials**; fixed seed `20261128` + one random seed per run (printed) |
+| Acme truth oracle: 200 users × 2,000 objects (early filter, 400,000 pairs) + 10,000 sampled late checks | **0 mismatches** |
+| Targeted suites (nested groups, cycles, identity, ACLs, cache, private channels, late check, admin API, architecture) | PASS |
+| Revocation, 20 runs each: Drive share removed → incremental sync | p50 8–10 ms, p95 9–13 ms, max ≤ 14 ms; 20/20 |
+| … Drive share removed, stale document → late check asks Drive | p50 3–5 ms, p95 5–6 ms; 20/20 |
+| … Slack private channel member removed → sync | p50 56–66 ms, p95 63–144 ms; 20/20 |
+| … TeamBrain group membership removed → import | p50 14–21 ms, p95 18–28 ms; 20/20 |
+| … user disabled | p50 3–4 ms, p95 4–6 ms; 20/20 |
+| Revocation end to end with real scheduling | **not measured**: add the polling delay (Slack/Drive file changes ≤ 2 min interval + 1 min tick; Confluence/Jira reconcile 30 min unless webhooks or the late check catch it). 5-minute target: met for TeamBrain-side changes and for Slack/Drive via sync or the late check; **not verified against live sources** |
+| principalsOf, 2,000 users / 400 groups / 3 sources / 20,000 docs, 1,000 users each | cached p95 **0.48–0.69 ms** (target < 5), uncached p95 **2.51–5.02 ms** (target < 50), DB-only p95 1.25–1.62 ms (two runs, before and after the audit fixes) |
+| visibleDocuments (same data, limit 50) | p95 1.6–2.1 ms (no filter), 1.4–1.8 ms (title filter) |
+| End to end on the local stack (app on 18081, real Keycloak/Postgres/Redis, Acme data) | 401 without token; nested group principals; grants/denials match ACLs; Redis stopped → same decisions from PostgreSQL; disable → `USER_DISABLED` and audited; no token in logs; smoke checks PASS |
+| Mutation testing: 12 permission bugs injected into production code (skip nested TeamBrain / source groups, keep disabled users, count inactive accounts, show deleted docs, drop the tenant filter, ignore deletion, ignore staleness, no cache invalidation, map unverified emails, prefix ACL match, accept another user's cache entry) | **12/12 caught** by the permission suites on the final code (the leak suite alone: 11; the forged cache entry needs the targeted test) |
+| Live permission checks (`make test-live-connectors`) | NOT TESTED: no credentials |
+
+### Independent audit (fresh reviewer, read-only) and outcome
+
+| # | Finding | Severity | Status |
+|---|---------|----------|--------|
+| 1 | Slack: making a public channel private left old threads with the workspace principal while the connector still vouched for them | High | FIXED: ACL = channel group only; a public channel's group contains `workspace`; regression test |
+| 2 | Drive vouched for all files after incremental runs, but inherited/shared-drive sharing changes may not appear per file | High | FIXED: Drive no longer vouches; files are fresh only when re-read or after reconcile, else checked at Drive |
+| 3 | Two connectors of one type in a tenant would share source groups | High (config) | FIXED: unique index (the service already refused it) |
+| 4 | A run with a rejected document still vouched for all permissions | Medium | FIXED + test |
+| 5 | A resumed reconcile vouched as of the resume, not the pass start | Medium | FIXED (uses the run's first start) |
+| 6 | Tenant suspension had no invalidation path | Medium | FIXED: `PUT /admin/tenants/{slug}/status` + `TenantStatusChanged`; SQL edits documented as TTL-bounded |
+| 7 | Admin "visible documents" returned titles (Slack titles are message text) | Medium | FIXED: ids only |
+| 8 | Late check re-reads the ACL, not group memberships | Medium | OPEN, documented (bounded by the connector's sync interval) |
+| 9 | A narrowing read before a late-check refresh could be dropped by observation time | Medium/Low | FIXED: narrower ACLs always apply; test |
+| 10 | Duplicate verified emails: first account won; Atlassian customer emails counted as verified | Low | FIXED: both unmapped (order-independent; oracle updated); only `atlassian` accounts verified |
+| 11 | Import changing an email didn't re-map accounts | Low | FIXED: import re-applies mapping; test |
+| 12 | Generation keys had a TTL | Low | FIXED: no TTL (local Redis is also `noeviction`) |
+| 13 | Failed invalidation: other instances may serve ≤ 5 min | Low | OPEN, documented |
+| 14 | Concurrency slot released on timeout while the source call continued | Low | FIXED: held until the call ends |
+| 15 | Source ACL stored without a tenant check in `Documents` | Low | FIXED (`requireTenant`) |
+| 16 | `teambrain-admin` is global across tenants | Info | OPEN by design (ADR 0003), documented |
+| 17 | A log line could include principal values | Info | FIXED |
+| 18 | `t:<tenant>:all` covers users without an account at that source | Info | Accepted, documented |
+| 19 | `chunk.acl` not maintained yet; `.jqwik-database` not ignored | Info | `.gitignore` fixed; chunk ACLs are M4 work |
+
+Classification summary: PASS: fail-closed decisions, tenant isolation, recursion, cache race, ACL
+atomicity, admin auth, oracle independence, CI gating. WARNING: findings 8, 13, 16, 18. NOT TESTED:
+live sources (Drive inherited-permission behaviour, Confluence/Jira source-check latency vs 200 ms),
+multi-instance cache behaviour.
+
+### Warnings / not done
+
+- No live verification with Google/Atlassian/Slack; all provider behaviour is from fakes built on
+  the published API specs.
+- Confluence and Jira source checks make several API calls; against real Atlassian they will often
+  exceed 200 ms and deny (availability, not security). Webhooks or a shorter reconcile keep those
+  documents fresh.
+- Drive group members aren't synced (since M2): group-shared Drive files are readable by nobody.
+
+## M4–M8
 
 Not started. Completed work, pending work, and verification results will be added
 when each milestone begins.

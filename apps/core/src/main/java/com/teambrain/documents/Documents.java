@@ -3,6 +3,7 @@ package com.teambrain.documents;
 import com.teambrain.documents.internal.DocumentRepository;
 import com.teambrain.documents.internal.DocumentRepository.StoredState;
 import com.teambrain.documents.internal.ObjectStore;
+import com.teambrain.permissions.Acl;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -47,7 +48,7 @@ public class Documents {
         // cheap pre-check so unchanged documents don't get re-uploaded
         StoredState before = repository.find(doc.tenantId(), doc.source(), doc.externalId(), false);
         if (before != null && doc.version() <= before.version()) {
-            return before.permissionsDifferFrom(doc) && before.observedBefore(observed)
+            return before.permissionsDifferFrom(doc) && (before.observedBefore(observed) || before.narrowedBy(doc))
                     ? updatePermissions(doc, observed) : WriteOutcome.STALE;
         }
         if (before != null && before.sameAs(doc, hash)) {
@@ -93,8 +94,10 @@ public class Documents {
     private WriteOutcome updatePermissions(DocumentWrite doc, Instant observed) {
         return tx.execute(s -> {
             StoredState current = repository.find(doc.tenantId(), doc.source(), doc.externalId(), true);
+            // newer observations win; a narrower ACL wins even if read earlier (an older narrowing can
+            // only deny too much until the next read, never let anyone in)
             if (current == null || current.deleted() || !current.permissionsDifferFrom(doc)
-                    || !current.observedBefore(observed)) {
+                    || !(current.observedBefore(observed) || current.narrowedBy(doc))) {
                 return WriteOutcome.STALE;
             }
             repository.updatePermissions(current.id(), doc, observed);
@@ -128,6 +131,42 @@ public class Documents {
         });
     }
 
+
+    /**
+     * Stores permissions just read from the source by the late check. Applied only if newer than
+     * what's stored; incomplete means nobody. Publishes a PERMISSIONS change if anything changed.
+     * Returns whether the stored ACL changed.
+     */
+    public boolean applyCheckedPermissions(UUID tenantId, String tenantSlug, UUID documentId, Acl acl,
+            boolean complete, String note, Instant observedAt) {
+        acl.requireTenant(tenantSlug);
+        return Boolean.TRUE.equals(tx.execute(s -> {
+            var row = repository.lockPermissions(tenantId, documentId);
+            if (row == null || row.deleted()
+                    || (row.aclObservedAt() != null && !row.aclObservedAt().isBefore(observedAt))) {
+                return false;
+            }
+            List<String> principals = complete ? acl.principals() : List.of();
+            String state = complete ? "complete" : "incomplete";
+            repository.setPermissions(row.id(), principals, state, complete ? null : note, observedAt);
+            boolean changed = !row.acl().equals(principals) || !row.permissionState().equals(state);
+            if (changed) {
+                publish(tenantId, row.id(), row.connectorId(), row.source(), row.externalId(), row.version(),
+                        DocumentChanged.ChangeType.PERMISSIONS);
+            }
+            return changed;
+        }));
+    }
+
+    /** Tombstones a document its source says is gone (found by the late check). */
+    public WriteOutcome deleteChecked(UUID tenantId, UUID documentId) {
+        var row = tx.execute(s -> repository.lockPermissions(tenantId, documentId));
+        if (row == null || row.deleted()) {
+            return WriteOutcome.UNCHANGED;
+        }
+        return delete(new DocumentDeletion(tenantId, row.connectorId(), row.source(), row.externalId(),
+                -1));
+    }
 
     public void markSeen(UUID tenantId, String source, List<String> externalIds, UUID runId) {
         if (!externalIds.isEmpty()) {

@@ -28,17 +28,47 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v6
-      # -Werror build plus every test: Modulith boundaries, Testcontainers integration tests
-      # (Postgres/pgvector, Kafka, SeaweedFS), and the Drive/Confluence/Jira/Slack connectors against
-      # local fake APIs. Live tests (tag "live") need real accounts and never run here.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: acme/requirements.txt
+      # truth.json from the generator is the ground truth for AcmeTruthOracleTests
+      - name: Generate the Acme dataset
+        working-directory: acme
+        run: |
+          pip install -r requirements.txt
+          python -m acme_gen generate --seed 42 --out generated/acme-retail --overwrite
+      # -Werror build plus every test: Modulith boundaries, migrations, Testcontainers integration tests
+      # (Postgres/pgvector, Kafka, SeaweedFS, Redis), the Drive/Confluence/Jira/Slack connectors against
+      # local fake APIs, and the permission suites: targeted tests, the Acme truth oracle, and the jqwik
+      # leak suite (fails the build on any leak or on fewer than 10,000 checks). Live tests (tag "live")
+      # need real accounts and never run here.
       - name: Build and test
         run: ./gradlew build --no-daemon
+        env:
+          TB_REQUIRE_ACME_DATA: "true"
+      # report only: shared runners are too noisy to enforce latency targets
+      - name: Permission performance (report)
+        run: ./gradlew performanceTest --no-daemon
+        env:
+          TB_PERF_ENFORCE: "false"
+      - name: Permission results summary
+        if: always()
+        run: |
+          {
+            echo "### Permission suites"
+            echo '```'
+            cat build/reports/permission-leak-summary.txt build/reports/revocation-freshness.txt \
+                build/reports/permission-performance.txt 2>/dev/null || echo "no reports"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: core-test-reports
-          path: apps/core/build/reports/tests/test
+          path: apps/core/build/reports
 
   acme:
     name: Acme generator (lint + tests)

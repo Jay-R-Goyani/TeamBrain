@@ -34,6 +34,8 @@ public final class FakeDrive {
     public final AtomicInteger rateLimitNext = new AtomicInteger();
     public final AtomicInteger quotaNext = new AtomicInteger();
     public final AtomicInteger failNext = new AtomicInteger();
+    /** every API call takes this long (to test timeouts) */
+    public volatile long delayMillis;
     // >= 0: that many file listings succeed, then every listing returns 503
     public final AtomicInteger listingsBeforeOutage = new AtomicInteger(-1);
     private final AtomicInteger tokens = new AtomicInteger(1);
@@ -180,6 +182,13 @@ public final class FakeDrive {
         });
         api.on("GET", "/google/drive/v3/files/*", r -> {
             File f = files.get(r.wildcards().getFirst());
+            if (f == null) {
+                return guarded(r, () -> json(404, Map.of("error", Map.of("code", 404, "message", "File not found"))));
+            }
+            if (!"media".equals(r.q("alt"))) {
+                // files.get metadata (the late permission check asks for id, trashed, driveId)
+                return guarded(r, () -> json(meta(f)));
+            }
             return guarded(r, () -> FakeApi.text(200, f.content, Map.of("Content-Type", f.mimeType)));
         });
     }
@@ -191,6 +200,13 @@ public final class FakeDrive {
 
     // auth + injected failures shared by every API route
     private FakeApi.Response guard(FakeApi.Request r) {
+        if (delayMillis > 0) {
+            try {
+                Thread.sleep(delayMillis);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         if (!("Bearer " + accessToken).equals(r.header("Authorization"))) {
             return json(401, Map.of("error", "invalid token"));
         }

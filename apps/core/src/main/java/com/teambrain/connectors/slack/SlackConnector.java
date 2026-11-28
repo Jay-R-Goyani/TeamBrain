@@ -8,10 +8,11 @@ import com.teambrain.connectors.spi.ConnectorException;
 import com.teambrain.connectors.spi.Credentials;
 import com.teambrain.connectors.spi.DeletedDocument;
 import com.teambrain.connectors.spi.SourceDocument;
+import com.teambrain.connectors.spi.SourcePermissions;
 import com.teambrain.connectors.spi.SyncContext;
 import com.teambrain.connectors.spi.SyncCursor;
-import com.teambrain.connectors.spi.SyncPage;
 import com.teambrain.connectors.spi.SyncPage.SweepScope;
+import com.teambrain.connectors.spi.SyncPage;
 import com.teambrain.identity.SourceIdentityBatch;
 import com.teambrain.permissions.Acl;
 import com.teambrain.permissions.Principal;
@@ -185,7 +186,14 @@ class SlackConnector implements Connector {
                 accessible.put(id, new Channel(ch.path("name").asString(id), isPrivate, old == null ? null : old.latest()));
                 groups.add(new SourceIdentityBatch.Group(id, "#" + ch.path("name").asString(id),
                         Map.of("private", isPrivate)));
-                members.add(new SourceIdentityBatch.GroupMembers(id, channelMembers(id)));
+                // a public channel is readable by the whole workspace (no guests): its group contains the
+                // workspace group. Documents only name the channel, so a privacy change is a membership
+                // change, re-read on every run, and no stored ACL goes stale.
+                var channelMembers = new ArrayList<>(channelMembers(id));
+                if (!isPrivate) {
+                    channelMembers.add(SourceIdentityBatch.Member.group(WORKSPACE));
+                }
+                members.add(new SourceIdentityBatch.GroupMembers(id, channelMembers));
             }
             next = blankToNull(page.path("response_metadata").path("next_cursor").asString(null));
         } while (next != null);
@@ -277,6 +285,36 @@ class SlackConnector implements Connector {
         return recent.isAfter(floor) ? recent : floor;
     }
 
+    @Override
+    public boolean checksPermissions() {
+        return true;
+    }
+
+    // Same rules as the setup phase: the bot must still be in the channel and the channel in scope.
+    // Who is in the channel comes from the synced members, not from this check.
+    @Override
+    public SourcePermissions currentPermissions(String externalId, SyncContext ctx) throws ConnectorException {
+        int slash = externalId.indexOf('/');
+        if (slash < 0) {
+            return SourcePermissions.gone();
+        }
+        String channel = externalId.substring(0, slash);
+        try {
+            JsonNode info = call("conversations.info", "channel=" + SourceHttp.enc(channel)).path("channel");
+            boolean isPrivate = info.path("is_private").asBoolean(false);
+            if (!info.path("is_member").asBoolean(false) || info.path("is_im").asBoolean(false)
+                    || info.path("is_mpim").asBoolean(false) || (isPrivate && !includePrivate)
+                    || (!allowlist.isEmpty() && !allowlist.contains(channel))
+                    || firstMessage(channel, externalId.substring(slash + 1)) == null) {
+                return SourcePermissions.gone();
+            }
+            return new SourcePermissions(true,
+                    Acl.of(List.of(Principal.sourceGroup(ctx.tenantSlug(), SlackConnectorFactory.TYPE, channel))), true, null);
+        } catch (SourceHttp.NotFound e) {
+            return SourcePermissions.gone();
+        }
+    }
+
     private SourceDocument thread(String channel, Channel ch, JsonNode root, String domain, SyncContext ctx)
             throws ConnectorException {
         String ts = root.path("ts").asString();
@@ -314,15 +352,11 @@ class SlackConnector implements Connector {
         metadata.put("private", ch.isPrivate());
         metadata.put("author", root.path("user").asString(""));
         metadata.put("replyCount", messages.size() - 1);
-        var principals = new ArrayList<Principal>();
-        principals.add(Principal.sourceGroup(ctx.tenantSlug(), SlackConnectorFactory.TYPE, channel));
-        if (!ch.isPrivate()) {
-            principals.add(Principal.sourceGroup(ctx.tenantSlug(), SlackConnectorFactory.TYPE, WORKSPACE));
-        }
+        var acl = Acl.of(List.of(Principal.sourceGroup(ctx.tenantSlug(), SlackConnectorFactory.TYPE, channel)));
         return new SourceDocument(channel + "/" + ts, version.movePointRight(6).longValue(),
                 "#" + ch.name() + ": " + (first.length() > 80 ? first.substring(0, 80) + "…" : first),
                 domain == null ? null : "https://" + domain + "/archives/" + channel + "/p" + ts.replace(".", ""),
-                "slack_thread", fromTs(ts), metadata, Acl.of(principals),
+                "slack_thread", fromTs(ts), metadata, acl,
                 text.toString().getBytes(StandardCharsets.UTF_8), "text/plain; charset=utf-8");
     }
 

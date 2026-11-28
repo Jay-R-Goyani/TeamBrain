@@ -3,11 +3,13 @@
 The TeamBrain backend: a Spring Boot **modular monolith** with module boundaries enforced by
 Spring Modulith ([ADR 0001](../../docs/adr/0001-modular-monolith.md)).
 
-> **Status: end of Milestone 2.** Flyway schema; identity import and source identities; connector
-> framework (incremental + reconcile, version guard, permission sync with quarantine, S3 content,
-> Kafka events via outbox, scheduler with cross-instance locking, OAuth, webhooks); connectors for
-> Acme, GitLab handbook, Google Drive, Confluence, Jira and Slack; admin API behind Keycloak
-> (`teambrain-admin`). **Not implemented yet:** permission-filtered reads, search, answers (M3+).
+> **Status: end of Milestone 3 (v0.3).** Flyway schema; identity import and source identities;
+> connector framework (incremental + reconcile, permission sync with quarantine, S3 content, Kafka
+> events via outbox, scheduler, OAuth, webhooks); connectors for Acme, GitLab handbook, Google
+> Drive, Confluence, Jira and Slack; **permission enforcement**: `principalsOf` (nested groups,
+> source accounts and groups, Redis cache with event invalidation), `visibleDocuments` (ACL filter
+> in SQL), `canRead` (late check with source re-verification); audit log; admin API behind
+> Keycloak (`teambrain-admin`). **Not implemented yet:** search, answers (M4+).
 
 ## Versions
 
@@ -27,8 +29,9 @@ with Spring Boot (2.1.x ↔ 4.1.x), and re-check `V3__event_publication.sql` aga
 jar's schema when you do.
 
 Dependencies: webmvc, actuator, validation, jdbc (`JdbcClient`, no JPA), flyway (+ postgres
-module), kafka, `spring-modulith-starter-jdbc` (event registry), `spring-modulith-events-kafka`
-(externalization), AWS S3 SDK.
+module), kafka, data-redis (principal cache), oauth2-resource-server, `spring-modulith-starter-jdbc`
+(event registry), `spring-modulith-events-kafka` (externalization), AWS S3 SDK. Tests: jqwik 1.10.2
+(property-based leak suite; runs on the JUnit 6 platform).
 
 ## Prerequisites
 
@@ -48,6 +51,7 @@ From the repository root:
 | `make app-run` | Run on `http://127.0.0.1:8080` against the local stack (`make infra-up` first) |
 | `make app-check` | Smoke-test the running app |
 | `make connectors-test` | Connector tests only (fake source APIs) |
+| `make permissions-test` / `permissions-leak-test` / `permissions-performance-test` | Permission suites ([guide](../../docs/testing/security-testing.md)) |
 | `make test-live-connectors` | Opt-in tests against real accounts |
 | `make seed` | Generate Acme data, import users/groups (runs migrations), sync Keycloak, verify |
 | `make ingest` | Register + sync the Acme and handbook connectors once, then exit |
@@ -72,6 +76,12 @@ Tests ignore `.env` (`TEAMBRAIN_ENV_FILE=none`) and use Testcontainers instead.
 | `teambrain.connectors.scheduler.enabled` ← `TEAMBRAIN_SCHEDULER_ENABLED` | true | |
 | `teambrain.connectors.scheduler.tick` | PT1M | |
 | `teambrain.connectors.page-retries` / `retry-backoff` | 3 / PT2S | |
+| `teambrain.connectors.scheduler.max-concurrent-syncs` | 4 | per instance; each sync holds a DB connection |
+| `spring.data.redis.*` ← `REDIS_HOST`, `REDIS_HOST_PORT`, `REDIS_PASSWORD` | localhost:16379 | principal cache; 200 ms timeout |
+| `teambrain.permissions.cache-enabled` ← `TEAMBRAIN_PERMISSION_CACHE` | true | |
+| `teambrain.permissions.cache-ttl` / `redis-retry-after` | PT5M / PT5S | |
+| `teambrain.permissions.max-staleness` | PT10M | older permissions are re-checked at the source |
+| `teambrain.permissions.source-check-timeout` / `max-concurrent-source-checks` | PT0.2S / 32 | |
 | `teambrain.acme.data-dir` ← `ACME_DATA_DIR` | `../../acme/generated/acme-retail` | used by `ingest` |
 | `teambrain.handbook.repo-path` ← `HANDBOOK_REPO_PATH` | `../../.data/gitlab-handbook` | used by `ingest` |
 | `spring.security.oauth2.resourceserver.jwt.issuer-uri` ← `KEYCLOAK_ISSUER` | `http://localhost:18080/realms/teambrain` | admin API tokens |
@@ -87,6 +97,8 @@ Tests ignore `.env` (`TEAMBRAIN_ENV_FILE=none`) and use Testcontainers instead.
 | `GET /actuator/health`, `/liveness`, `/readiness` | Status only, no details |
 | `/api/v1/admin/connectors/**` | Connector admin (create, patch, secrets, test, authorize, sync, reconcile, runs, delete); needs a token with role `teambrain-admin` |
 | `/api/v1/admin/identities/**` | Source identities and manual mapping (same role) |
+| `/api/v1/admin/permissions/**` | Principals + cache state, visible documents, decisions, document ACL metadata, source refresh, group members, freshness status (same role; never content) |
+| `PUT /api/v1/admin/users/{id}/status`, `GET /api/v1/admin/audit` | Disable/enable a user; audit log (same role) |
 | `GET /api/v1/oauth/callback` | OAuth redirect target (verified by single-use state) |
 | `POST /api/v1/webhooks/{connectorId}` | Slack / Jira / Confluence webhooks (verified by signature) |
 
@@ -108,18 +120,19 @@ Every direct sub-package of `com.teambrain` is a Spring Modulith module with dec
 | `platform` | API base path, ping, error handling |
 | `shared` | `Clock` bean |
 | `identity` | `Tenants`, `IdentityImport` (idempotent users/groups/memberships import) |
-| `permissions` | `Acl`, `Principal` (ACL model only; no enforcement yet) |
-| `documents` | `Documents` (version-guarded store), `ObjectStore` (S3), `DocumentChanged` event |
+| `permissions` | `Principal`, `Acl`, `AccessPrincipals` (+ Redis cache), `AccessPolicy` |
+| `documents` | `Documents` (version-guarded writes), `DocumentAccess` (the only reads), `ObjectStore` (S3), `DocumentChanged` |
 | `connectors` | SPI, `SyncEngine`, `ConnectorService`, scheduler, advisory locks, secret encryption; `acme` and `handbook` implementations |
 | `admin` | Connector admin API; `seed`/`ingest` dev tasks |
-| `search`, `answers`, `people`, `agents`, `audit`, `indexing` | declared, empty |
+| `audit` | `AuditLog` (security-relevant changes) |
+| `search`, `answers`, `people`, `agents`, `indexing` | declared, empty |
 
 Design details: [database](../../docs/architecture/database.md),
 [connectors](../../docs/architecture/connectors.md).
 
 ## Tests
 
-`make app-test` runs 100 tests: unit tests plus integration tests against real Postgres
+`make app-test` runs 261 tests: unit tests plus integration tests against real Postgres
 (pgvector image), Kafka and SeaweedFS started by Testcontainers (`TestInfrastructure`). Use `@IntegrationTest` for a full context.
 
 | Test | Covers |
@@ -133,6 +146,12 @@ Design details: [database](../../docs/architecture/database.md),
 | `AcmeConnectorTests` / `HandbookConnectorTests` | Real connectors against fixture data / temporary git repos |
 | `IdentityImportTests` | Idempotent import, membership removal, atomic failure, cross-tenant id |
 | `AclTests`, `SecretCipherTests` | Units |
+| `permissions.*` (`PrincipalTests`, `AccessPolicyTests`, `PrincipalResolutionTests`, `IdentityAccessTests`, `PrincipalCacheTests`, `DocumentAccessTests`, `PermissionArchitectureTests`) | Principals, rules, nested groups and cycles, identity mapping, cache and invalidation, early filter vs late check, no read path around the gate |
+| `PermissionLeakPropertyTests` (jqwik) + `PermissionOracle` | Randomized worlds vs an independent oracle, ≥ 10,000 checks, 0 leaks required |
+| `AcmeTruthOracleTests` | Every Acme user × object vs the generator's `truth.json` (needs `make acme-generate`; required in CI) |
+| `SourcePermissionCheckTests`, `RevocationFreshnessTests` | Real Drive/Slack connectors' source checks; measured revocation latency |
+| `PermissionAdminApiTests` | Debug endpoints: admin only, tenant-scoped, no content |
+| `PrincipalPerformanceTests` (tag `performance`, `make permissions-performance-test`) | Latency report |
 | `ModularityTests`, `ModuleBoundaryEnforcementTests` | Module boundaries (and that violations are caught) |
 | `HealthEndpointTests`, `PingEndpointTests`, `ApiExceptionHandlerTests` | API foundation |
 
