@@ -1,0 +1,99 @@
+# ---------------------------------------------------------------------------
+# TeamBrain .gitignore
+# Keep patterns specific: source, migrations, tests, and docs must never match.
+# ---------------------------------------------------------------------------
+
+# --- Java / Gradle ----------------------------------------------------------
+.gradle/
+**/build/
+!**/src/**/build/
+out/
+*.class
+hs_err_pid*.log
+replay_pid*.log
+# Gradle wrapper jar must stay committed
+!gradle/wrapper/gradle-wrapper.jar
+# Maven (in case it is used by any tool)
+target/
+
+# --- IDEs / editors ---------------------------------------------------------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/*
+!.vscode/extensions.json
+.settings/
+.project
+.classpath
+.factorypath
+*.swp
+*.swo
+*~
+
+# --- macOS ------------------------------------------------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# --- Python -----------------------------------------------------------------
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- Node / frontend --------------------------------------------------------
+node_modules/
+.pnpm-store/
+dist/
+.vite/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Environment files and secrets ------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+credentials.json
+service-account*.json
+
+# --- Docker / local infrastructure data -------------------------------------
+infra/.data/
+infra/volumes/
+docker-compose.override.yml
+
+# --- Terraform --------------------------------------------------------------
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# --- Generated data and outputs ---------------------------------------------
+acme/generated/
+evals/results/
+evals/reports/
+
+# --- Logs -------------------------------------------------------------------
+*.log
+logs/
