@@ -1,7 +1,7 @@
 # Runbook: Local Infrastructure (Docker Compose)
 
 Operating the TeamBrain local development stack: PostgreSQL (pgvector), Redis,
-Kafka, and SeaweedFS. Introduced in milestone M1-B.
+Kafka, SeaweedFS and Keycloak. Introduced in M1-B; Keycloak added in M1-F.
 
 > **Development only.** Single node per service, no TLS, placeholder credentials,
 > ports bound to `127.0.0.1`. This setup is not production-ready and must not be
@@ -24,7 +24,7 @@ All commands run from the **repository root**.
 
 | Tool | Version | Notes |
 |------|---------|-------|
-| Docker Desktop (macOS/Windows) or Docker Engine (Linux) | Recent; verified with Docker 29.x | Give Docker at least 4 GB of memory. The stack uses about 400 MB when idle |
+| Docker Desktop (macOS/Windows) or Docker Engine (Linux) | Recent; verified with Docker 29.x | Give Docker at least 4 GB of memory. The stack uses about 1 GB when idle (Keycloak ~650 MB, Kafka ~300 MB) |
 | Docker Compose | v2 (`docker compose`, not `docker-compose`) | Bundled with Docker Desktop |
 | GNU Make | any | Preinstalled on macOS/Linux |
 | bash | 3.2+ | Used by `infra/scripts/*.sh` |
@@ -89,6 +89,7 @@ docker compose --env-file .env -f infra/docker-compose.yml <command>
   | redis | authenticated `PING` returns `PONG` |
   | kafka | broker answers a Kafka API request (`kafka-broker-api-versions.sh`) |
   | seaweedfs | master, filer, and S3 gateway HTTP endpoints all answer |
+  | keycloak | `/health/ready` on the management port (9000) reports `UP` |
 
 - `make infra-up` uses `docker compose up --wait`, which returns only when every
   service is healthy, or fails after the timeout.
@@ -120,6 +121,7 @@ standard ports (5432, 6379, 9092), which are often already in use.
 | Redis | `localhost:16379` | `redis:6379` | `REDIS_HOST_PORT` |
 | Kafka | bootstrap `localhost:19092` | bootstrap `kafka:9092` | `KAFKA_HOST_PORT` |
 | SeaweedFS S3 | `http://localhost:18333` | `http://seaweedfs:8333` | `SEAWEEDFS_S3_HOST_PORT` |
+| Keycloak | `http://localhost:18080` | `http://keycloak:8080` | `KEYCLOAK_HOST_PORT` |
 
 Connection strings with the `.env.example` defaults:
 
@@ -245,6 +247,7 @@ docker exec teambrain-seaweedfs wget -qO- http://seaweedfs:9333/cluster/status
 | `teambrain-redis-data` | Redis append-only file |
 | `teambrain-kafka-data` | Kafka topics, messages, and KRaft metadata |
 | `teambrain-seaweedfs-data` | Buckets and objects, plus SeaweedFS metadata |
+| `teambrain-keycloak-data` | Keycloak's embedded dev database (realm, users, groups) |
 
 - `make infra-down`, Docker Desktop restarts, and laptop reboots **keep** all data.
 - Containers have `restart: unless-stopped`. After a Docker restart they come back
@@ -310,9 +313,13 @@ The other checks still run.
 **Everything is broken and you do not need the data** → `make infra-reset`, then
 `make infra-up`.
 
+**Keycloak**: admin console at http://localhost:18080 with `KC_BOOTSTRAP_ADMIN_*` from
+`.env`. Those credentials only apply on Keycloak's first start; changing them later needs
+`make infra-reset` or a change in the console. See [infra/keycloak/README.md](../../infra/keycloak/README.md).
+
 ## Apple Silicon notes
 
-- All four images are published for both `linux/arm64` and `linux/amd64`. Docker
+- All five images are published for both `linux/arm64` and `linux/amd64`. Docker
   pulls the native arm64 variant automatically, with no Rosetta emulation.
 - The compose file deliberately sets **no `platform:`**. Forcing `linux/amd64` on a
   Mac would run under emulation, which is much slower, especially for Kafka.

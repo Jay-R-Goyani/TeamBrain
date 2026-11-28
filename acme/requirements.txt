@@ -1,0 +1,2 @@
+# Pinned exactly: Faker output can change between versions, which would change the dataset.
+Faker==40.63.0

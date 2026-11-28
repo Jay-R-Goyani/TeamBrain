@@ -6,24 +6,19 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
-import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Unit test of the error handler against a controller that always fails. */
 class ApiExceptionHandlerTests {
 
-    private static final String SENSITIVE_MESSAGE = "connection to db failed, password=hunter2";
-
-    private final MockMvcTester mvc = MockMvcTester.create(
-            MockMvcBuilders.standaloneSetup(new FailingController())
-                    .setControllerAdvice(new ApiExceptionHandler())
-                    .build());
+    MockMvcTester mvc = MockMvcTester.create(MockMvcBuilders.standaloneSetup(new BrokenController())
+            .setControllerAdvice(new ApiExceptionHandler())
+            .build());
 
     @Test
-    void unexpectedExceptionBecomesGeneric500ProblemDetail() {
-        assertThat(mvc.get().uri("/test/fail"))
+    void unexpectedErrorBecomesGeneric500() {
+        assertThat(mvc.get().uri("/boom"))
                 .hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
                 .hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
                 .bodyJson()
@@ -32,38 +27,32 @@ class ApiExceptionHandlerTests {
                           "status": 500,
                           "title": "Internal Server Error",
                           "detail": "An unexpected error occurred.",
-                          "instance": "/test/fail"
+                          "instance": "/boom"
                         }
                         """);
     }
 
     @Test
-    void responseIncludesErrorIdForLogCorrelation() {
-        assertThat(mvc.get().uri("/test/fail"))
+    void includesErrorId() {
+        assertThat(mvc.get().uri("/boom"))
                 .bodyJson()
-                .extractingPath("$.errorId")
-                .asString()
+                .extractingPath("$.errorId").asString()
                 .matches("[0-9a-f-]{36}");
     }
 
     @Test
-    void responseNeverLeaksExceptionDetails() {
-        MvcTestResult result = mvc.get().uri("/test/fail").exchange();
-
-        assertThat(result).body().asString()
-                .doesNotContain("hunter2")
-                .doesNotContain(SENSITIVE_MESSAGE)
-                .doesNotContain("IllegalStateException")
-                .doesNotContain("FailingController")
-                .doesNotContain("at com.");
+    void doesNotLeakTheException() {
+        assertThat(mvc.get().uri("/boom"))
+                .body().asString()
+                .doesNotContain("hunter2", "IllegalStateException", "BrokenController", "at com.");
     }
 
     @RestController
-    static class FailingController {
+    static class BrokenController {
 
-        @GetMapping("/test/fail")
-        String fail() {
-            throw new IllegalStateException(SENSITIVE_MESSAGE);
+        @GetMapping("/boom")
+        String boom() {
+            throw new IllegalStateException("db login failed, password=hunter2");
         }
     }
 }

@@ -1,0 +1,149 @@
+# Database
+
+PostgreSQL 17 with pgvector. The schema is owned by Flyway; migrations live in
+[`apps/core/src/main/resources/db/migration`](../../apps/core/src/main/resources/db/migration)
+and run automatically when the core app starts (including `make seed` / `make ingest`).
+
+## Migrations
+
+| Version | File | What it does |
+|---------|------|--------------|
+| V1 | `V1__extensions.sql` | `CREATE EXTENSION vector` |
+| V2 | `V2__identity.sql` | `tenant`, `app_user`, `user_group`, `group_member` |
+| V3 | `V3__event_publication.sql` | Spring Modulith event publication registry (outbox) |
+| V4 | `V4__connectors.sql` | `connector`, `connector_secret`, `sync_cursor` |
+| V5 | `V5__documents.sql` | `document`, `chunk` (empty in M1) |
+| V6 | `V6__document_connector_same_tenant.sql` | Makes `document.connector_id` a same-tenant reference (fix found in the M1 audit) |
+
+Rules:
+
+- Never edit a migration that has been applied anywhere; add a new one (V6 is an example).
+- No schema is created by application code. Modulith's own schema initialisation is
+  switched off (`spring.modulith.events.jdbc.schema-initialization.enabled=false`).
+- `SchemaMigrationTests` checks the applied order, the tables and the constraints below
+  against a real Postgres (Testcontainers).
+
+## Tenant model
+
+Every row that belongs to a customer has a `tenant_id`. References between tenant-owned rows
+use **composite foreign keys** on `(id, tenant_id)`, so the database itself refuses a link
+from one tenant's row to another tenant's row (e.g. adding a user from tenant B to a group in
+tenant A, or a document pointing at another tenant's connector). Tests cover these cases.
+
+Uniqueness is per tenant where it should be: the same email, group key, connector name or
+document id can exist in two tenants.
+
+## Tables
+
+### `tenant`
+`id`, `slug` (unique, `^[a-z0-9][a-z0-9-]{1,62}$`, used in ACL principals), `name`, `status`
+(`active`/`suspended`).
+
+### `app_user`
+`id`, `tenant_id`, `idp_subject` (the user's id at the identity provider; for Acme users this
+equals the Keycloak user id, which equals `app_user.id`), `email` (lower-case, unique **per
+tenant**, not globally), `display_name`, `status`, `attributes` (jsonb profile data).
+
+### `user_group`
+`id`, `tenant_id`, `group_key` (unique per tenant, used in ACL principals), `external_id`,
+`name`, `parent_group_id` (same-tenant parent; forms the org tree, e.g. `eng` → `eng-payments`).
+
+### `group_member`
+Direct membership edges. Each row has exactly one of `member_user_id` or `member_group_id`
+(check constraint), so both user membership and group-in-group nesting (as Google Groups or
+Confluence allow) are representable. Indexed for "which groups is this user/group in".
+
+**Effective membership** of a user = their direct groups + every ancestor via
+`parent_group_id` + groups reached through `member_group_id` edges, transitively. Computing
+it is deliberately left to the permissions milestone (M2); M1 stores the facts.
+
+### `event_publication`
+Spring Modulith's registry, copied verbatim from the v2 schema in
+`spring-modulith-events-jdbc` 2.1.3. Each `DocumentChanged` event is written here in the same
+transaction as the document change, then sent to Kafka; `completion_date` is set once Kafka
+acknowledged it. Completed rows are kept (useful for debugging); cleanup is a later task.
+
+### `connector`
+`id`, `tenant_id`, `source_type`, `name` (unique per tenant), `config` (jsonb, **non-secret
+settings only**), `enabled`, `sync_interval_seconds` (≥ 60, null = default). A check
+constraint rejects common credential keys (`password`, `token`, `apiKey`, ...) in `config` as
+a backstop; the API rejects them with a clearer message first.
+
+### `connector_secret`
+Encrypted credentials, one row per (connector, name): `key_id`, 12-byte `nonce`,
+`ciphertext`. AES-256-GCM, done by the app; the key is never stored in the database. See
+[connectors.md](connectors.md#secrets).
+
+### `sync_cursor`
+One row per connector: opaque `cursor` (connector-defined), `status`
+(`idle`/`running`/`succeeded`/`failed`), `last_attempt_at`, `last_success_at`, `last_error`
+(exception type + message with secret values masked, max 500 chars),
+`consecutive_failures`, `last_run_stats` (counters).
+
+### `document`
+| Column | Notes |
+|--------|-------|
+| `id` | uuid |
+| `tenant_id`, `source`, `external_id` | **identity**, unique together. `source` = connector type. Never the title. |
+| `source_version` | bigint; must increase for a change to be applied (see below) |
+| `content_hash` | SHA-256 of the raw content |
+| `title`, `url`, `doc_type`, `metadata` (jsonb) | from the source |
+| `acl` | jsonb array of principal strings; see below |
+| `object_key`, `content_type`, `content_length` | where the raw content is in object storage |
+| `source_updated_at` | when the source last changed it |
+| `deleted_at` | tombstone: set when the source deleted it |
+| `connector_id` | connector that last wrote it (same tenant) |
+
+Indexes: live documents per tenant/source; GIN on `acl` (for permission filtering later);
+connector.
+
+### `chunk`
+Prepared for the indexing milestone and **empty in M1**: `document_id` (same tenant),
+`ordinal`, `content`, `metadata`, `acl` (copied from the document so retrieval can filter
+without a join), `embedding vector` (dimension fixed once a model is chosen; vector index
+added then), and a generated `content_tsv` with a GIN index for full-text search.
+
+## ACL representation
+
+`document.acl` (and later `chunk.acl`) is a sorted, de-duplicated JSON array of principals:
+
+| Principal | Meaning |
+|-----------|---------|
+| `t:<tenant>:all` | everyone in the tenant |
+| `g:<tenant>:<group_key>` | members of the group, including members of its subgroups |
+| `u:<tenant>:<email>` | one user |
+
+An empty array means **nobody** can read it. Principals of another tenant are rejected before
+anything is written. Groups are stored as groups (not expanded to users), so a membership
+change doesn't require rewriting documents.
+
+## Document versions and the version guard
+
+A write is applied only if its version is **strictly greater** than the stored one. Same or
+older versions are ignored (`STALE`). So:
+
+- replaying a page after a crash changes nothing;
+- an older version arriving late can't overwrite a newer one;
+- a deletion carries a version too, and leaves a tombstone, so an older "create" can't
+  resurrect a deleted document.
+
+If a newer version has exactly the same content, ACL, title, URL, type and metadata, only
+`source_version` is bumped (`UNCHANGED`, no event). Details and the write flow:
+[connectors.md](connectors.md#storing-documents).
+
+## Inspecting the data
+
+```sh
+docker compose exec postgres psql -U teambrain -d teambrain
+```
+
+```sql
+SELECT version, description, success FROM flyway_schema_history ORDER BY installed_rank;
+SELECT slug, name FROM tenant;
+SELECT count(*) FROM app_user WHERE tenant_id = (SELECT id FROM tenant WHERE slug = 'acme');
+SELECT g.group_key, p.group_key AS parent FROM user_group g LEFT JOIN user_group p ON p.id = g.parent_group_id;
+SELECT source, count(*) FILTER (WHERE deleted_at IS NULL) AS live, count(*) FILTER (WHERE deleted_at IS NOT NULL) AS deleted
+  FROM document GROUP BY source;
+SELECT external_id, title, acl FROM document WHERE acl @> '["g:acme:hr"]';
+SELECT c.name, s.status, s.last_success_at, s.last_run_stats FROM sync_cursor s JOIN connector c ON c.id = s.connector_id;
+```

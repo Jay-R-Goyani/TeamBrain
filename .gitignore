@@ -78,6 +78,8 @@ service-account*.json
 
 # --- Docker / local infrastructure data -------------------------------------
 infra/.data/
+# local clones and other bulky dev data (e.g. the GitLab handbook)
+/.data/
 infra/volumes/
 docker-compose.override.yml
 

@@ -1,9 +1,9 @@
 # Core Modules
 
-> **Implementation status (M1-C):** all modules below exist in `apps/core` as
-> Spring Modulith application modules with **declared, test-enforced boundaries**.
-> They contain **no business code yet**, apart from `platform`, which holds the API
-> foundation. Boundary changes should be recorded as ADRs.
+> **Implementation status (end of M1):** all modules exist with declared, test-enforced
+> boundaries. `platform`, `shared`, `identity`, `permissions` (ACL model only), `documents`,
+> `connectors` and `admin` have code; `search`, `answers`, `people`, `agents`, `audit` and
+> `indexing` are still empty. Boundary changes should be recorded as ADRs.
 
 `apps/core` is a single Spring Boot application structured with
 [Spring Modulith](https://spring.io/projects/spring-modulith). Every direct
@@ -13,22 +13,23 @@ sub-package of `com.teambrain` is a module.
 
 | Module | Responsibility | May depend on | Status |
 |--------|----------------|---------------|--------|
-| `shared` | Small, dependency-free shared types (ids, time, errors). Kept deliberately thin | — (nothing) | Declared, empty |
+| `shared` | Small, dependency-free shared types (ids, time, errors). Kept deliberately thin | — (nothing) | `Clock` bean |
 | `platform` | Technical API foundation: API base path, ping endpoint, error handling | — (nothing) | **Implemented (M1-C)** |
-| `identity` | Map authenticated users to TeamBrain principals; resolve groups and external identities (Google, Atlassian, Slack, GitHub) | `shared` | Declared, empty |
-| `permissions` | ACL model, permission sync, the single authorization API used by every read path | `identity`, `shared` | Declared, empty |
-| `documents` | Canonical document and chunk model, object storage references, lifecycle | `shared` | Declared, empty |
-| `connectors` | Source integrations: sync content and permissions, track sync state | `documents`, `permissions`, `identity`, `shared` | Declared, empty |
+| `identity` | Map authenticated users to TeamBrain principals; resolve groups and external identities (Google, Atlassian, Slack, GitHub) | `shared` | **M1:** tenants, idempotent users/groups/memberships import |
+| `permissions` | ACL model, permission sync, the single authorization API used by every read path | `identity`, `shared` | **M1:** `Acl`/`Principal` model only; no enforcement yet |
+| `documents` | Canonical document and chunk model, object storage, lifecycle | `permissions`, `shared` | **M1:** version-guarded store, S3 content, `DocumentChanged` → Kafka |
+| `connectors` | Source integrations: sync content and permissions, track sync state | `documents`, `permissions`, `identity`, `shared` | **M1:** SPI, sync engine, scheduler, locks, secrets, Acme + handbook connectors |
 | `indexing` | Coordinate parsing/embedding via workers, write vector and full-text index entries | `documents`, `shared` | Declared, empty |
 | `search` | Hybrid retrieval with permission filtering, ranking, reranking | `permissions`, `documents`, `identity`, `shared`, `platform` | Declared, empty |
 | `answers` | Grounded answer generation with citations | `search`, `permissions`, `shared`, `platform` | Declared, empty |
 | `people` | People and expertise search from authorized signals | `permissions`, `identity`, `documents`, `shared`, `platform` | Declared, empty |
 | `agents` | Approved action catalogue, execution as the requesting user, approval flow | `permissions`, `identity`, `shared`, `platform` | Declared, empty |
 | `audit` | Append-only record of queries, results, answers, and actions | `shared` | Declared, empty |
-| `admin` | Admin-facing APIs: connector config, policies, sync health | `connectors`, `permissions`, `audit`, `identity`, `shared`, `platform` | Declared, empty |
+| `admin` | Admin-facing APIs: connector config, policies, sync health | `connectors`, `permissions`, `audit`, `identity`, `shared`, `platform` | **M1:** connector admin API (unauthenticated, dev only); `seed`/`ingest` tasks |
 
 "Declared, empty" means the package exists with a `package-info.java` declaring the
-module and its allowed dependencies, but has no classes yet.
+module and its allowed dependencies, but has no classes yet. `documents` gained
+`permissions` as an allowed dependency in M1 because it stores `Acl` values.
 
 ### Relation to other common names
 
@@ -64,8 +65,7 @@ this, so the existing names were kept:
 1. **Allowed dependencies are declared** in each module's `package-info.java`:
 
    ```java
-   @ApplicationModule(displayName = "Answers",
-           allowedDependencies = {"search", "permissions", "shared", "platform"})
+   @ApplicationModule(allowedDependencies = {"search", "permissions", "shared", "platform"})
    package com.teambrain.answers;
    ```
 

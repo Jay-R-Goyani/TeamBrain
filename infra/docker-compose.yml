@@ -1,23 +1,10 @@
-# TeamBrain local development infrastructure (M1-B).
-#
-# NOT production configuration: single node per service, no TLS, development
-# credentials from .env, ports published on 127.0.0.1 only.
-#
-# Run through make (recommended):   make infra-up
-# Or directly from the repository root:
-#   docker compose --env-file .env -f infra/docker-compose.yml up -d --wait
-#
-# Required variables use ${VAR:?message}: Compose refuses to start if they are
-# missing or empty. Host ports use ${VAR:-default} and can be overridden in .env.
-# See infra/README.md and docs/runbooks/local-infrastructure.md.
+# Local dev stack. Not meant for production: single nodes, no TLS, dev passwords.
+# Use `make infra-up`, or plain `docker compose up -d --wait` from the repo root
+# (.env sets COMPOSE_FILE). See docs/runbooks/local-infrastructure.md.
 
 name: teambrain
 
 services:
-  # ---------------------------------------------------------------------------
-  # PostgreSQL 17 with the pgvector extension available (not yet enabled; the
-  # application's migrations will run CREATE EXTENSION in a later milestone).
-  # ---------------------------------------------------------------------------
   postgres:
     image: pgvector/pgvector:0.8.7-pg17-bookworm
     container_name: teambrain-postgres
@@ -31,8 +18,6 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      # pg_isready only says the server accepts connections; the check script
-      # additionally runs a real query with the configured credentials.
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
@@ -40,18 +25,13 @@ services:
       start_period: 10s
     networks: [teambrain]
 
-  # ---------------------------------------------------------------------------
-  # Redis: cache / rate limiting. Settings live in infra/redis/redis.conf;
-  # the password comes from .env.
-  # ---------------------------------------------------------------------------
   redis:
     image: redis:8.8.4-alpine
     container_name: teambrain-redis
     restart: unless-stopped
     command: ["redis-server", "/usr/local/etc/redis/redis.conf", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}"]
     environment:
-      # Read automatically by redis-cli (used by the health check), so the
-      # password is not passed on the redis-cli command line.
+      # redis-cli picks this up, so the healthcheck doesn't need -a
       REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
     ports:
       - "127.0.0.1:${REDIS_HOST_PORT:-16379}:6379"
@@ -66,15 +46,8 @@ services:
       start_period: 5s
     networks: [teambrain]
 
-  # ---------------------------------------------------------------------------
-  # Kafka 4, single node in KRaft mode (no ZooKeeper). One process acts as both
-  # broker and controller.
-  #
-  # Listeners:
-  #   INTERNAL   kafka:9092                 for other containers on the network
-  #   EXTERNAL   localhost:KAFKA_HOST_PORT  for apps/tools running on the host
-  #   CONTROLLER kafka:9093                 KRaft controller traffic (internal only)
-  # ---------------------------------------------------------------------------
+  # Single node KRaft (no ZooKeeper). Containers talk to kafka:9092, the host
+  # uses localhost:KAFKA_HOST_PORT. 9093 is controller traffic only.
   kafka:
     image: apache/kafka:4.3.2
     container_name: teambrain-kafka
@@ -90,7 +63,6 @@ services:
       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_LOG_DIRS: /var/lib/kafka/data
-      # Single node: internal topics cannot be replicated.
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
@@ -98,8 +70,7 @@ services:
       KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_NUM_PARTITIONS: 3
-      # Topics must be created explicitly (by future migrations/config), so a
-      # typo in a topic name fails loudly instead of creating a new topic.
+      # we create topics explicitly, so a typo fails instead of making a new topic
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms512m -Xmx512m}
     ports:
@@ -107,8 +78,6 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
-      # Healthy = the broker answers a real Kafka API request, not just "the
-      # JVM process is up".
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 > /dev/null 2>&1"]
       interval: 10s
       timeout: 15s
@@ -116,15 +85,8 @@ services:
       start_period: 20s
     networks: [teambrain]
 
-  # ---------------------------------------------------------------------------
-  # SeaweedFS in "mini" mode: master, volume server, filer and S3 gateway in a
-  # single process, intended for development.
-  #
-  # Only the S3 API is published to the host. It requires the access key and
-  # secret from .env. The filer HTTP API is NOT authenticated, so it stays
-  # inside the Docker network on purpose.
-  # Disabled extras: admin UI, WebDAV, Iceberg catalog, telemetry.
-  # ---------------------------------------------------------------------------
+  # "mini" runs master + volume + filer + S3 in one process. Only S3 is published:
+  # the filer HTTP API has no auth, so it stays on the docker network.
   seaweedfs:
     image: chrislusf/seaweedfs:4.54
     container_name: teambrain-seaweedfs
@@ -140,7 +102,6 @@ services:
       - -master.telemetry=false
       - -master.volumeSizeLimitMB=${SEAWEEDFS_VOLUME_SIZE_LIMIT_MB:-128}
     environment:
-      # Creates the S3 admin identity on startup.
       AWS_ACCESS_KEY_ID: ${SEAWEEDFS_S3_ACCESS_KEY:?set SEAWEEDFS_S3_ACCESS_KEY in .env}
       AWS_SECRET_ACCESS_KEY: ${SEAWEEDFS_S3_SECRET_KEY:?set SEAWEEDFS_S3_SECRET_KEY in .env}
     ports:
@@ -148,7 +109,6 @@ services:
     volumes:
       - seaweedfs-data:/data
     healthcheck:
-      # Healthy = master, filer and S3 gateway all answer.
       test: ["CMD-SHELL", "wget -q -O /dev/null http://seaweedfs:9333/cluster/healthz && wget -q -O /dev/null http://seaweedfs:8888/ && wget -q -O /dev/null http://seaweedfs:8333/healthz"]
       interval: 5s
       timeout: 5s
@@ -156,11 +116,36 @@ services:
       start_period: 10s
     networks: [teambrain]
 
+  # Dev mode with its own embedded database (dev-file) in the keycloak-data volume.
+  # The realm file is imported on first start only; users/groups come from `make seed`.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: teambrain-keycloak
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm", "--http-port=8080", "--health-enabled=true"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:?set KC_BOOTSTRAP_ADMIN_USERNAME in .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?set KC_BOOTSTRAP_ADMIN_PASSWORD in .env}
+      JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx512m"
+    ports:
+      - "127.0.0.1:${KEYCLOAK_HOST_PORT:-18080}:8080"
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ./keycloak/teambrain-realm.json:/opt/keycloak/data/import/teambrain-realm.json:ro
+    healthcheck:
+      # management port 9000; no curl in the image, so talk HTTP over bash's /dev/tcp
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    networks: [teambrain]
+
 networks:
   teambrain:
     name: teambrain
 
-# Named volumes survive `make infra-down`. Only `make infra-reset` deletes them.
+# kept across `make infra-down`; only `make infra-reset` removes them
 volumes:
   postgres-data:
     name: teambrain-postgres-data
@@ -170,3 +155,5 @@ volumes:
     name: teambrain-kafka-data
   seaweedfs-data:
     name: teambrain-seaweedfs-data
+  keycloak-data:
+    name: teambrain-keycloak-data

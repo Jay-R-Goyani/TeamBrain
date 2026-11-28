@@ -1,7 +1,7 @@
 # Project Progress
 
-- **Current milestone:** M1 — Foundation
-- **Current stage:** M1-C — Core application foundation (DONE, pending owner review and commit). Next: M1-D, not started
+- **Current milestone:** M1 — Foundation (**complete with warnings**)
+- **Current stage:** M1-J done. Next: M2 (not started)
 - **Last updated:** 2026-11-28
 
 Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
@@ -13,7 +13,7 @@ Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
 
 | # | Milestone | Scope (summary) | Status |
 |---|-----------|-----------------|--------|
-| M1 | Foundation | Repository, local infrastructure, core app skeleton, CI | IN PROGRESS |
+| M1 | Foundation | Repository, infrastructure, core app, schema, Acme data, Keycloak, connectors, CI | DONE (with warnings) |
 | M2 | Identity and permission model | Keycloak integration, principals, ACL model, authorization API | NOT STARTED |
 | M3 | Ingestion and connectors | Acme synthetic data, document model, first connectors with permission sync | NOT STARTED |
 | M4 | Indexing and permission-aware search | Python parsing/embedding workers, pgvector + full-text hybrid search, people search | NOT STARTED |
@@ -29,7 +29,13 @@ Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
 | M1-A | Repository foundation | DONE |
 | M1-B | Local infrastructure with Docker Compose: PostgreSQL/pgvector, Redis, Kafka, SeaweedFS | DONE |
 | M1-C | Spring Boot core foundation and Spring Modulith module boundaries | DONE |
-| M1-D | Not yet defined (CI was originally pencilled in here) | NOT STARTED |
+| M1-D | Database schema and Flyway migrations | DONE |
+| M1-E | Acme Retail deterministic data generator | DONE |
+| M1-F | Keycloak realm and identity seed (`make seed`) | DONE |
+| M1-G | Connector framework: SPI, sync engine, version guard, S3, events, scheduler, locks, admin API | DONE |
+| M1-H | Acme connector | DONE |
+| M1-I | GitLab handbook connector | DONE |
+| M1-J | CI, integration tests, docs, audit | DONE |
 
 ## M1-A — Repository foundation
 
@@ -192,6 +198,83 @@ All checks below were run on 2026-11-28 on macOS, Apple Silicon, Temurin JDK 25.
 | `make app-build`, `app-test`, `app-modules`, `app-run`, `test` | Pass |
 | shellcheck on scripts | Not run (shellcheck not installed); `bash -n` passed |
 | Linux / x86_64 build | Not run |
+
+## M1-D…J — Schema, data, identity, connectors, CI
+
+All run on 2026-11-28, macOS / Apple Silicon, Docker 29, JDK 25, Python 3.14 (generator also
+targets 3.10+, CI uses 3.12).
+
+### Completed work
+
+- **D:** Flyway V1–V6: pgvector; `tenant`, `app_user`, `user_group` (tree), `group_member`
+  (user or group members); Modulith `event_publication` (v2 schema copied from the jar);
+  `connector`, encrypted `connector_secret`, `sync_cursor`; `document` (identity, version,
+  ACL, object key, tombstone); empty `chunk` with `vector` + tsvector. Composite same-tenant
+  FKs everywhere ([database.md](architecture/database.md)).
+- **E:** `acme/acme_gen` (Python, Faker 40.63.0 pinned, `en_IN`): 200 employees, 12 nested
+  teams + 2 groups, 2,000 objects (900 documents, 660 tickets, 440 chats, 5 deleted at source),
+  planted cases, `truth.json`; deterministic CLI with safe overwrite ([acme/README.md](../acme/README.md)).
+- **F:** Keycloak 26.8.2 in Compose (realm file, `teambrain-web` PKCE client with groups claim);
+  `make seed` loads Postgres (Java task) and Keycloak (partial import, same user ids), then
+  cross-verifies ([infra/keycloak/README.md](../infra/keycloak/README.md)).
+- **G:** connector SPI, `SyncEngine` (per-page cursor, retries, cancellation, sanitised errors),
+  version-guarded `Documents` store, S3 `ObjectStore`, `DocumentChanged` → Kafka
+  `connector.changes` via the Modulith outbox, scheduler (5 min default) with Postgres advisory
+  locks, AES-256-GCM connector secrets, admin API ([connectors.md](architecture/connectors.md),
+  [ADR 0002](adr/0002-connector-sync-model.md)).
+- **H:** Acme connector (JSONL, fingerprint + offset cursor, ACL mapping, deletions).
+- **I:** GitLab handbook connector (local partial/sparse clone of
+  gitlab.com/gitlab-com/content-sites/handbook, git-diff cursor, tenant-wide ACL, CC BY-SA 4.0
+  attribution in metadata); `make handbook-clone` / `handbook-update`.
+- **J:** `.github/workflows/ci.yml` (core build + Testcontainers tests, generator lint/tests,
+  compose/script/realm validation); docs: [database](architecture/database.md),
+  [connectors](architecture/connectors.md), [CI](ci.md),
+  [seed & ingest runbook](runbooks/seed-and-ingest.md), READMEs; audit fixes below.
+
+### Verification results
+
+| Check | Result |
+|-------|--------|
+| Flyway from an empty database (Testcontainers, every test run) and on the dev DB | PASS (V1–V6) |
+| `SchemaMigrationTests`: order, tables, constraints, tenant isolation, chunk empty | PASS (15) |
+| Version guard: newer/same/older, out-of-order, unchanged-bump, ACL-only, delete/tombstone/restore, cross-tenant ACL | PASS (10) |
+| Generator: determinism (byte-identical), counts, nesting, ACL truth, planted cases, fake-id rules, safe overwrite | PASS (19 pytest, ruff clean) |
+| `make seed`: 200 users / 14 groups / 222 memberships in Postgres **and** Keycloak; `acme-verify` agrees on ids, nesting, every membership | PASS |
+| `make seed` again: 0 added / 0 removed, Keycloak 210 overwritten, same counts | PASS (idempotent) |
+| Sync engine: paging, cursor resume, retries + limit, non-retryable failure, rejected docs, secrets masked | PASS (11) |
+| Advisory lock: second holder refused, incl. another DB session; two live app instances never synced the same connector concurrently | PASS |
+| Kafka: events on `connector.changes`, key = tenant:source:externalId, same partition, outbox completed | PASS |
+| Admin API over HTTP: 201/400/404/409/202, no secret values in responses | PASS (6 tests + live curl) |
+| Acme connector tests (first sync, no-op, update, ACL change, delete, stale, resume, missing data) | PASS (6) |
+| Handbook connector tests on temporary git repos (no network) | PASS (7) |
+| `make ingest` (real data): Acme 1,995 created + 5 tombstones; handbook 4,206 created; 6,201 Kafka messages, 0 unsent | PASS |
+| `make ingest` again: both connectors `pages=1`, all counters 0, no new Kafka messages | PASS |
+| Every live document has a non-empty ACL and an object in SeaweedFS; HR doc ACL `["g:acme:hr"]`; handbook ACL `["t:acme:all"]` | PASS |
+| `make test`: 100 Java tests + 19 Python tests | PASS |
+| `make infra-check` (now incl. Keycloak realm + admin login) | PASS; negative test with wrong password FAILs as expected |
+| `actionlint` on the workflow; CI `config` job simulated locally | PASS |
+| CI workflow on GitHub | NOT TESTED (not pushed) |
+| Full reset → `make up` → `make seed` → `make ingest` on empty volumes | NOT TESTED as one run (would delete your local data). Each step was run from empty state earlier in the session (first Flyway run, first Keycloak realm import, first ingest) |
+| Linux / x86_64 | NOT TESTED |
+
+### Audit findings
+
+| Finding | Severity | Status |
+|---------|----------|--------|
+| `document.connector_id` could reference another tenant's connector | High | FIXED (V6 composite FK + tests) |
+| Concurrent first insert of a document returned `STALE` and dropped the write | Medium | FIXED (transaction retried once) |
+| `infra-check` didn't cover Keycloak | Medium | FIXED |
+| Test containers stopped by the first closed Spring context → 30 s hang per context at shutdown | Medium | FIXED (suite 2m23s → 18s) |
+| Admin API is unauthenticated | High (by design for M1) | OPEN: loopback-only bind; auth is M2 |
+| Secrets key lives in `.env`; `.env.example` ships a dev key | Medium | OPEN: documented; real deployments need KMS |
+| ACLs are stored but **not enforced** on any read path (there is none yet besides admin) | — | OPEN: M2 |
+| `event_publication` rows are kept forever | Low | OPEN |
+| Kafka outbox re-sends only on restart (no periodic resubmission) | Low | OPEN |
+| Handbook: if the cursor's commit disappears, deletions since then are missed | Low | OPEN, logged and documented |
+| One connector per type per tenant (type = document source) | Low | OPEN, documented |
+| Users removed from the dataset aren't disabled in Postgres or Keycloak | Low | OPEN |
+| Group-in-group cycles aren't prevented (only self-membership) | Low | OPEN for M2 |
+| Each running sync holds one DB connection for its lock | Low | Documented |
 
 ## M2–M8
 

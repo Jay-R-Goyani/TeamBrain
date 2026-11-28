@@ -10,17 +10,10 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
- * Consistent error responses for all controllers, as RFC 9457 problem details
- * ({@code application/problem+json}).
- *
- * <ul>
- *   <li>Standard Spring MVC errors (404 unknown path, 405 wrong method, 400
- *       unreadable body, ...) are handled by {@link ResponseEntityExceptionHandler}
- *       with their correct status codes.</li>
- *   <li>Any other exception becomes a generic 500. The exception message and
- *       stack trace are never sent to the caller; they are logged together with
- *       an {@code errorId} that is also returned, so the two can be correlated.</li>
- * </ul>
+ * Returns RFC 9457 problem details for every error. The base class already
+ * covers the standard MVC errors (404, 405, 400...); this adds a catch-all 500
+ * that hides the exception from the caller and logs it with an id they can
+ * quote back to us.
  */
 @RestControllerAdvice
 class ApiExceptionHandler extends ResponseEntityExceptionHandler {
@@ -28,9 +21,9 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
     @ExceptionHandler(Exception.class)
-    ProblemDetail handleUnexpected(Exception exception) {
+    ProblemDetail handleUnexpected(Exception ex) {
         String errorId = UUID.randomUUID().toString();
-        log.error("Unhandled exception [errorId={}]", errorId, exception);
+        log.error("Unhandled exception, errorId={}", errorId, ex);
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred.");

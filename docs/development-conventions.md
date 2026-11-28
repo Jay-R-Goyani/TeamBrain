@@ -42,7 +42,7 @@ check them. Until then, follow these defaults:
 | Language   | Planned tool                     |
 |------------|----------------------------------|
 | Java       | Not yet configured (deferred from M1-C to keep the build minimal). Until then: 4-space indent, ~120 columns, match surrounding code. The compiler runs with `-Xlint:all -Werror` |
-| Python     | Ruff (lint + format)             |
+| Python     | Ruff lint + format, configured in `acme/pyproject.toml`; checked by `make acme-test` and CI |
 | TypeScript | Prettier + ESLint                |
 | Markdown   | Wrap prose around 85 columns; tables and links may exceed it |
 
@@ -72,8 +72,11 @@ Do not reformat unrelated code in a change.
 - **Permission-related code requires negative tests** proving that unauthorized
   users get nothing — not just positive tests proving authorized users succeed.
 - Spring Modulith boundary verification must pass for `apps/core`.
-- Integration tests use real dependencies (e.g. Testcontainers) rather than mocking
-  the database for permission-filtered queries.
+- Integration tests use real dependencies (Testcontainers: `@IntegrationTest` in
+  `apps/core`) rather than mocks for anything touching the database, Kafka or S3.
+- No `sleep` in tests; wait for async results with Awaitility and a timeout.
+- Database changes are new Flyway migrations; never edit one that has been applied.
+- Test data must be synthetic (see `acme/`); never real people's data.
 - A check is reported as passing only if it was actually run.
 
 ## Documentation

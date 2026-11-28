@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core app (build, unit + integration tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/core
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6
+      # compiles with -Werror and runs every test, including Spring Modulith verification and the
+      # Testcontainers integration tests (Postgres/pgvector, Kafka, SeaweedFS). git is needed by the
+      # handbook connector tests, which build their own fixture repositories.
+      - name: Build and test
+        run: ./gradlew build --no-daemon
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: core-test-reports
+          path: apps/core/build/reports/tests/test
+
+  acme:
+    name: Acme generator (lint + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: acme
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: acme/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: python -m pytest -q
+
+  config:
+    name: Compose, scripts and config files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate docker compose file with the example env
+        run: cp .env.example .env && docker compose -f infra/docker-compose.yml config --quiet
+      - name: Shell syntax
+        run: bash -n infra/scripts/check.sh infra/scripts/reset.sh apps/core/scripts/check.sh
+      - name: Keycloak realm is valid JSON
+        run: python3 -m json.tool infra/keycloak/teambrain-realm.json > /dev/null

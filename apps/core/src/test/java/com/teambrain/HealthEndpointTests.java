@@ -6,21 +6,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
-@SpringBootTest
+@IntegrationTest
 @AutoConfigureMockMvc
 class HealthEndpointTests {
 
     @Autowired
-    private MockMvcTester mvc;
+    MockMvcTester mvc;
 
     @Test
-    void healthReportsStatusWithoutComponentsOrDetails() {
-        // Only "status" and the probe group names ("liveness", "readiness") are returned.
+    void healthShowsStatusOnly() {
         assertThat(mvc.get().uri("/actuator/health"))
                 .hasStatusOk()
                 .bodyJson()
@@ -31,7 +29,7 @@ class HealthEndpointTests {
 
     @ParameterizedTest
     @ValueSource(strings = {"/actuator/health/liveness", "/actuator/health/readiness"})
-    void probesReportUp(String path) {
+    void probesAreUp(String path) {
         assertThat(mvc.get().uri(path))
                 .hasStatusOk()
                 .bodyJson()
@@ -41,11 +39,9 @@ class HealthEndpointTests {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {
-            "/actuator/env", "/actuator/configprops", "/actuator/beans", "/actuator/heapdump",
-            "/actuator/threaddump", "/actuator/loggers", "/actuator/mappings", "/actuator/info",
-            "/actuator/metrics", "/actuator/shutdown"})
-    void sensitiveEndpointsAreNotExposed(String path) {
-        assertThat(mvc.get().uri(path)).hasStatus(HttpStatus.NOT_FOUND);
+    @ValueSource(strings = {"env", "configprops", "beans", "heapdump", "threaddump",
+            "loggers", "mappings", "info", "metrics", "shutdown"})
+    void otherActuatorEndpointsAreHidden(String endpoint) {
+        assertThat(mvc.get().uri("/actuator/" + endpoint)).hasStatus(HttpStatus.NOT_FOUND);
     }
 }

@@ -1,12 +1,14 @@
 # TeamBrain core (`apps/core`)
 
-The TeamBrain backend: a Spring Boot **modular monolith** with module boundaries
-enforced by Spring Modulith ([ADR 0001](../../docs/adr/0001-modular-monolith.md)).
+The TeamBrain backend: a Spring Boot **modular monolith** with module boundaries enforced by
+Spring Modulith ([ADR 0001](../../docs/adr/0001-modular-monolith.md)).
 
-> **Status: M1-C foundation.** The application starts, serves a verification
-> endpoint and health checks, and enforces module boundaries. It has **no business
-> functionality, no authentication, and no connection to PostgreSQL, Redis, Kafka,
-> or SeaweedFS** yet. Those arrive in later milestones.
+> **Status: end of Milestone 1.** Implemented: Flyway schema, identity import, connector
+> framework (cursor sync, version guard, S3 content, Kafka events via outbox, scheduler with
+> cross-instance locking), the Acme and GitLab handbook connectors, and a minimal admin API.
+> **Not implemented yet:** authentication/authorization (M2), permission-filtered reads,
+> search, answers. The admin API is unauthenticated, which is why the app only listens on
+> 127.0.0.1.
 
 ## Versions
 
@@ -14,161 +16,116 @@ enforced by Spring Modulith ([ADR 0001](../../docs/adr/0001-modular-monolith.md)
 |-----------|---------|
 | Java (toolchain) | 25 |
 | Spring Boot | 4.1.3 |
-| Spring Modulith | 2.1.3 (built against Spring Boot 4.1.3) |
-| Gradle (wrapper) | 9.9.3, distribution checksum pinned in `gradle/wrapper/gradle-wrapper.properties` |
+| Spring Modulith | 2.1.3 (built against Boot 4.1.3) |
+| Flyway | 12.4 (Boot-managed) |
+| Kafka client / Spring Kafka | 4.2.2 / 4.1.3 (Boot-managed; broker is 4.3.2) |
+| AWS SDK v2 (S3) | 2.59.11, URL-connection HTTP client only |
+| Testcontainers | 2.0.5 (Boot-managed) |
+| Gradle (wrapper) | 9.9.3, distribution checksum pinned |
 
-Versions are pinned in [`build.gradle.kts`](build.gradle.kts). When upgrading
-Spring Boot, upgrade Spring Modulith to the release line built for that Boot
-version.
+Versions are pinned in [`build.gradle.kts`](build.gradle.kts). Upgrade Spring Modulith together
+with Spring Boot (2.1.x ↔ 4.1.x), and re-check `V3__event_publication.sql` against the Modulith
+jar's schema when you do.
 
-Runtime dependencies are deliberately minimal: `spring-boot-starter-webmvc`,
-`spring-boot-starter-actuator`, `spring-modulith-api` (annotations only).
+Dependencies: webmvc, actuator, validation, jdbc (`JdbcClient`, no JPA), flyway (+ postgres
+module), kafka, `spring-modulith-starter-jdbc` (event registry), `spring-modulith-events-kafka`
+(externalization), AWS S3 SDK.
 
 ## Prerequisites
 
-- **JDK 25** on `PATH` or `JAVA_HOME`. Gradle's toolchain check fails with a clear
-  message if it is missing. Automatic JDK download is not configured.
-- **No Gradle installation needed.** Use the wrapper (`./gradlew`), which downloads
-  the pinned Gradle version and verifies its checksum.
+- JDK 25. No Gradle install needed: use `./gradlew` (or the `make` targets).
+- Docker: the infrastructure for running (`make infra-up`) and Testcontainers for tests.
+- git: the handbook connector shells out to it.
 
 ## Build, test, run
 
-From the repository root (recommended):
+From the repository root:
 
 | Command | What it does |
 |---------|--------------|
-| `make app-build` | Compile (warnings are errors), run all tests, package `build/libs/core-0.1.0-SNAPSHOT.jar` |
-| `make app-test` | Run all tests, including Spring Modulith verification |
-| `make app-modules` | Run only the module-boundary tests and write diagrams to `build/spring-modulith-docs/` |
-| `make app-run` | Start the app on `http://127.0.0.1:8080` (Ctrl+C to stop) |
-| `make app-check` | Smoke-check the **running** app: PASS/FAIL per endpoint, non-zero exit on failure |
+| `make app-build` | Compile (`-Werror`), run all tests, package `build/libs/core-0.1.0-SNAPSHOT.jar` |
+| `make app-test` | All tests (needs Docker for Testcontainers) |
+| `make app-modules` | Only the Spring Modulith boundary tests; diagrams → `build/spring-modulith-docs/` |
+| `make app-run` | Run on `http://127.0.0.1:8080` against the local stack (`make infra-up` first) |
+| `make app-check` | Smoke-test the running app |
+| `make seed` | Generate Acme data, import users/groups (runs migrations), sync Keycloak, verify |
+| `make ingest` | Register + sync the Acme and handbook connectors once, then exit |
 
-The same, directly with Gradle from `apps/core/`:
-
-```sh
-./gradlew build        # compile + test + package
-./gradlew test         # tests only
-./gradlew bootRun      # run
-java -jar build/libs/core-0.1.0-SNAPSHOT.jar   # run the packaged jar
-```
-
-Test reports: `build/reports/tests/test/index.html`.
-
-## Endpoints
-
-| Method + path | Purpose | Response |
-|---------------|---------|----------|
-| `GET /api/v1/ping` | **Foundation/verification endpoint.** Confirms the API layer is up and routing. Not a business API, not a health check | `200 {"status":"ok","application":"teambrain-core"}` |
-| `GET /actuator/health` | Overall health: status only | `200 {"status":"UP","groups":["liveness","readiness"]}` |
-| `GET /actuator/health/liveness` | Is the process alive? (restart if not) | `200 {"status":"UP"}` |
-| `GET /actuator/health/readiness` | Is it ready to receive traffic? | `200 {"status":"UP"}` |
-
-- All future business APIs live under **`/api/v1`** (`com.teambrain.platform.ApiPaths.V1`).
-- **Only `health` is exposed** under `/actuator`. `env`, `configprops`, `beans`,
-  `heapdump`, `loggers`, `metrics`, `info`, etc. return 404 (tested).
-- Health never shows component names or details, so nothing about configuration,
-  hosts, or credentials can leak through it.
-- Liveness and readiness are already enabled. They cost nothing now, and they
-  separate "process running" from "ready for traffic" for when the app joins the
-  Compose stack or a container platform.
-
-Try it:
-
-```sh
-curl -i http://127.0.0.1:8080/api/v1/ping
-curl -i http://127.0.0.1:8080/actuator/health
-```
-
-## Error responses
-
-Errors from controllers use **RFC 9457 problem details**
-(`Content-Type: application/problem+json`):
-
-```json
-{
-  "detail": "Method 'POST' is not supported.",
-  "instance": "/api/v1/ping",
-  "status": 405,
-  "title": "Method Not Allowed"
-}
-```
-
-(`type` is omitted when it is the default `about:blank`.)
-
-| Situation | Status |
-|-----------|--------|
-| Unknown path | 404 |
-| Wrong HTTP method | 405 (with `Allow` header) |
-| Malformed request, unsupported media type, ... | 400 / 415 / ... (Spring MVC defaults) |
-| Any unexpected exception | 500, generic `detail`, plus an `errorId` |
-
-For 500s, the exception message and stack trace are **never** returned. They are
-logged with the same `errorId` that the client receives, so a report can be matched
-to the log line. Spring Boot's fallback `/error` response is also configured never to
-include stack traces, messages, or exception names.
-
-Implementation: `com.teambrain.platform.internal.ApiExceptionHandler`, a single
-`@RestControllerAdvice` extending Spring's `ResponseEntityExceptionHandler`. There is
-no custom exception hierarchy; add one only when real APIs need it.
+`seed`/`ingest` start the app without its web server or scheduler (`--teambrain.task=...`), run
+the task and exit, so they work while `make app-run` is running.
 
 ## Configuration
 
-Files are in `src/main/resources/`:
+`src/main/resources/application.yaml` imports the repo-root **`.env`** (the same file Docker
+Compose uses), so the app picks up database/Kafka/S3 ports and credentials without extra setup.
+Tests ignore `.env` (`TEAMBRAIN_ENV_FILE=none`) and use Testcontainers instead.
 
-| File | Contents |
-|------|----------|
-| `application.yaml` | Base config for every profile: name, port, bind address, error output, actuator, logging |
-| `application-local.yaml` | `local` profile (the default): DEBUG logging for `com.teambrain` |
+| Property / env | Default | |
+|----------------|---------|-|
+| `SERVER_PORT` / `SERVER_ADDRESS` | 8080 / 127.0.0.1 | |
+| `spring.datasource.*` ← `POSTGRES_*` | localhost:15432/teambrain | |
+| `spring.kafka.bootstrap-servers` ← `KAFKA_HOST_PORT` | localhost:19092 | |
+| `teambrain.storage.*` ← `SEAWEEDFS_*` | http://localhost:18333, bucket `teambrain-documents` | |
+| `teambrain.secrets.key` / `key-id` ← `TEAMBRAIN_SECRETS_KEY(_ID)` | from `.env` | AES-256 key for connector credentials |
+| `teambrain.connectors.default-sync-interval` ← `TEAMBRAIN_SYNC_INTERVAL` | PT5M | |
+| `teambrain.connectors.scheduler.enabled` ← `TEAMBRAIN_SCHEDULER_ENABLED` | true | |
+| `teambrain.connectors.scheduler.tick` | PT1M | |
+| `teambrain.connectors.page-retries` / `retry-backoff` | 3 / PT2S | |
+| `teambrain.acme.data-dir` ← `ACME_DATA_DIR` | `../../acme/generated/acme-retail` | used by `ingest` |
+| `teambrain.handbook.repo-path` ← `HANDBOOK_REPO_PATH` | `../../.data/gitlab-handbook` | used by `ingest` |
+| `SPRING_PROFILES_ACTIVE` | `local` | `local` only raises `com.teambrain` logging to DEBUG |
 
-Environment variables:
+## Endpoints
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `SERVER_PORT` | `8080` | HTTP port |
-| `SERVER_ADDRESS` | `127.0.0.1` | Bind address. Loopback only, because there is **no authentication yet** |
-| `SPRING_PROFILES_ACTIVE` | *(unset → `local`)* | Active profiles. Deployed environments must set this explicitly |
+| Method + path | |
+|---------------|-|
+| `GET /api/v1/ping` | Foundation/verification endpoint |
+| `GET /actuator/health`, `/liveness`, `/readiness` | Status only, no details |
+| `POST /api/v1/admin/connectors` | Register a connector (dev only, unauthenticated) |
+| `GET /api/v1/admin/connectors?tenant=…`, `GET …/{id}` | Connectors with sync status |
+| `POST /api/v1/admin/connectors/{id}/sync` | Start a sync (202; 409 if running/disabled) |
 
-Any Spring property can be overridden the standard Spring Boot way, for example
-`LOGGING_LEVEL_COM_TEAMBRAIN=TRACE`.
+Only `health` is exposed under `/actuator`. Errors are RFC 9457 problem details; unexpected
+errors return a generic 500 with an `errorId`, never the exception text. Full admin API
+contract: [docs/architecture/connectors.md](../../docs/architecture/connectors.md#admin-api).
 
-No datasource, Redis, Kafka, or object-storage settings exist yet. The local
-infrastructure from M1-B is not used by the app in this milestone.
+## Modules
 
-## Package and module structure
+Every direct sub-package of `com.teambrain` is a Spring Modulith module with declared
+`allowedDependencies` ([modules.md](../../docs/architecture/modules.md)):
 
-```
-com.teambrain
-├── TeamBrainApplication          entry point
-├── platform/                     module: API foundation (implemented)
-│   ├── ApiPaths                  public API: /api/v1 base path
-│   └── internal/                 internal: PingController, ApiExceptionHandler
-├── shared/ identity/ permissions/ documents/ connectors/ indexing/
-└── search/ answers/ people/ agents/ audit/ admin/
-                                  modules declared, no code yet
-```
+| Module | In M1 |
+|--------|-------|
+| `platform` | API base path, ping, error handling |
+| `shared` | `Clock` bean |
+| `identity` | `Tenants`, `IdentityImport` (idempotent users/groups/memberships import) |
+| `permissions` | `Acl`, `Principal` (ACL model only; no enforcement yet) |
+| `documents` | `Documents` (version-guarded store), `ObjectStore` (S3), `DocumentChanged` event |
+| `connectors` | SPI, `SyncEngine`, `ConnectorService`, scheduler, advisory locks, secret encryption; `acme` and `handbook` implementations |
+| `admin` | Connector admin API; `seed`/`ingest` dev tasks |
+| `search`, `answers`, `people`, `agents`, `audit`, `indexing` | declared, empty |
 
-Each module's `package-info.java` documents its responsibility and declares its
-`allowedDependencies`. The full table, the dependency rules, and how they are
-enforced are in
-[docs/architecture/modules.md](../../docs/architecture/modules.md).
-
-### Adding code to a module
-
-- Put the module's **public API** (types other modules may use) in the module's
-  top-level package. Put everything else in sub-packages (e.g. `internal`), and
-  keep classes package-private where possible.
-- If a module needs a new dependency, add it to `allowedDependencies` in its
-  `package-info.java`, and justify it in review (or an ADR if it changes the
-  architecture). Run `make app-modules`.
-- REST controllers map under `ApiPaths.V1`.
+Design details: [database](../../docs/architecture/database.md),
+[connectors](../../docs/architecture/connectors.md).
 
 ## Tests
 
+`make app-test` runs 100 tests: unit tests plus integration tests against real Postgres
+(pgvector image), Kafka and SeaweedFS started by Testcontainers (`TestInfrastructure`). Use `@IntegrationTest` for a full context.
+
 | Test | Covers |
 |------|--------|
-| `TeamBrainApplicationTests` | Application context starts |
-| `platform.internal.PingEndpointTests` | Ping returns 200 JSON; 405 and 404 return problem details |
-| `HealthEndpointTests` | Health, liveness, and readiness are UP with no details; 10 sensitive actuator endpoints return 404 |
-| `platform.internal.ApiExceptionHandlerTests` | Unexpected exceptions → generic 500 problem detail with `errorId`; no message, class name, or stack trace leaked |
-| `ModularityTests` | Spring Modulith `verify()`, expected module set, diagram generation |
-| `ModuleBoundaryEnforcementTests` | Fixtures prove internal access, undeclared dependencies, and cycles are rejected |
+| `SchemaMigrationTests` | Migration order, tables, constraints, tenant isolation |
+| `DocumentsVersionGuardTests` | Create/update/unchanged/stale, out-of-order versions, ACL-only change, delete/tombstone/restore, cross-tenant ACL |
+| `KafkaExternalizationTests` | Events reach `connector.changes` with the right key/payload; outbox rows completed |
+| `SyncEngineTests` | Paging, cursor save/resume, retries (limited), non-retryable failure, rejected docs, no-op runs, secrets masked in errors, one-sync-at-a-time, scheduler |
+| `ConnectorLocksTests` | Advisory lock refuses a second holder, including another DB session |
+| `ConnectorAdminApiTests` | HTTP contract: 201/400/404/409/202, no secret values in responses |
+| `AcmeConnectorTests` / `HandbookConnectorTests` | Real connectors against fixture data / temporary git repos |
+| `IdentityImportTests` | Idempotent import, membership removal, atomic failure, cross-tenant id |
+| `AclTests`, `SecretCipherTests` | Units |
+| `ModularityTests`, `ModuleBoundaryEnforcementTests` | Module boundaries (and that violations are caught) |
+| `HealthEndpointTests`, `PingEndpointTests`, `ApiExceptionHandlerTests` | API foundation |
+
+The containers start once per test JVM (about 10 s) and are removed by Testcontainers when
+it exits; a full run takes about 20 s once images are pulled.

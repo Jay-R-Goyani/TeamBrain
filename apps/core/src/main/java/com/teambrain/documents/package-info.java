@@ -1,13 +1,8 @@
 /**
- * <b>Documents</b>: canonical document and chunk model, object-storage
- * references, and document lifecycle (create / update / delete).
- *
- * <p>Boundary: may use {@code shared} only. It does not decide visibility; that
- * is the job of {@code permissions}.
- *
- * <p>Status: planned. No code yet.
+ * Documents and their content in object storage. Stores the ACL a connector provides but
+ * doesn't decide visibility, that's {@code permissions}.
  */
-@ApplicationModule(displayName = "Documents", allowedDependencies = {"shared"})
+@ApplicationModule(allowedDependencies = {"permissions", "shared"})
 package com.teambrain.documents;
 
 import org.springframework.modulith.ApplicationModule;

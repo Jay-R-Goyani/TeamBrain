@@ -2,23 +2,23 @@ package com.teambrain.platform.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.teambrain.IntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
-@SpringBootTest
+@IntegrationTest
 @AutoConfigureMockMvc
 class PingEndpointTests {
 
     @Autowired
-    private MockMvcTester mvc;
+    MockMvcTester mvc;
 
     @Test
-    void pingReturnsOkWithApplicationName() {
+    void ping() {
         assertThat(mvc.get().uri("/api/v1/ping"))
                 .hasStatusOk()
                 .hasContentTypeCompatibleWith(MediaType.APPLICATION_JSON)
@@ -29,7 +29,7 @@ class PingEndpointTests {
     }
 
     @Test
-    void wrongMethodReturns405ProblemDetail() {
+    void postIsNotAllowed() {
         assertThat(mvc.post().uri("/api/v1/ping"))
                 .hasStatus(HttpStatus.METHOD_NOT_ALLOWED)
                 .hasHeader("Allow", "GET")
@@ -41,15 +41,18 @@ class PingEndpointTests {
     }
 
     @Test
-    void unknownApiPathReturns404ProblemDetail() {
-        assertThat(mvc.get().uri("/api/v1/does-not-exist"))
+    void unknownPathIs404() {
+        var result = mvc.get().uri("/api/v1/does-not-exist").exchange();
+
+        assertThat(result)
                 .hasStatus(HttpStatus.NOT_FOUND)
                 .hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
                 .bodyJson()
                 .isLenientlyEqualTo("""
                         {"status": 404, "title": "Not Found", "instance": "/api/v1/does-not-exist"}
                         """);
-        assertThat(mvc.get().uri("/api/v1/does-not-exist"))
-                .bodyJson().extractingPath("$.detail").asString().doesNotContainIgnoringCase("static");
+        // static resource handling is off, so the message shouldn't mention it
+        assertThat(result).bodyJson().extractingPath("$.detail").asString()
+                .doesNotContainIgnoringCase("static");
     }
 }

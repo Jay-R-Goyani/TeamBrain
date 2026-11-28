@@ -75,6 +75,41 @@ Decisions:
 - Spring Boot 4.1.3 over the newer 4.2.0: a mature patch release, matched with
   Spring Modulith 2.1.3.
 
+## M1-D…J: data, identity and connectors (2026-11-28)
+
+Concepts:
+
+- **Flyway**: numbered, immutable migrations. A mistake in an applied migration (V5's
+  single-column connector FK) is fixed by a *new* migration (V6), never by editing V5.
+- **Tenant isolation in the schema**: composite `(id, tenant_id)` foreign keys make
+  cross-tenant links impossible at the database level, not just in application code.
+- **Keycloak / OIDC**: realm = tenant of users; client = an app that asks for tokens (public +
+  PKCE for browsers); group membership can be put in the token as a `groups` claim. Keeping
+  Keycloak's user id equal to our `app_user.id` makes token → user mapping trivial.
+- **Deterministic data**: one seeded RNG, pinned Faker, a fixed reference date and UUIDv5 ids
+  give byte-identical datasets, which makes `truth.json` usable as a test oracle.
+- **Connector SPI + cursor sync**: connectors only fetch and translate; the engine owns
+  storage, retries, cursor persistence and locking. Saving the cursor after each page means a
+  crash replays at most one page.
+- **Idempotency via version guards**: "apply only if strictly newer" makes replays,
+  out-of-order pages and duplicate deliveries harmless; tombstones stop old creates from
+  resurrecting deleted documents.
+- **ACLs travel with content**: principals (`t:`/`g:`/`u:`) stored per document; groups stay
+  unexpanded so nested membership is resolved at query time (M2).
+- **Object storage**: version-specific keys mean a new version never overwrites an old one.
+- **Outbox**: Spring Modulith stores the event in the same transaction as the data change and
+  sends it to Kafka after commit, so no change is lost between "saved" and "announced".
+- **Kafka keys**: same key → same partition → per-document ordering.
+- **Distributed locking**: Postgres advisory locks are free with the database and die with the
+  session; but with a connection pool, "close" doesn't end the session, so a failed unlock must
+  abort the physical connection.
+- **Testcontainers**: real Postgres/Kafka/S3 in tests. Container lifecycle matters: tying shared
+  containers to the first Spring context made every later context hang for 30 s at shutdown.
+- **CI**: the same build and tests as `make test`, no network-dependent tests, no sleeps.
+
+Decisions: [ADR 0002](../adr/0002-connector-sync-model.md) (sync model, JDBC over JPA,
+advisory locks over ShedLock).
+
 ## Notes
 
 _Add personal notes, links, and takeaways here._

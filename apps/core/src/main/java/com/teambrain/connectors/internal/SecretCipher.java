@@ -1,0 +1,91 @@
+package com.teambrain.connectors.internal;
+
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.Base64;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import org.springframework.stereotype.Component;
+
+/**
+ * AES-256-GCM for connector credentials. Each value gets a random 96-bit nonce, and the
+ * connector id + secret name are bound in as associated data, so a ciphertext copied onto
+ * another row won't decrypt.
+ *
+ * <p>The key comes from {@code TEAMBRAIN_SECRETS_KEY}. Locally that's a value in .env; a real
+ * deployment would use a KMS/secret manager instead.
+ */
+@Component
+public class SecretCipher {
+
+    public record Encrypted(String keyId, byte[] nonce, byte[] ciphertext) {
+    }
+
+    private final SecureRandom random = new SecureRandom();
+    private final SecretsProperties props;
+    private final SecretKeySpec key;
+
+    SecretCipher(SecretsProperties props) {
+        this.props = props;
+        this.key = parse(props.key());
+    }
+
+    public Encrypted encrypt(String aad, String plaintext) {
+        requireKey();
+        byte[] nonce = new byte[12];
+        random.nextBytes(nonce);
+        try {
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
+            c.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
+            return new Encrypted(props.keyId(), nonce, c.doFinal(plaintext.getBytes(StandardCharsets.UTF_8)));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("encryption failed", e);
+        }
+    }
+
+    public String decrypt(String aad, Encrypted value) {
+        requireKey();
+        if (!value.keyId().equals(props.keyId())) {
+            throw new IllegalStateException("secret was encrypted with key '" + value.keyId()
+                    + "' but the configured key is '" + props.keyId() + "'");
+        }
+        try {
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, value.nonce()));
+            c.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
+            return new String(c.doFinal(value.ciphertext()), StandardCharsets.UTF_8);
+        } catch (GeneralSecurityException e) {
+            // don't include anything about the value itself
+            throw new IllegalStateException("could not decrypt connector secret (wrong key or tampered data)");
+        }
+    }
+
+    public boolean configured() {
+        return key != null;
+    }
+
+    private void requireKey() {
+        if (key == null) {
+            throw new IllegalStateException("TEAMBRAIN_SECRETS_KEY is not set (32 bytes, base64); see .env.example");
+        }
+    }
+
+    private static SecretKeySpec parse(String base64) {
+        if (base64 == null || base64.isBlank()) {
+            return null;
+        }
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(base64.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("TEAMBRAIN_SECRETS_KEY is not valid base64");
+        }
+        if (bytes.length != 32) {
+            throw new IllegalStateException("TEAMBRAIN_SECRETS_KEY must decode to 32 bytes, got " + bytes.length);
+        }
+        return new SecretKeySpec(bytes, "AES");
+    }
+}

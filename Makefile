@@ -1,101 +1,125 @@
-# TeamBrain developer entry point.
-#
-# Targets that are not implemented yet fail (non-zero exit) and say so.
-# They must never print success for work they did not do.
-
 .DEFAULT_GOAL := help
 SHELL := /bin/sh
 
-# All infrastructure commands go through this, so the project name, compose
-# file and .env location are always the same.
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
-
-# Seconds `infra-up` waits for every service to report healthy.
+GRADLE := cd apps/core && ./gradlew
 INFRA_WAIT_TIMEOUT ?= 180
 
-# The core application is built with its own Gradle wrapper (no global Gradle).
-GRADLE := cd apps/core && ./gradlew
+# Python 3.10+ for the Acme generator (Faker needs it). Override with PYTHON=...
+PYTHON ?= $(shell for p in python3.13 python3.12 python3.11 python3.10 python3.14 python3; do \
+	command -v $$p >/dev/null 2>&1 && $$p -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null \
+	&& { command -v $$p; break; }; done)
+ACME_VENV := acme/.venv
+ACME_PY := $(ACME_VENV)/bin/python
+ACME_DATA := acme/generated/acme-retail
+ACME_SEED ?= 42
+HANDBOOK_DIR := $(CURDIR)/.data/gitlab-handbook
+HANDBOOK_URL := https://gitlab.com/gitlab-com/content-sites/handbook.git
+# one-off tasks run the app without the web server or scheduler, then exit
+APP_TASK = $(GRADLE) -q bootRun --args="--spring.main.web-application-type=none \
+	--teambrain.connectors.scheduler.enabled=false --teambrain.acme.data-dir=$(CURDIR)/$(ACME_DATA) $(1)"
 
-# Usage: $(call not_implemented,<target>,<milestone>)
+# Placeholder targets fail loudly instead of pretending to work.
 define not_implemented
-	@echo "make $(1): NOT IMPLEMENTED YET (planned for $(2))." >&2
-	@echo "See docs/project-progress.md for current status." >&2
+	@echo "make $(1): not implemented yet (planned for $(2))." >&2
 	@exit 1
 endef
 
-.PHONY: help up down seed test eval \
+.PHONY: help up down seed ingest test eval require-env acme-venv acme-generate acme-test acme-verify \
+        handbook-clone handbook-update \
         infra-up infra-down infra-ps infra-logs infra-check infra-config infra-reset \
-        app-build app-test app-modules app-run app-check \
-        require-env
+        app-build app-test app-modules app-run app-check
 
-help: ## List available targets
-	@echo "TeamBrain make targets:"
-	@echo ""
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-13s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
-	@echo ""
-	@echo "Targets marked [not implemented] exit with an error until their milestone lands."
-	@echo "Infrastructure guide: docs/runbooks/local-infrastructure.md"
-	@echo "Core application guide: apps/core/README.md"
-
-# --- Local infrastructure (M1-B) ----------------------------------------------
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 require-env:
-	@if [ ! -f .env ]; then \
-		echo "Missing .env. Create it from the template first:" >&2; \
-		echo "    cp .env.example .env" >&2; \
-		exit 1; \
-	fi
+	@test -f .env || { echo "No .env found. Run: cp .env.example .env" >&2; exit 1; }
 
-infra-config: require-env ## Validate .env + compose file (prints errors only)
-	@$(COMPOSE) config --quiet && echo "Compose configuration is valid."
+# Infrastructure
 
-infra-up: infra-config ## Start infrastructure and wait until every service is healthy
+infra-config: require-env ## Validate .env and the compose file
+	@$(COMPOSE) config --quiet && echo "Compose config OK."
+
+infra-up: infra-config ## Start the stack and wait until everything is healthy
 	$(COMPOSE) up --detach --wait --wait-timeout $(INFRA_WAIT_TIMEOUT)
-	@echo ""
-	@echo "Infrastructure is up and healthy. Run 'make infra-check' for full verification."
 
-infra-down: require-env ## Stop and remove containers (data volumes are KEPT)
+infra-down: require-env ## Stop the stack (data is kept)
 	$(COMPOSE) down
 
-infra-ps: require-env ## Show container state, health and ports
+infra-ps: require-env ## Show containers, health and ports
 	$(COMPOSE) ps --all
 
-infra-logs: require-env ## Follow logs (all services, or SERVICE=postgres|redis|kafka|seaweedfs)
+infra-logs: require-env ## Follow logs (SERVICE=postgres|redis|kafka|seaweedfs for one)
 	$(COMPOSE) logs --follow --tail=100 $(SERVICE)
 
-infra-check: ## Verify every service does real work; PASS/FAIL per check
+infra-check: ## Check every service actually works
 	@./infra/scripts/check.sh
 
-infra-reset: ## DESTRUCTIVE: delete all local infrastructure data (asks to confirm)
+infra-reset: ## Delete ALL local infrastructure data (asks first)
 	@./infra/scripts/reset.sh
 
-up: infra-up ## Alias for infra-up
+up: infra-up ## Same as infra-up
+down: infra-down ## Same as infra-down
 
-down: infra-down ## Alias for infra-down
+# Core app
 
-# --- Core application (M1-C) ---------------------------------------------------
-
-app-build: ## Compile, run all tests, and package apps/core (build/libs/*.jar)
+app-build: ## Compile, test and package apps/core
 	$(GRADLE) build
 
-app-test: ## Run all apps/core tests (incl. Spring Modulith verification)
+app-test: ## Run apps/core tests (includes module checks)
 	$(GRADLE) test
 
-app-modules: ## Run only the Spring Modulith boundary tests; diagrams -> apps/core/build/spring-modulith-docs
+app-modules: ## Run only the Spring Modulith module tests
 	$(GRADLE) test --tests 'com.teambrain.ModularityTests' --tests 'com.teambrain.ModuleBoundaryEnforcementTests'
 
-app-run: ## Run apps/core locally on 127.0.0.1:8080 (SERVER_PORT to change; Ctrl+C to stop)
+app-run: ## Run apps/core on 127.0.0.1:8080
 	$(GRADLE) bootRun
 
-app-check: ## Smoke-check a RUNNING apps/core (start it with app-run first); PASS/FAIL
+app-check: ## Smoke-test a running apps/core
 	@./apps/core/scripts/check.sh
 
-test: app-test ## Run all test suites (currently: apps/core)
+# Acme Retail data
 
-# --- Not implemented yet ------------------------------------------------------
+$(ACME_PY): acme/requirements.txt acme/requirements-dev.txt
+	@test -n "$(PYTHON)" || { echo "Need Python 3.10+ (set PYTHON=/path/to/python3)" >&2; exit 1; }
+	$(PYTHON) -m venv $(ACME_VENV)
+	$(ACME_PY) -m pip install -q -r acme/requirements-dev.txt
+	@touch $(ACME_PY)
 
-seed: ## [not implemented] Load the synthetic Acme dataset
-	$(call not_implemented,seed,a later milestone)
+acme-venv: $(ACME_PY) ## Create the Python venv for the Acme generator
 
-eval: ## [not implemented] Run retrieval, answer and permission evaluations
+acme-generate: $(ACME_PY) ## Generate the Acme dataset (deterministic, replaces previous output)
+	cd acme && .venv/bin/python -m acme_gen generate --seed $(ACME_SEED) --out generated/acme-retail --overwrite
+
+acme-test: $(ACME_PY) ## Lint and test the Acme generator
+	cd acme && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -q
+
+acme-verify: require-env $(ACME_PY) ## Check Postgres and Keycloak match the generated users/groups
+	cd acme && .venv/bin/python -m acme_gen verify --data generated/acme-retail
+
+seed: require-env acme-generate ## Generate Acme data, load users/groups into Postgres and Keycloak
+	$(call APP_TASK,--teambrain.task=seed)
+	cd acme && .venv/bin/python -m acme_gen keycloak-sync --data generated/acme-retail
+	cd acme && .venv/bin/python -m acme_gen verify --data generated/acme-retail
+
+# Documents
+
+handbook-clone: ## Clone the public GitLab handbook into .data/ (~150 MB, pages only)
+	@if [ -d "$(HANDBOOK_DIR)/.git" ]; then \
+		echo "Already cloned at $(HANDBOOK_DIR); use 'make handbook-update' to pull changes."; \
+	else \
+		git clone --filter=blob:none --sparse --single-branch --branch main $(HANDBOOK_URL) $(HANDBOOK_DIR) && \
+		git -C $(HANDBOOK_DIR) sparse-checkout set content/handbook; \
+	fi
+
+handbook-update: ## Pull the latest handbook changes into the local clone
+	git -C $(HANDBOOK_DIR) pull --ff-only
+
+ingest: require-env ## Register the Acme (+ handbook, if cloned) connectors and sync them once
+	$(call APP_TASK,--teambrain.task=ingest --teambrain.handbook.repo-path=$(HANDBOOK_DIR))
+
+test: app-test acme-test ## Run all tests (Java + Python)
+
+eval: ## (not implemented) Run retrieval/answer/permission evals
 	$(call not_implemented,eval,a later milestone)

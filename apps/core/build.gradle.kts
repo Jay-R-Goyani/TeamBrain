@@ -1,6 +1,3 @@
-// TeamBrain core: Spring Boot modular monolith (M1-C foundation).
-// Versions are pinned here; see apps/core/README.md before upgrading.
-
 plugins {
     java
     id("org.springframework.boot") version "4.1.3"
@@ -19,37 +16,56 @@ repositories {
     mavenCentral()
 }
 
+// Keep in step with the Boot version (Modulith 2.1.x is built against Boot 4.1.x).
 val springModulithVersion = "2.1.3"
+val awsSdkVersion = "2.59.11"
 
 dependencies {
-    // Gradle-native BOM imports (no dependency-management plugin needed).
     implementation(platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES))
     implementation(platform("org.springframework.modulith:spring-modulith-bom:$springModulithVersion"))
+    implementation(platform("software.amazon.awssdk:bom:$awsSdkVersion"))
     testImplementation(platform("org.springframework.modulith:spring-modulith-bom:$springModulithVersion"))
 
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
-    // Only the annotations (@ApplicationModule) are needed at runtime;
-    // module verification runs in tests.
-    implementation("org.springframework.modulith:spring-modulith-api")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
+    implementation("org.springframework.boot:spring-boot-starter-kafka")
+    implementation("org.flywaydb:flyway-database-postgresql")
+    runtimeOnly("org.postgresql:postgresql")
+
+    implementation("org.springframework.modulith:spring-modulith-starter-jdbc")
+    implementation("org.springframework.modulith:spring-modulith-events-kafka")
+
+    implementation("software.amazon.awssdk:s3") {
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+        exclude(group = "software.amazon.awssdk", module = "apache-client")
+    }
+    implementation("software.amazon.awssdk:url-connection-client")
 
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
     testImplementation("org.springframework.modulith:spring-modulith-starter-test")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+    testImplementation("org.testcontainers:testcontainers-kafka")
+    testImplementation("org.awaitility:awaitility")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-// Only the executable Spring Boot jar is needed; skip the "-plain" jar.
 tasks.jar {
     enabled = false
 }
 
 tasks.withType<JavaCompile>().configureEach {
-    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror", "-parameters"))
+    options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-processing", "-Xlint:-serial", "-Werror", "-parameters"))
 }
 
 tasks.test {
     useJUnitPlatform()
+    // tests get their infrastructure from Testcontainers, not the developer's .env
+    environment("TEAMBRAIN_ENV_FILE", "none")
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

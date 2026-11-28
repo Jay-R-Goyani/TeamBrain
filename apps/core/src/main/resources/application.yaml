@@ -1,29 +1,43 @@
-# TeamBrain core: base configuration (applies to every profile).
-# Values written as ${ENV_VAR:default} can be overridden with environment variables.
-# Profile-specific files: application-<profile>.yaml.
-
 spring:
   application:
     name: teambrain-core
   profiles:
-    # Used when SPRING_PROFILES_ACTIVE is not set. Deployed environments must set
-    # SPRING_PROFILES_ACTIVE explicitly.
     default: local
+  # Reuse the repo-root .env (same values docker compose uses). Missing file is fine.
+  config:
+    import: optional:file:${TEAMBRAIN_ENV_FILE:../../.env}[.properties]
   web:
     resources:
-      # API-only backend: no static files. Unknown paths get a clean 404
-      # "No endpoint ..." problem detail instead of "No static resource ...".
-      add-mappings: false
-  # Datasource, Redis, Kafka and object storage are NOT configured yet; they
-  # are added in the milestones that integrate them (see docs/project-progress.md).
+      add-mappings: false  # API only, no static files
+
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_HOST_PORT:15432}/${POSTGRES_DB:teambrain}
+    username: ${POSTGRES_USER:teambrain}
+    password: ${POSTGRES_PASSWORD:}
+  flyway:
+    locations: classpath:db/migration
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:${KAFKA_HOST_PORT:19092}}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+
+  modulith:
+    events:
+      jdbc:
+        # Flyway owns event_publication (V3)
+        schema-initialization:
+          enabled: false
+      # retry Kafka sends that didn't complete before a crash/shutdown
+      republish-outstanding-events-on-restart: true
 
 server:
   port: ${SERVER_PORT:8080}
-  # Loopback only by default: there is no authentication yet (planned for M2),
-  # so the API must not be reachable from other machines.
+  # no auth yet, so don't listen on anything but localhost
   address: ${SERVER_ADDRESS:127.0.0.1}
   error:
-    # Never leak internals through Spring Boot's fallback /error response.
     include-stacktrace: never
     include-message: never
     include-binding-errors: never
@@ -35,14 +49,11 @@ management:
   endpoints:
     web:
       exposure:
-        # Only health. env, configprops, beans, heapdump, etc. stay unexposed.
         include: health
   endpoint:
     health:
-      # Status only (UP/DOWN); no component names or details.
       show-details: never
       show-components: never
-      # /actuator/health/liveness and /actuator/health/readiness
       probes:
         enabled: true
 
@@ -50,3 +61,30 @@ logging:
   level:
     root: INFO
     com.teambrain: INFO
+    # the Kafka clients log their whole config at INFO on every start
+    org.apache.kafka: WARN
+
+teambrain:
+  storage:
+    endpoint: ${SEAWEEDFS_S3_ENDPOINT:http://localhost:${SEAWEEDFS_S3_HOST_PORT:18333}}
+    region: us-east-1
+    bucket: ${TEAMBRAIN_DOCUMENTS_BUCKET:teambrain-documents}
+    access-key: ${SEAWEEDFS_S3_ACCESS_KEY:}
+    secret-key: ${SEAWEEDFS_S3_SECRET_KEY:}
+  secrets:
+    # AES-256 key (base64, 32 bytes) for connector credentials. See .env.example.
+    key-id: ${TEAMBRAIN_SECRETS_KEY_ID:dev-1}
+    key: ${TEAMBRAIN_SECRETS_KEY:}
+  connectors:
+    default-sync-interval: ${TEAMBRAIN_SYNC_INTERVAL:PT5M}
+    page-retries: 3
+    retry-backoff: PT2S
+    scheduler:
+      enabled: ${TEAMBRAIN_SCHEDULER_ENABLED:true}
+      tick: PT1M
+  # set by `make seed` / `make ingest`; the app runs the task and exits
+  task: ${TEAMBRAIN_TASK:}
+  acme:
+    data-dir: ${ACME_DATA_DIR:../../acme/generated/acme-retail}
+  handbook:
+    repo-path: ${HANDBOOK_REPO_PATH:../../.data/gitlab-handbook}

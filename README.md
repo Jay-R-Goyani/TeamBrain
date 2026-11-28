@@ -7,12 +7,12 @@ actions from one place: a web app, Slack, or any MCP-compatible client.
 
 It is similar in concept to Glean, Microsoft 365 Copilot, and Atlassian Rovo.
 
-> **Status:** Milestone 1-C (core application foundation) is complete. The local
-> infrastructure stack runs, and `apps/core` starts with enforced module boundaries,
-> a verification endpoint, and health checks. **No product functionality is
-> implemented yet.** Everything below that describes product behaviour is the
-> *target design*. See [docs/project-progress.md](docs/project-progress.md) for exact
-> status.
+> **Status: Milestone 1 complete (with documented warnings).** The local stack runs
+> (Postgres/pgvector, Redis, Kafka, SeaweedFS, Keycloak); the core app has its schema,
+> a connector framework, and two working connectors (synthetic Acme Retail data and the
+> public GitLab handbook) that store documents **with their ACLs**, raw content in object
+> storage, and change events in Kafka. **Not built yet:** login, permission-filtered
+> reads, search, answers (M2+). See [docs/project-progress.md](docs/project-progress.md).
 
 ---
 
@@ -80,11 +80,16 @@ deployed Python workers and, later, separate Slack and MCP applications.
                      SeaweedFS (raw / parsed objects)
 ```
 
-All components in this diagram are **planned**. Details:
+Implemented in M1: core (identity, documents, connectors, admin modules), PostgreSQL,
+Kafka, SeaweedFS, Keycloak (users/groups only, no login yet). Redis runs but is unused.
+Everything else in the diagram is planned. Details:
 
 - [docs/architecture/overview.md](docs/architecture/overview.md) — components and data flow
 - [docs/architecture/modules.md](docs/architecture/modules.md) — planned core modules and boundaries
+- [docs/architecture/database.md](docs/architecture/database.md) — schema, tenant model, ACLs, versions
+- [docs/architecture/connectors.md](docs/architecture/connectors.md) — connector SPI, sync, events, locking
 - [docs/adr/0001-modular-monolith.md](docs/adr/0001-modular-monolith.md) — why a modular monolith
+- [docs/adr/0002-connector-sync-model.md](docs/adr/0002-connector-sync-model.md) — how syncing, versions and ACLs work
 
 ## Technology stack
 
@@ -109,29 +114,29 @@ Items marked *(planned)* do not exist yet.
 
 ```
 teambrain/
-├── apps/                    Deployable applications (see apps/README.md)
-│   ├── web/                 (planned) React + TypeScript end-user app
-│   ├── admin/               (planned) Admin console
-│   ├── core/                Spring Boot modular monolith (foundation, see apps/core/README.md)
-│   ├── slack-bot/           (planned) Slack integration
-│   └── mcp-server/          (planned) MCP server
-├── workers/                 Python workers (see workers/README.md)
-├── acme/                    Synthetic demo company data (see acme/README.md)
-├── infra/                   Local and cloud infrastructure (see infra/README.md)
-│   ├── docker-compose.yml   Local stack: PostgreSQL, Redis, Kafka, SeaweedFS
+├── apps/
+│   ├── core/                Spring Boot modular monolith (see apps/core/README.md)
+│   ├── web/, admin/, slack-bot/, mcp-server/   (planned)
+├── acme/                    Acme Retail synthetic data generator (Python, see acme/README.md)
+├── workers/                 (planned) Python workers
+├── infra/
+│   ├── docker-compose.yml   Postgres, Redis, Kafka, SeaweedFS, Keycloak
+│   ├── keycloak/            Realm file (see infra/keycloak/README.md)
 │   ├── redis/               Redis configuration
-│   ├── scripts/             Infrastructure check and reset scripts
+│   ├── scripts/             infra-check and infra-reset
 │   └── terraform/           (planned)
-├── evals/                   Retrieval/answer/security evaluations (see evals/README.md)
+├── evals/                   (planned) evaluations
 ├── docs/
 │   ├── adr/                 Architecture decision records
-│   ├── architecture/        Architecture overview and module design
-│   ├── learning-log/        Weekly learning notes
-│   ├── runbooks/            Operational runbooks
+│   ├── architecture/        Overview, modules, database, connectors
+│   ├── runbooks/            Local infrastructure; seeding and ingestion
+│   ├── ci.md                What CI runs
+│   ├── learning-log/        Weekly notes
 │   ├── development-conventions.md
 │   └── project-progress.md  Milestone tracker
-├── .github/workflows/       (planned) CI pipelines
+├── .github/workflows/ci.yml GitHub Actions
 ├── .env.example             Local configuration template (copy to .env)
+├── .data/                   (git-ignored) local clones, e.g. the GitLab handbook
 ├── Makefile                 Developer entry point
 └── README.md
 ```
@@ -148,70 +153,61 @@ as milestones land.
 | Docker + Docker Compose v2 | now       | Local infrastructure (give Docker ≥ 4 GB memory) |
 | bash 3.2+ and curl 7.75+ | now         | Infrastructure scripts (preinstalled on macOS) |
 | JDK 25                   | now         | Build and run `apps/core` (Gradle itself comes via the wrapper) |
-| Python 3.12+             | workers     | Python workers and evaluations            |
+| Python 3.10+             | now         | Acme generator (`make` picks a suitable interpreter; CI uses 3.12) |
 | Node.js (LTS) + a package manager | frontend | `apps/web`, `apps/admin`          |
 | Ollama (optional)        | AI features | Local model experimentation (may also run in Docker) |
 
 Exact versions will be pinned in build files when each component is created.
 
-## Getting started: local infrastructure
+## Getting started
+
+From a fresh clone (Docker running, JDK 25, Python 3.10+):
 
 ```sh
 cp .env.example .env      # local config; .env is git-ignored, values are dev placeholders
-make infra-up             # start PostgreSQL, Redis, Kafka, SeaweedFS and wait until healthy
-make infra-check          # PASS/FAIL verification of every service
-make infra-down           # stop (data is kept)
+make infra-up             # Postgres, Redis, Kafka, SeaweedFS, Keycloak; waits until healthy (~1 min first time)
+make infra-check          # PASS/FAIL check of every service
+make seed                 # generate Acme Retail, run DB migrations, load users/groups into Postgres + Keycloak, verify
+make handbook-clone       # optional: local copy of the public GitLab handbook (~150 MB)
+make ingest               # register the Acme (+ handbook) connectors and sync them once
+make test                 # all Java + Python tests (Java tests start their own containers)
+make app-run              # optional: run the API on 127.0.0.1:8080; scheduler re-syncs every 5 min
 ```
 
-| Service | Image | Host address |
-|---------|-------|--------------|
-| PostgreSQL 17 + pgvector | `pgvector/pgvector:0.8.7-pg17-bookworm` | `localhost:15432` |
-| Redis | `redis:8.8.4-alpine` | `localhost:16379` |
-| Kafka 4 (KRaft) | `apache/kafka:4.3.2` | `localhost:19092` |
-| SeaweedFS (S3 API) | `chrislusf/seaweedfs:4.54` | `http://localhost:18333` |
+| Service | Host address | Notes |
+|---------|--------------|-------|
+| PostgreSQL 17 + pgvector | `localhost:15432` | `docker compose exec postgres psql -U teambrain -d teambrain` |
+| Kafka 4 (KRaft) | `localhost:19092` | topic `connector.changes` |
+| SeaweedFS (S3 API) | `http://localhost:18333` | bucket `teambrain-documents` |
+| Keycloak 26.8 | `http://localhost:18080` | realm `teambrain`; admin from `.env` |
+| Redis 8 | `localhost:16379` | not used by the app yet |
 
-Development only. Ports are bound to `127.0.0.1`. For connection details, logs,
-persistence, reset, troubleshooting, and Apple Silicon notes, see the
-[local infrastructure runbook](docs/runbooks/local-infrastructure.md).
-
-## Getting started: core application
-
-```sh
-make app-build            # compile, run all tests (incl. module verification), package
-make app-run              # start on http://127.0.0.1:8080 (Ctrl+C to stop)
-make app-check            # in another terminal: PASS/FAIL smoke check of the running app
-```
-
-| Endpoint | Purpose |
-|----------|---------|
-| `GET /api/v1/ping` | Foundation/verification endpoint |
-| `GET /actuator/health` (`/liveness`, `/readiness`) | Health: status only, no details |
-
-The app does not use the infrastructure stack yet, and has no authentication, so it
-binds to `127.0.0.1` only. For configuration, error format, module structure, and
-tests, see [apps/core/README.md](apps/core/README.md).
+All ports are bound to `127.0.0.1`; everything is development-only configuration. How to inspect
+each piece (Postgres rows, Kafka events, S3 objects, Keycloak users):
+[seeding and ingestion runbook](docs/runbooks/seed-and-ingest.md). Infrastructure details and
+troubleshooting: [local infrastructure runbook](docs/runbooks/local-infrastructure.md).
 
 ## Commands
 
 Run `make help` to list targets. Current state:
 
-| Command      | Purpose (target behaviour)                          | Status            |
-|--------------|-----------------------------------------------------|-------------------|
-| `make help`  | List available targets                              | Works             |
-| `make infra-up` (`make up`) | Start infrastructure, wait until all services are healthy | Works (M1-B) |
-| `make infra-down` (`make down`) | Stop infrastructure; data volumes are kept   | Works (M1-B) |
-| `make infra-ps` | Container state, health and ports                | Works (M1-B) |
-| `make infra-logs` | Follow logs (`SERVICE=<name>` for one service) | Works (M1-B) |
-| `make infra-check` | Verify every service; PASS/FAIL, non-zero exit on failure | Works (M1-B) |
-| `make infra-config` | Validate `.env` and the compose file          | Works (M1-B) |
-| `make infra-reset` | **Destructive:** delete all local infrastructure data (typed confirmation) | Works (M1-B) |
-| `make app-build` | Compile, test, package `apps/core`               | Works (M1-C) |
-| `make app-test` (`make test`) | Run all tests, incl. Spring Modulith verification | Works (M1-C) |
-| `make app-modules` | Run only module-boundary tests; writes diagrams | Works (M1-C) |
-| `make app-run` | Run `apps/core` on `127.0.0.1:8080`                | Works (M1-C) |
-| `make app-check` | Smoke-check the running app; PASS/FAIL          | Works (M1-C) |
-| `make seed`  | Load the synthetic Acme dataset                     | Not implemented   |
-| `make eval`  | Run retrieval, answer-quality and permission evals  | Not implemented   |
+| Command | What it does |
+|---------|--------------|
+| `make infra-up` / `up` | Start the stack and wait until healthy |
+| `make infra-down` / `down` | Stop the stack (data kept) |
+| `make infra-ps`, `infra-logs [SERVICE=x]`, `infra-config` | Inspect |
+| `make infra-check` | PASS/FAIL checks of every service, incl. Keycloak |
+| `make infra-reset` | **Destructive:** delete all local infrastructure data (asks first) |
+| `make acme-generate` | Generate the Acme dataset (deterministic) |
+| `make seed` | Generate + load users/groups into Postgres and Keycloak + verify (idempotent) |
+| `make acme-verify` | Check Postgres and Keycloak match the generated users/groups |
+| `make handbook-clone`, `handbook-update` | Local GitLab handbook clone |
+| `make ingest` | Register and sync the Acme and handbook connectors once |
+| `make app-build`, `app-test`, `app-modules` | Build / test the core app |
+| `make app-run`, `app-check` | Run the core app / smoke-test it |
+| `make acme-test` | Generator lint + tests |
+| `make test` | All tests (Java + Python) |
+| `make eval` | Not implemented (fails with a message) |
 
 Unimplemented targets exit with a non-zero status and an explanatory message; they
 never pretend to succeed.
@@ -235,6 +231,8 @@ commit, testing, and AI-assistant conventions.
 - **M1-A — Repository foundation:** done.
 - **M1-B — Local Docker infrastructure:** done.
 - **M1-C — Core application foundation and module boundaries:** done.
-- Everything else: not started.
+- **M1-D…J — Schema, Acme data, Keycloak, connector framework, Acme + handbook connectors, CI:** done.
+- **Milestone 1:** complete with documented warnings (security limitations are listed in the tracker).
+- M2–M8: not started.
 
 Full tracker: [docs/project-progress.md](docs/project-progress.md).

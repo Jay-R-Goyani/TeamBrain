@@ -1,0 +1,194 @@
+package com.teambrain.schema;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.teambrain.IntegrationTest;
+import java.util.UUID;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationInfo;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+@IntegrationTest
+class SchemaMigrationTests {
+
+    @Autowired
+    Flyway flyway;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @Test
+    void allMigrationsAppliedInOrder() {
+        var applied = flyway.info().applied();
+        assertThat(applied).extracting(m -> m.getVersion().getVersion())
+                .containsExactly("1", "2", "3", "4", "5", "6");
+        assertThat(applied).allSatisfy(m -> assertThat(m.getState().isApplied()).isTrue());
+        assertThat(flyway.info().pending()).isEmpty();
+        assertThat(applied).extracting(MigrationInfo::getDescription)
+                .containsExactly("extensions", "identity", "event publication", "connectors", "documents",
+                        "document connector same tenant");
+    }
+
+    @Test
+    void expectedTablesExist() {
+        var tables = jdbc.sql("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+                .query(String.class).set();
+        assertThat(tables).contains("tenant", "app_user", "user_group", "group_member", "event_publication",
+                "connector", "connector_secret", "sync_cursor", "document", "chunk");
+    }
+
+    @Test
+    void chunkTableIsEmptyAndHasVectorColumn() {
+        assertThat(jdbc.sql("SELECT count(*) FROM chunk").query(Long.class).single()).isZero();
+        String type = jdbc.sql("""
+                SELECT udt_name FROM information_schema.columns WHERE table_name = 'chunk' AND column_name = 'embedding'
+                """).query(String.class).single();
+        assertThat(type).isEqualTo("vector");
+    }
+
+    @Test
+    void eventPublicationMatchesModulithV2Schema() {
+        var columns = jdbc.sql("SELECT column_name FROM information_schema.columns WHERE table_name = 'event_publication'")
+                .query(String.class).set();
+        assertThat(columns).containsExactlyInAnyOrder("id", "listener_id", "event_type", "serialized_event",
+                "publication_date", "completion_date", "status", "completion_attempts", "last_resubmission_date");
+    }
+
+    @Test
+    void emailIsUniquePerTenantNotGlobally() {
+        UUID a = tenant();
+        UUID b = tenant();
+        user(a, "priya@acme.in");
+        user(b, "priya@acme.in");
+        assertThatThrownBy(() -> user(a, "priya@acme.in")).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void emailMustBeLowerCase() {
+        assertThatThrownBy(() -> user(tenant(), "Priya@acme.in")).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void membershipCannotCrossTenants() {
+        UUID a = tenant();
+        UUID b = tenant();
+        UUID groupInA = group(a, "eng", null);
+        UUID userInB = user(b, "x@b.in");
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO group_member (tenant_id, group_id, member_user_id) VALUES (?, ?, ?)")
+                .params(a, groupInA, userInB).update())
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void parentGroupMustBeInSameTenant() {
+        UUID a = tenant();
+        UUID b = tenant();
+        UUID parentInA = group(a, "eng", null);
+        assertThatThrownBy(() -> group(b, "eng-payments", parentInA)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void membershipNeedsExactlyOneMember() {
+        UUID t = tenant();
+        UUID g = group(t, "eng", null);
+        UUID sub = group(t, "eng-payments", g);
+        UUID u = user(t, "a@acme.in");
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO group_member (tenant_id, group_id) VALUES (?, ?)")
+                .params(t, g).update()).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.sql(
+                "INSERT INTO group_member (tenant_id, group_id, member_user_id, member_group_id) VALUES (?, ?, ?, ?)")
+                .params(t, g, u, sub).update()).isInstanceOf(DataIntegrityViolationException.class);
+        // nested group membership is allowed
+        jdbc.sql("INSERT INTO group_member (tenant_id, group_id, member_group_id) VALUES (?, ?, ?)").params(t, g, sub).update();
+    }
+
+    @Test
+    void connectorConfigRejectsCredentialKeys() {
+        UUID t = tenant();
+        assertThatThrownBy(() -> jdbc.sql(
+                "INSERT INTO connector (tenant_id, source_type, name, config) VALUES (?, 'acme', 'c', '{\"token\":\"x\"}'::jsonb)")
+                .param(t).update()).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void documentIdentityIsUniquePerTenantSourceExternalId() {
+        UUID a = tenant();
+        UUID b = tenant();
+        document(a, "acme", "doc-1");
+        document(b, "acme", "doc-1");
+        document(a, "handbook", "doc-1");
+        assertThatThrownBy(() -> document(a, "acme", "doc-1")).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void documentCannotReferenceAnotherTenantsConnector() {
+        UUID a = tenant();
+        UUID b = tenant();
+        UUID connectorInB = jdbc.sql("INSERT INTO connector (tenant_id, source_type, name) VALUES (?, 'x', 'c') RETURNING id")
+                .param(b).query(UUID.class).single();
+        assertThatThrownBy(() -> jdbc.sql("""
+                INSERT INTO document (tenant_id, connector_id, source, external_id, source_version, acl, object_key,
+                    content_hash) VALUES (?, ?, 's', 'x', 1, '[]', 'k', 'h')
+                """).params(a, connectorInB).update()).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void deletingAConnectorKeepsItsDocuments() {
+        UUID t = tenant();
+        UUID c = jdbc.sql("INSERT INTO connector (tenant_id, source_type, name) VALUES (?, 'x', 'c') RETURNING id")
+                .param(t).query(UUID.class).single();
+        jdbc.sql("""
+                INSERT INTO document (tenant_id, connector_id, source, external_id, source_version, acl, object_key,
+                    content_hash) VALUES (?, ?, 's', 'x', 1, '[]', 'k', 'h')
+                """).params(t, c).update();
+        jdbc.sql("DELETE FROM connector WHERE id = ?").param(c).update();
+        var row = jdbc.sql("SELECT tenant_id, connector_id FROM document WHERE tenant_id = ?").param(t)
+                .query().singleRow();
+        assertThat(row.get("connector_id")).isNull();
+        assertThat(row.get("tenant_id")).isEqualTo(t);
+    }
+
+    @Test
+    void documentAclMustBeAnArray() {
+        UUID t = tenant();
+        assertThatThrownBy(() -> jdbc.sql("""
+                INSERT INTO document (tenant_id, source, external_id, source_version, acl, object_key, content_hash)
+                VALUES (?, 's', 'x', 1, '{"readers":[]}'::jsonb, 'k', 'h')
+                """).param(t).update()).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void liveDocumentMustHaveContent() {
+        UUID t = tenant();
+        assertThatThrownBy(() -> jdbc.sql("""
+                INSERT INTO document (tenant_id, source, external_id, source_version, acl) VALUES (?, 's', 'x', 1, '[]')
+                """).param(t).update()).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    private UUID tenant() {
+        String slug = "t-" + UUID.randomUUID().toString().substring(0, 8);
+        return jdbc.sql("INSERT INTO tenant (slug, name) VALUES (?, ?) RETURNING id").params(slug, slug)
+                .query(UUID.class).single();
+    }
+
+    private UUID user(UUID tenant, String email) {
+        return jdbc.sql("INSERT INTO app_user (tenant_id, email, display_name) VALUES (?, ?, 'x') RETURNING id")
+                .params(tenant, email).query(UUID.class).single();
+    }
+
+    private UUID group(UUID tenant, String key, UUID parent) {
+        return jdbc.sql("INSERT INTO user_group (tenant_id, group_key, name, parent_group_id) VALUES (?, ?, ?, ?) RETURNING id")
+                .params(tenant, key, key, parent).query(UUID.class).single();
+    }
+
+    private void document(UUID tenant, String source, String externalId) {
+        jdbc.sql("""
+                INSERT INTO document (tenant_id, source, external_id, source_version, acl, object_key, content_hash)
+                VALUES (?, ?, ?, 1, '[]', 'k', 'h')
+                """).params(tenant, source, externalId).update();
+    }
+}
