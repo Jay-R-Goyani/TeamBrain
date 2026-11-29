@@ -1,8 +1,9 @@
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { ApiError } from "@/api/client";
-import { useEntity, useRelated, type Relationship } from "@/api/graph";
+import { useEntity, useNeighborhood, useRelated, type Relationship } from "@/api/graph";
+import { Neighborhood } from "@/components/graph/Neighborhood";
 import { useAuth } from "@/auth/context";
 import { StrengthBadge, type SourceRef } from "@/components/people/ExpertCard";
 import { PreviewPanel } from "@/components/PreviewPanel";
@@ -20,6 +21,7 @@ const TYPE_LABELS: Record<string, string> = {
   TECHNOLOGY: "Technology",
   TOPIC: "Topic",
   DECISION: "Decision",
+  INCIDENT: "Incident",
 };
 
 // how a relationship reads from this entity's side
@@ -32,6 +34,7 @@ const OUT: Record<string, string> = {
   DISCUSSED: "Discussed",
   MENTIONED: "Mentioned",
   MADE: "Decisions made",
+  RESOLVED: "Incidents resolved",
   USES: "Uses",
   OWNED_BY: "Owned by",
   DESCRIBES: "Describes",
@@ -47,6 +50,7 @@ const IN: Record<string, string> = {
   DISCUSSED: "Discussed by",
   MENTIONED: "Mentioned by",
   MADE: "Made by",
+  RESOLVED: "Resolved by",
   USES: "Used by",
   OWNED_BY: "Owns",
   DESCRIBES: "Described in",
@@ -63,6 +67,10 @@ export function EntityPage() {
   const entity = useEntity(valid ? id : undefined, sub);
   const related = useRelated(id, entity.data?.type === "PROJECT", sub);
   const [preview, setPreview] = useState<SourceRef | null>(null);
+  const [depth, setDepth] = useState<1 | 2>(1);
+  const [showMap, setShowMap] = useState(false);
+  const neighborhood = useNeighborhood(valid && showMap ? id : undefined, depth, sub);
+  const navigate = useNavigate();
 
   if (!valid || (entity.error instanceof ApiError && entity.error.status === 404)) {
     return (
@@ -107,6 +115,32 @@ export function EntityPage() {
             </header>
 
             {groups.size === 0 && <p className="mt-8 text-muted">Nothing you can access connects anything else to {e.name} yet.</p>}
+
+            {groups.size > 0 && (
+              <section className="mt-8" aria-label="Connections map">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-muted">Connections</h2>
+                  <div className="flex items-center gap-2 text-sm">
+                    {showMap && (
+                      <button onClick={() => setDepth(depth === 1 ? 2 : 1)} className="rounded-full border border-border px-3 py-1 text-muted hover:bg-surface-2 hover:text-content">
+                        {depth === 1 ? "Expand to 2 hops" : "Back to 1 hop"}
+                      </button>
+                    )}
+                    <button onClick={() => setShowMap(!showMap)} aria-expanded={showMap} className="rounded-full border border-border px-3 py-1 text-muted hover:bg-surface-2 hover:text-content">
+                      {showMap ? "Hide map" : "Show map"}
+                    </button>
+                  </div>
+                </div>
+                {showMap && neighborhood.isPending && <Skeleton className="h-64 rounded-2xl" />}
+                {showMap && neighborhood.error && <ErrorState error={neighborhood.error} onRetry={() => neighborhood.refetch()} />}
+                {showMap && neighborhood.data && (
+                  <div className={cn(neighborhood.isPlaceholderData && "opacity-50")}>
+                    <Neighborhood data={neighborhood.data} onExpand={(other) => navigate(`/entities/${other}`)} />
+                    <p className="mt-2 text-xs text-muted">Dashed lines: limited evidence. Click a node to make it the centre. Mentions aren't shown: being named isn't a relationship.</p>
+                  </div>
+                )}
+              </section>
+            )}
             {[...groups].map(([key, rels]) => {
               const [direction, type] = key.split(":");
               return (

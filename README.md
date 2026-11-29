@@ -7,12 +7,15 @@ actions from one place: a web app, Slack, or any MCP-compatible client.
 
 It is similar in concept to Glean, Microsoft 365 Copilot, and Atlassian Rovo.
 
-> **Status: Milestone 4 complete — MVP (v0.4).** Sign in with Keycloak, search everything you're
+> **Status: Milestone 6 complete (v0.6).** Sign in with Keycloak, search everything you're
 > allowed to read across connected sources (hybrid keyword + semantic search over PostgreSQL and
-> pgvector), and ask questions answered by an LLM from those sources with validated citations.
-> Permission-aware end to end, measured by an evaluation suite. Live Google/Atlassian/Slack
-> accounts and hosted models haven't been tested here; local models run through Ollama.
-> See [docs/project-progress.md](docs/project-progress.md).
+> pgvector), ask questions answered by an LLM from those sources with validated citations, find
+> people by evidence through a knowledge graph (projects, services, technologies, incidents,
+> decisions), explore that graph, and run bounded agent investigations that may propose actions
+> executed only after your explicit, hash-bound approval (simulated Jira/Slack in this
+> environment). Permission-aware end to end, audited, measured by an evaluation suite. Live
+> Google/Atlassian/Slack accounts and hosted models haven't been tested here; local models run
+> through Ollama. See [docs/project-progress.md](docs/project-progress.md).
 
 ---
 
@@ -80,11 +83,11 @@ deployed Python workers and, later, separate Slack and MCP applications.
                      SeaweedFS (raw / parsed objects)
 ```
 
-Implemented so far (M1–M4): the core app (identity, documents, connectors, permissions,
-indexing, search, answers, audit, admin) with six connectors, the web app, PostgreSQL + pgvector,
-Redis (permission cache, rate limits), Kafka, SeaweedFS and Keycloak. Text extraction and
-embeddings run inside the core app for now (ADR 0005); the Python workers, `people` and `agents`
-are planned. Details:
+Implemented (M1–M6): the core app (identity, documents, connectors, permissions, indexing,
+search, knowledge graph, answers, agents, audit, admin) with six connectors, the web app, PostgreSQL
++ pgvector, Redis (permission cache, rate limits), Kafka, SeaweedFS and Keycloak. Text extraction
+and embeddings run inside the core app (ADR 0005); the Python workers, Slack bot and MCP server are
+planned. Details:
 
 - [docs/architecture/overview.md](docs/architecture/overview.md) — components and data flow
 - [docs/architecture/modules.md](docs/architecture/modules.md) — core modules and boundaries
@@ -98,6 +101,8 @@ are planned. Details:
 - [docs/development/permissions-guide.md](docs/development/permissions-guide.md) and [docs/testing/security-testing.md](docs/testing/security-testing.md) — using and testing it
 - [docs/development/local-development.md](docs/development/local-development.md) — run the whole MVP locally; [docs/demo.md](docs/demo.md) — demo script
 - [docs/architecture/search-and-answers.md](docs/architecture/search-and-answers.md) — indexing, search, answers, citations; [frontend.md](docs/architecture/frontend.md); [evaluation.md](docs/architecture/evaluation.md)
+- [docs/architecture/knowledge-graph.md](docs/architecture/knowledge-graph.md) — entities, relationships, evidence, permissions, Expert Finder, exploration
+- [docs/architecture/agents.md](docs/architecture/agents.md) — agents, tools, limits, approved actions, audit, prompt-injection defences; [ADR 0007](docs/adr/0007-agents-and-approved-actions.md)
 - [docs/api/README.md](docs/api/README.md) — employee API (OpenAPI contract)
 
 ## Technology stack
@@ -264,6 +269,8 @@ commit, testing, and AI-assistant conventions.
 - **Milestone 2 — real connectors:** complete with warnings (see the tracker).
 - **Milestone 3 — permissions you can prove (v0.3):** complete with warnings (see the tracker).
 - **Milestone 4 — search, AI answers, evaluation, MVP (v0.4):** complete with warnings (see the tracker).
-- M5–M8: not started.
+- **Milestone 5 — grounded answers and MVP demo (v0.5):** complete (chat redesign, admin area, answer quality passes).
+- **Milestone 6 — knowledge graph, expert discovery, agents and approved actions (v0.6):** complete with documented limits (simulated action execution, rule-based planner).
+- M7–M8 (Slack bot, MCP server, hardening and demo deployment): not started.
 
 Full tracker: [docs/project-progress.md](docs/project-progress.md).

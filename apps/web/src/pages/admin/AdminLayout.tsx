@@ -1,4 +1,4 @@
-import { ArrowLeft, LayoutDashboard, PlugZap, Users } from "lucide-react";
+import { ArrowLeft, LayoutDashboard, PlugZap, ScrollText, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, NavLink, Outlet } from "react-router";
 import { useMe } from "@/api/hooks";
@@ -12,6 +12,7 @@ const NAV = [
   { to: "/admin", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/admin/connections", label: "Connections", icon: PlugZap, end: false },
   { to: "/admin/users", label: "Users & groups", icon: Users, end: false },
+  { to: "/admin/activity", label: "Activity", icon: ScrollText, end: false },
 ];
 
 /** Workspace administration, kept apart from the employee chat. */

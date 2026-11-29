@@ -156,6 +156,44 @@ class ExtractorTests {
     }
 
     @Test
+    void incidentsHaveTheirResolversWhatTheyAffectAndOneNameAcrossDocuments() {
+        var rca = doc("Checkout API outage — RCA", "technical_doc", Map.of("project", "Payment Modernization",
+                "service", "Checkout API", "incident", "2025-12-05 checkout outage", "author", "shaurya.loke@k.test"));
+        var facts = facts(rca, """
+                ## Root cause
+                A configuration change flushed the Redis price cache.
+                ## Fix
+                - Fix implemented by Yashasvi Bala.
+                ## Owners
+                - Incident lead: Shaurya Loke
+                ## Thanks
+                Thanks to Lakshmi Sidhu for spotting it.""");
+        String name = "Checkout outage (2025-12-05)";
+        assertThat(has(facts, "Shaurya Loke", Relation.RESOLVED, name, EvidenceKind.OWNER)).isTrue();
+        assertThat(has(facts, "Yashasvi Bala", Relation.RESOLVED, name, EvidenceKind.ASSIGNED)).isTrue();
+        assertThat(has(facts, name, Relation.AFFECTS, "Checkout API", EvidenceKind.DESCRIBED)).isTrue();
+        assertThat(has(facts, name, Relation.AFFECTS, "Payment Modernization", EvidenceKind.DESCRIBED)).isTrue();
+        assertThat(has(facts, name, Relation.INVOLVES, "Redis", EvidenceKind.DESCRIBED)).isTrue();
+        assertThat(has(facts, "Yashasvi Bala", Relation.WORKED_WITH, "Redis", EvidenceKind.ASSIGNED)).isTrue();
+        // only thanked: mentioned, never a resolver
+        assertThat(has(facts, "Lakshmi Sidhu", Relation.MENTIONED, name, EvidenceKind.MENTIONED)).isTrue();
+        assertThat(facts.stream().filter(f -> f.source().name().equals("Lakshmi Sidhu"))
+                .noneMatch(f -> f.relation() == Relation.RESOLVED || f.relation() == Relation.WORKED_ON)).isTrue();
+        // the thread about the same incident shares the entity (same label, same key, same name)
+        var thread = facts(doc("#payments-modernization: checkout outage", "chat_thread", Map.of("channel", "payments-modernization",
+                "project", "Payment Modernization", "incident", "2025-12-05 checkout outage")),
+                "**Shaurya Loke**: Checkout is back; the Redis cache was flushed.");
+        assertThat(has(thread, "Shaurya Loke", Relation.WORKED_ON, name, EvidenceKind.PARTICIPATED)).isTrue();
+        assertThat(thread.stream().filter(f -> f.target().type() == EntityType.INCIDENT).map(f -> f.target().key()).distinct())
+                .containsExactly("2025 12 05 checkout outage");
+        // a title alone makes an RCA an incident; a chat title alone doesn't
+        assertThat(facts(doc("Search outage postmortem", "technical_doc", Map.of("service", "Search API")), "Owner: Kamala Pant"))
+                .anyMatch(f -> f.target().type() == EntityType.INCIDENT && f.target().name().equals("Search outage postmortem"));
+        assertThat(facts(doc("#ops: outage chatter", "chat_thread", Map.of("channel", "ops")), "**Kamala Pant**: all good now"))
+                .noneMatch(f -> f.target().type() == EntityType.INCIDENT);
+    }
+
+    @Test
     void relationshipsOnlyConnectTheirKindsOfEntity() {
         assertThat(Relation.USES.allows(EntityType.PROJECT, EntityType.TECHNOLOGY)).isTrue();
         assertThatThrownBy(() -> Relation.USES.check(EntityType.PERSON, EntityType.TECHNOLOGY))

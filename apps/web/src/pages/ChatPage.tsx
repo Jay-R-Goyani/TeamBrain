@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { type Action, Activity, AgentAnswer as AgentAnswerSchema, type AgentRequest, cancelTask, useConversationActions } from "@/api/agent";
 import { ApiError, stream } from "@/api/client";
 import { useConversation, useMe } from "@/api/hooks";
-import type { components } from "@/api/schema";
-import { Answer as AnswerSchema, type Answer, type Citation, type Message } from "@/api/schemas";
+import type { Answer, Citation, Message } from "@/api/schemas";
 import { useAuth } from "@/auth/context";
 import { AssistantMessage, UserMessage, type Turn } from "@/components/chat/AssistantMessage";
 import { Composer } from "@/components/chat/Composer";
@@ -14,13 +14,14 @@ import { EmptyState, ErrorState } from "@/components/States";
 import { Sheet } from "@/components/ui/sheet";
 import { UUID_RE } from "@/lib/utils";
 
-type Ask = components["schemas"]["Ask"];
+type Ask = AgentRequest;
+const status = (s: string) => Activity.shape.status.parse(s);
 
 // Questions about the kinds of things companies keep in their tools; they don't promise an answer
 const SUGGESTIONS = [
   "What are our current product priorities?",
-  "What was decided about the mobile app launch?",
-  "Which Jira issues are blocking the mobile release?",
+  "Who can help me debug Kafka consumer lag?",
+  "Investigate why the reporting pipeline is delayed and who can help",
   "What is our leave policy?",
 ];
 
@@ -42,12 +43,16 @@ function Conversation({ conversationId, instance }: { conversationId?: string; i
   const me = useMe(!!user);
   const qc = useQueryClient();
   const history = useConversation(conversationId, sub);
+  // proposals made in this chat (the agent's), with their live status
+  const actions = useConversationActions(conversationId, sub);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<SourceRef | null>(null);
   const cite = (c: Citation) => setPreview({ documentId: c.documentId, passage: c.passage, title: c.title ?? "Source" });
   const abort = useRef<AbortController | null>(null);
+  // the run in progress, so Stop can tell the server too (not just drop the connection)
+  const task = useRef<string | undefined>(undefined);
   const bottom = useRef<HTMLDivElement>(null);
   const started = useRef(false);
   // the id of a chat created here, before the URL (and the prop) catch up
@@ -66,25 +71,41 @@ function Conversation({ conversationId, instance }: { conversationId?: string; i
     setInput("");
     setBusy(true);
     const index = turns.length;
-    setTurns((t) => [...t, { question: text, draft: "", stage: "retrieving" }]);
+    setTurns((t) => [...t, { question: text, draft: "", stage: "retrieving", activities: [] }]);
     const patch = (p: Partial<Turn>) => setTurns((t) => t.map((x, i) => (i === index ? { ...x, ...p } : x)));
     abort.current = new AbortController();
+    task.current = undefined;
     try {
       await stream(
-        "/api/v1/answers/stream",
-        { question: text, conversationId: conversationId ?? created.current } satisfies Ask,
+        "/api/v1/agent/tasks/stream",
+        { request: text, conversationId: conversationId ?? created.current } satisfies Ask,
         (e) => {
-          if (e.type === "stage") patch({ stage: e.stage });
+          if (e.type === "task") task.current = e.taskId;
+          else if (e.type === "activity") {
+            // one line per step: a later status for the same line replaces it
+            setTurns((t) =>
+              t.map((x, i) => {
+                if (i !== index) return x;
+                const list = [...(x.activities ?? [])];
+                const at = list.findIndex((a) => a.text === e.text);
+                if (at >= 0) list[at] = { text: e.text, status: status(e.status) };
+                else list.push({ text: e.text, status: status(e.status) });
+                return { ...x, activities: list, stage: e.text === "Writing the answer" && e.status === "running" ? "generating" : x.stage };
+              }),
+            );
+          } else if (e.type === "stage") patch({ stage: e.stage });
           else if (e.type === "delta") setTurns((t) => t.map((x, i) => (i === index ? { ...x, draft: x.draft + e.text } : x)));
           else if (e.type === "answer") {
-            const answer = AnswerSchema.parse(e.data);
+            const answer = AgentAnswerSchema.parse(e.data);
             patch({ answer, stage: undefined, draft: "" });
             qc.invalidateQueries({ queryKey: [sub, "conversations"] });
+            qc.invalidateQueries({ queryKey: [sub, "actions"] });
             if (!conversationId && !created.current) {
               created.current = answer.conversationId;
               navigate(`/c/${answer.conversationId}`, { replace: true, state: { started: instance } });
             }
-          } else if (e.type === "error") patch({ error: new ApiError(e.status, e.detail), stage: undefined });
+          } else if (e.type === "cancelled") patch({ stage: undefined, stopped: true });
+          else if (e.type === "error") patch({ error: new ApiError(e.status, e.detail), stage: undefined });
         },
         abort.current.signal,
       );
@@ -93,7 +114,15 @@ function Conversation({ conversationId, instance }: { conversationId?: string; i
       patch({ error: e, stage: undefined });
     } finally {
       setBusy(false);
+      task.current = undefined;
     }
+  };
+
+  const stop = () => {
+    const id = task.current;
+    // tell the server first (it stops between steps), then drop the stream
+    if (id) cancelTask(id).catch(() => undefined);
+    abort.current?.abort();
   };
 
   // arriving with ?q= (from search, or a link): ask straight away
@@ -108,7 +137,7 @@ function Conversation({ conversationId, instance }: { conversationId?: string; i
   }, []);
 
   // what's stored plus what was asked here; a local turn goes once the server's copy arrives
-  const stored = conversationId && history.data ? pair(history.data.messages) : [];
+  const stored = conversationId && history.data ? pair(history.data.messages, actions.data ?? []) : [];
   const storedIds = new Set(stored.map((t) => t.answer?.messageId));
   const shown = [...stored, ...turns.filter((t) => !t.answer || !storedIds.has(t.answer.messageId))];
   const workspace = me.data?.workspaceName || "your company";
@@ -171,7 +200,7 @@ function Conversation({ conversationId, instance }: { conversationId?: string; i
               value={input}
               onChange={setInput}
               onSend={ask}
-              onStop={() => abort.current?.abort()}
+              onStop={stop}
               busy={busy}
               placeholder="Ask a follow-up…"
               autoFocus
@@ -188,7 +217,7 @@ function Conversation({ conversationId, instance }: { conversationId?: string; i
   );
 }
 
-function pair(messages: Message[]): Turn[] {
+function pair(messages: Message[], actions: Action[]): Turn[] {
   const out: Turn[] = [];
   for (const m of messages) {
     if (m.role === "user") out.push({ question: m.content, draft: "" });
@@ -202,6 +231,7 @@ function pair(messages: Message[]): Turn[] {
         model: m.model ?? "",
         latencyMs: m.latencyMs ?? 0,
         experts: m.experts,
+        actions: actions.filter((a) => a.messageId === m.id),
       };
     }
   }

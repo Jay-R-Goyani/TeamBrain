@@ -40,7 +40,7 @@ public class ExpertFinder {
 
     private static final Pattern NAMED_PROJECT = Pattern.compile("\\b[Pp]roject\\s+\\p{Lu}");
     private static final Set<Relation> EXPERIENCE = EnumSet.of(Relation.WORKED_ON, Relation.OWNS, Relation.WORKED_WITH,
-            Relation.DISCUSSED);
+            Relation.DISCUSSED, Relation.RESOLVED);
     private static final int ROWS = 5000;
     private static final int REASONS = 4;
 
@@ -79,6 +79,8 @@ public class ExpertFinder {
         for (var named : Mentions.in(query, graph.names(tenant, EntityType.PROJECT), graph.names(tenant, EntityType.SERVICE))) {
             graph.find(tenant, named.type(), named.key()).ifPresent(candidates::add);
         }
+        // "who worked on the checkout incident?": incidents whose words the question repeats
+        candidates.addAll(graph.incidentsNamed(tenant, query, 3));
         var visible = knowledge.visible(vis, candidates);
         var named = candidates.stream().filter(e -> visible.contains(e.id())).toList();
         // the most specific thing asked about wins: "Who owns the Checkout API?" is about the service,

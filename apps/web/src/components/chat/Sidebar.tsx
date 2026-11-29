@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { LogOut, MoreHorizontal, PanelLeftClose, Pencil, PlugZap, Search, Settings2, SquarePen, Trash2, UserRoundSearch } from "lucide-react";
+import { LogOut, MoreHorizontal, Network, PanelLeftClose, Pencil, PlugZap, Search, Settings2, SquarePen, Trash2, UserRoundSearch } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router";
 import { useConversations, useDeleteConversation, useMe, useRenameConversation } from "@/api/hooks";
@@ -47,6 +47,9 @@ export function Sidebar({ onClose, onNavigate }: { onClose: () => void; onNaviga
         </NavLink>
         <NavLink to="/people" onClick={onNavigate} className={navItem}>
           <UserRoundSearch className="size-4" /> Find people
+        </NavLink>
+        <NavLink to="/graph" onClick={onNavigate} className={navItem}>
+          <Network className="size-4" /> Explore knowledge graph
         </NavLink>
         {me.data?.admin ? (
           <NavLink to="/admin/connections" onClick={onNavigate} className={navItem({ isActive: false })}>

@@ -31,7 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The graph and the Expert Finder against the Kayzen generator's own M5 ground truth
- * (m5_truth.json, written in Python from the dataset's story, sharing nothing with this code). The
+ * (graph_truth.json, written in Python from the dataset's story, sharing nothing with this code). The
  * whole dataset goes through the production import, the Kayzen connector, indexing and extraction.
  */
 @IntegrationTest
@@ -65,11 +65,11 @@ class KayzenGraphTruthTests {
     @BeforeAll
     void load() throws IOException {
         Path dir = KayzenData.dir();
-        if (!Files.isRegularFile(dir.resolve("m5_truth.json"))) {
+        if (!Files.isRegularFile(dir.resolve("graph_truth.json"))) {
             assertThat(System.getenv("TB_REQUIRE_KAYZEN_DATA")).as("Kayzen dataset missing at " + dir).isNull();
             Assumptions.abort("no Kayzen dataset with M5 content at " + dir + "; run `make kayzen-generate` first");
         }
-        truth = json.readTree(dir.resolve("m5_truth.json").toFile());
+        truth = json.readTree(dir.resolve("graph_truth.json").toFile());
         var data = new KayzenData(dir, "kayzen-graph", identity, connectors, json);
         tenant = data.tenant;
         userIds.putAll(data.userIds);
@@ -180,7 +180,8 @@ class KayzenGraphTruthTests {
                 .forEach(r -> assertThat(related).contains(r.get("project").asString()));
         var decision = truth.get("decisions").get(0);
         var made = graph.entity(engineer(), atlas).orElseThrow().relationships().stream()
-                .filter(r -> r.type() == Relation.AFFECTS).map(r -> r.other().id()).findFirst().orElseThrow();
+                .filter(r -> r.type() == Relation.AFFECTS && r.other().type() == EntityType.DECISION).map(r -> r.other().id()).findFirst()
+                .orElseThrow();
         var view = graph.entity(engineer(), made).orElseThrow();
         assertThat(view.name()).isEqualTo(decision.get("text").asString());
         decision.get("made_by").forEach(p -> assertThat(people(view.relationships(), Relation.MADE)).contains(names.get(p.asString())));

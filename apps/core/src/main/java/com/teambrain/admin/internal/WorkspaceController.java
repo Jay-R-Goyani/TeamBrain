@@ -5,6 +5,8 @@ import com.teambrain.connectors.ConnectorService;
 import com.teambrain.connectors.ConnectorView;
 import com.teambrain.connectors.CreateConnector;
 import com.teambrain.connectors.UpdateConnector;
+import com.teambrain.agents.AgentService;
+import com.teambrain.audit.AuditLog;
 import com.teambrain.documents.DocumentSearch;
 import com.teambrain.graph.GraphProcessing;
 import com.teambrain.identity.Tenant;
@@ -78,10 +80,12 @@ class WorkspaceController {
     private final String answerModel;
     private final GraphProcessing graph;
     private final DocumentSearch documents;
+    private final AgentService agents;
+    private final AuditLog audit;
 
     WorkspaceController(CurrentUsers currentUsers, Tenants tenants, Users users, ConnectorService connectors,
             IndexingService indexing, Embeddings embeddings, JsonMapper json, GraphProcessing graph,
-            DocumentSearch documents,
+            DocumentSearch documents, AgentService agents, AuditLog audit,
             // strings, not Path: in a web app Spring would resolve a relative Path against the servlet context
             @Value("${teambrain.kayzen.data-dir}") String kayzenDir, @Value("${teambrain.handbook.repo-path}") String handbookRepo,
             @Value("${teambrain.answers.provider}") String answerProvider,
@@ -99,6 +103,8 @@ class WorkspaceController {
         this.answerModel = "extractive".equals(answerProvider) ? "extractive (no model)" : answerProvider + "/" + answerModel;
         this.graph = graph;
         this.documents = documents;
+        this.agents = agents;
+        this.audit = audit;
     }
 
     private record Admin(CurrentUser user, Tenant tenant) {
@@ -459,5 +465,58 @@ class WorkspaceController {
         var a = admin(auth);
         int queued = graph.reprocess(a.tenant().id());
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("queued", queued));
+    }
+
+    // --- agents and audit ------------------------------------------------------------------
+
+    @Operation(summary = "Agent runs in the last day, runs in flight, proposed actions by status, and the limits in force")
+    @GetMapping("/agents")
+    Map<String, Object> agents(Authentication auth) {
+        return agents.status(admin(auth).tenant().id());
+    }
+
+    record AuditEntry(long id, Instant occurredAt, String actor, String actorName, String action, String subjectType,
+            String subjectId, Map<String, Object> details) {
+    }
+
+    /**
+     * The workspace's audit trail: agent runs, tool calls, proposals and decisions, plus the security
+     * events (identity links, status changes). {@code category}: agent, action, security or all.
+     */
+    @Operation(summary = "Audit trail of this workspace (agent runs, actions, security events)")
+    @GetMapping("/audit")
+    List<AuditEntry> audit(Authentication auth, @RequestParam(defaultValue = "all") String category,
+            @RequestParam(defaultValue = "100") int limit) {
+        var a = admin(auth);
+        if (!List.of("all", "agent", "action", "security").contains(category)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "category must be all, agent, action or security");
+        }
+        int n = Math.min(Math.max(limit, 1), 500);
+        var names = new HashMap<String, String>();
+        return audit.recent(a.tenant().id(), null, category.equals("all") ? n : n * 4).stream()
+                .filter(e -> switch (category) {
+                    case "agent" -> e.action().startsWith("agent.");
+                    case "action" -> e.action().startsWith("action.");
+                    case "security" -> !e.action().startsWith("agent.") && !e.action().startsWith("action.");
+                    default -> true;
+                })
+                .limit(n)
+                .map(e -> new AuditEntry(e.id(), e.occurredAt(), e.actor(), actorName(a.tenant().id(), e.actor(), names), e.action(),
+                        e.subjectType(), e.subjectId(), e.details()))
+                .toList();
+    }
+
+    // "user:<id>" -> the person's name, for the admin reading the trail
+    private String actorName(UUID tenantId, String actor, Map<String, String> cache) {
+        if (actor == null || !actor.startsWith("user:")) {
+            return actor;
+        }
+        return cache.computeIfAbsent(actor, k -> {
+            try {
+                return users.find(tenantId, UUID.fromString(k.substring(5))).map(Users.User::displayName).orElse(k);
+            } catch (IllegalArgumentException e) {
+                return k;
+            }
+        });
     }
 }

@@ -36,7 +36,7 @@ import java.util.regex.Pattern;
  */
 final class Extractor {
 
-    static final String VERSION = "rules-v1";
+    static final String VERSION = "rules-v2";
 
     private static final Pattern HEADING = Pattern.compile("^#{1,6}\\s+(.+?)\\s*#*$");
     // small sections are merged into one chunk with their heading kept as a bare line ("Owners")
@@ -49,6 +49,12 @@ final class Extractor {
     private static final Pattern OWNER_LINE = Pattern.compile("(?i)^\\s*[-*]?\\s*(?:\\*\\*)?owners?(?:\\*\\*)?:\\s*(.+)$");
     private static final Pattern OWNED_BY = Pattern.compile("(?i)\\bowned by (?:the )?([A-Z][\\w&-]*(?: [A-Z][\\w&-]*){0,3})(?: team)?");
     private static final Pattern DECIDED_BY = Pattern.compile("(?i)^\\s*[-*]?\\s*(?:\\*\\*)?decided by(?:\\*\\*)?:\\s*(.+)$");
+    // "Fix implemented by Yashasvi Bala", "Resolved by: ...": who did the work on an incident
+    private static final Pattern FIXED_BY = Pattern.compile("(?i)\\b(?:fix(?:ed|es)?(?: was)?(?: implemented| applied| deployed)?|resolved|mitigated|remediated) by:?\\s+(.+)$");
+    private static final Pattern INCIDENT_TITLE = Pattern.compile("(?i)\\b(incident|outage|rca|post-?mortem|root cause analysis)\\b");
+    private static final Pattern INCIDENT_PREFIX = Pattern.compile("(?i)^(?:[A-Z][A-Z0-9]+-\\d+:\\s*)?incident:\\s*");
+    // "2025-12-05 checkout outage": the date, then the label
+    private static final Pattern DATED_LABEL = Pattern.compile("^(\\d{4}-\\d{2}-\\d{2})\\s+(.+)$");
     private static final Pattern DECISION_LINE = Pattern.compile("(?i)^\\s*[-*]?\\s*(?:\\*\\*)?(?:decision|decided)(?:\\*\\*)?:\\s*(.+)$");
     private static final Pattern PROJECT_PHRASE = Pattern.compile("\\bProject ([A-Z][a-zA-Z0-9]+(?: [A-Z][a-zA-Z0-9]+)?)\\b");
     private static final Pattern SERVICE_PHRASE = Pattern.compile("\\b([A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+)?) (API|Service)\\b");
@@ -94,6 +100,7 @@ final class Extractor {
         String title = doc.title() == null ? "" : doc.title();
         String headline = snippet(title);
         int unresolved = 0;
+        var incident = incident(doc, title, aliases);
 
         // people with a direct part in this document
         var roles = new ArrayList<Role>();
@@ -109,6 +116,7 @@ final class Extractor {
         var decisions = new LinkedHashMap<String, Line>();
         var deciders = new ArrayList<Role>();
         var speakers = new LinkedHashMap<Person, List<Line>>();
+        var fixers = new ArrayList<Role>();
         for (var line : lines) {
             String text = line.text();
             String section = line.section().toLowerCase(Locale.ROOT);
@@ -137,6 +145,12 @@ final class Extractor {
             } else if (inDecision) {
                 directory.mentions(text).forEach(x -> deciders.add(new Role(x.person(), EvidenceKind.DECIDED,
                         line.passage(), snippet(text))));
+            }
+            if (incident != null && (m = FIXED_BY.matcher(text)).find()) {
+                for (String name : m.group(1).split(",|\\band\\b")) {
+                    directory.resolve(name.replaceAll("[.;)]+$", "")).ifPresent(p -> fixers.add(new Role(p, EvidenceKind.ASSIGNED,
+                            line.passage(), snippet(text))));
+                }
             }
             if ((m = KAYZEN_SPEAKER.matcher(text)).matches() || (m = SLACK_SPEAKER.matcher(text)).matches()) {
                 var who = directory.resolve(m.group(1));
@@ -182,6 +196,32 @@ final class Extractor {
                     Relation.AFFECTS, subject, EvidenceKind.DESCRIBED, line.passage(), snippet(line.text()))));
         }
 
+        if (incident != null) {
+            // the incident itself: what it hit, who led or fixed it, who took part, what it was about
+            for (var subject : subjects) {
+                facts.add(new Fact(incident, Relation.AFFECTS, subject, EvidenceKind.DESCRIBED, 0, headline));
+            }
+            for (var r : roles) {
+                boolean led = r.kind() == EvidenceKind.OWNER || r.kind() == EvidenceKind.ASSIGNED;
+                facts.add(new Fact(person(r.person()), led ? Relation.RESOLVED : Relation.WORKED_ON, incident, r.kind(),
+                        r.passage(), r.snippet()));
+            }
+            for (var r : fixers) {
+                facts.add(new Fact(person(r.person()), Relation.RESOLVED, incident, r.kind(), r.passage(), r.snippet()));
+            }
+            speakers.forEach((p, said) -> facts.add(new Fact(person(p), Relation.WORKED_ON, incident,
+                    EvidenceKind.PARTICIPATED, said.getFirst().passage(), snippet(said.getFirst().text()))));
+            if (!thread) {
+                terms.forEach((term, line) -> facts.add(new Fact(incident, Relation.INVOLVES, term, EvidenceKind.DESCRIBED,
+                        line.passage(), snippet(line.text()))));
+            }
+        }
+        // whoever fixed an incident also has experience with what it involved
+        for (var r : fixers) {
+            terms.forEach((term, line) -> facts.add(new Fact(person(r.person()), Relation.WORKED_WITH, term, r.kind(),
+                    line.passage(), snippet(line.text()))));
+        }
+
         // experience with technologies and topics: from a direct role in the document, or a speaker's own lines
         for (var r : roles) {
             terms.forEach((term, line) -> facts.add(new Fact(person(r.person()), Relation.WORKED_WITH, term, r.kind(),
@@ -204,6 +244,7 @@ final class Extractor {
         // everyone else the document names is mentioned, nothing more
         var involved = new LinkedHashSet<Person>();
         roles.forEach(r -> involved.add(r.person()));
+        fixers.forEach(r -> involved.add(r.person()));
         involved.addAll(speakers.keySet());
         deciders.forEach(d -> involved.add(d.person()));
         for (var line : lines) {
@@ -213,6 +254,10 @@ final class Extractor {
                 if (involved.add(x.person())) {
                     for (var subject : subjects) {
                         facts.add(new Fact(person(x.person()), Relation.MENTIONED, subject, EvidenceKind.MENTIONED,
+                                line.passage(), snippet(line.text())));
+                    }
+                    if (incident != null) {
+                        facts.add(new Fact(person(x.person()), Relation.MENTIONED, incident, EvidenceKind.MENTIONED,
                                 line.passage(), snippet(line.text())));
                     }
                 }
@@ -268,6 +313,38 @@ final class Extractor {
             });
         }
         return List.copyOf(out.values());
+    }
+
+    /**
+     * The incident a document is about: declared in {@code incident} metadata (shared by the RCA, the
+     * ticket and the thread about one incident), or an RCA / incident ticket by its title. Threads
+     * without the metadata don't count: chat titles are too loose.
+     */
+    private Ref incident(GraphDocument doc, String title, Map<Ref, Set<String>> aliases) {
+        String declared = metadata(doc, "incident");
+        String name = INCIDENT_PREFIX.matcher(title).replaceFirst("").replaceAll("(?i)\\s*[—–-]+\\s*(rca|post-?mortem)\\s*$", "")
+                .strip();
+        if (declared == null && (isThread(doc) || !INCIDENT_TITLE.matcher(title).find() || name.isEmpty())) {
+            return null;
+        }
+        if (declared != null) {
+            // one name whichever of its documents is processed first: the label without its date, capitalized
+            Matcher dated = DATED_LABEL.matcher(declared.strip());
+            String label = dated.matches() ? dated.group(2) : declared.strip();
+            String date = dated.matches() ? dated.group(1) : null;
+            label = Character.toUpperCase(label.charAt(0)) + label.substring(1);
+            if (!INCIDENT_TITLE.matcher(label).find()) {
+                label += " incident";
+            }
+            name = date == null ? label : label + " (" + date + ")";
+        }
+        var ref = new Ref(EntityType.INCIDENT, Keys.of(declared != null ? declared : name), name);
+        var known = aliases.computeIfAbsent(ref, k -> new LinkedHashSet<>());
+        known.add(declared != null ? declared : name);
+        if (!title.isBlank()) {
+            known.add(INCIDENT_PREFIX.matcher(title).replaceFirst("").strip());
+        }
+        return ref;
     }
 
     private Ref project(String name) {

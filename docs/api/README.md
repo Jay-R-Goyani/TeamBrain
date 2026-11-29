@@ -47,7 +47,7 @@ event:answer  data:{...same body as POST /answers}  (validated: replaces the dra
 event:error   data:{"status":404,"detail":"conversation not found"}
 ```
 
-## Knowledge graph and experts (M5)
+## Knowledge graph and experts (M6)
 
 | Method + path | Purpose |
 |---------------|---------|
@@ -55,6 +55,7 @@ event:error   data:{"status":404,"detail":"conversation not found"}
 | `GET /api/v1/graph/entities?q=&type=&limit=` | Entities (`PERSON`, `TEAM`, `PROJECT`, `SERVICE`, `TECHNOLOGY`, `TOPIC`, `DECISION`) whose name matches, that the caller can see |
 | `GET /api/v1/graph/entities/{id}` | One entity, its relationships, each with strength and readable evidence; 404 when missing or not visible |
 | `GET /api/v1/graph/entities/{id}/related` | Projects and services related to this one, with the reasons |
+| `GET /api/v1/graph/entities/{id}/graph?depth=&maxNodes=` | The entity's neighbourhood (nodes, typed edges with strength), 1–2 hops, ≤ 60 nodes; 404 when not visible |
 | `GET /api/v1/workspace/graph`, `POST /api/v1/workspace/graph/reprocess` | Graph processing status and full reprocessing (workspace admins) |
 
 Answers gain `experts` for people questions ("who knows Kafka?"). Details:
@@ -89,3 +90,25 @@ token, 403 token is not a TeamBrain user, 404 not found **or not readable**, 429
 Admin APIs (`/api/v1/admin/**`, role `teambrain-admin`) are documented in
 [connectors.md](../architecture/connectors.md#admin-api), [permissions runbook](../runbooks/permissions.md)
 and [search-and-answers runbook](../runbooks/search-and-answers.md).
+
+## Agent and approved actions (M6)
+
+| Method + path | Purpose |
+|---------------|---------|
+| `POST /api/v1/agent/tasks` | `{request, conversationId?}` → the answer body plus `taskId`, `activities[{text,status}]`, `actions[]` |
+| `POST /api/v1/agent/tasks/stream` | Same as SSE: `task {taskId}`, `activity {text,status}`…, `stage`, `delta`…, then `answer`, `cancelled` or `error`. The chat uses this for every message; plain questions are answered exactly as by `/answers` |
+| `GET /api/v1/agent/tasks/{id}` | The caller's run: status, activities, steps (tool, status, content-free summary, duration), proposals |
+| `POST /api/v1/agent/tasks/{id}/cancel` | Stop a running task of the caller (202) |
+| `GET /api/v1/agent/tools` | Tool catalogue: name, description, risk (`read` / `propose`), input, timeout |
+| `GET /api/v1/agent/actions?conversationId=` | The caller's proposals in a chat; without `conversationId`, those awaiting their decision |
+| `GET /api/v1/agent/actions/{id}` | One action; 404 unless it is the caller's (workspace admins see their tenant's) |
+| `PUT /api/v1/agent/actions/{id}/payload` | `{payload}`: edit while awaiting approval; the hash changes |
+| `POST /api/v1/agent/actions/{id}/approve` | `{payloadHash}`: approve exactly that payload and execute (simulated); 409 with `action` if changed, decided or expired |
+| `POST /api/v1/agent/actions/{id}/reject` / `…/cancel` | Decide |
+| `GET /api/v1/workspace/agents`, `GET /api/v1/workspace/audit?category=` | Workspace admins: run and action counts, limits; the audit trail (`all`, `agent`, `action`, `security`) |
+
+Action shape: `{id, taskId, conversationId, messageId, type, label, targetSystem, risk, title, reason,
+impact, payload, payloadHash, evidence[{documentId,title}], status, approvedBy, approvedAt, executedAt,
+executionMode, result, error, expiresAt, createdAt, updatedAt, canDecide}`. Statuses: `awaiting_approval`,
+`approved`, `executing`, `completed`, `rejected`, `cancelled`, `failed`, `expired`. Details:
+[agents.md](../architecture/agents.md).

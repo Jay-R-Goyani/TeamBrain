@@ -43,7 +43,7 @@ class Dataset:
     people: list[Person]
     objects: list[KnowledgeObject]
     content: ContentGenerator
-    m5_truth: dict
+    graph_truth: dict
 
 
 def build(config: Config) -> Dataset:
@@ -66,10 +66,10 @@ def build(config: Config) -> Dataset:
     gen.rng = random.Random(config.seed + 1)
     gen.company_knowledge()
     gen.rng = random.Random(config.seed + 2)
-    m5 = engineering_knowledge(gen)
+    story = engineering_knowledge(gen)
     # added after everything generated, so they change nothing else
     people.extend(local_people(config))
-    return Dataset(config, people, gen.objects, gen, m5)
+    return Dataset(config, people, gen.objects, gen, story)
 
 
 def local_people(config: Config) -> list[Person]:
@@ -267,7 +267,7 @@ def write(ds: Dataset, out: Path, overwrite: bool = False) -> dict:
         )
     _dump(out / "keycloak" / "partial-import.json", keycloak_json(ds))
     _dump(out / "truth.json", truth_json(ds))
-    _dump(out / "m5_truth.json", ds.m5_truth)
+    _dump(out / "graph_truth.json", ds.graph_truth)
 
     files = sorted(p for p in out.rglob("*") if p.is_file())
     manifest = {

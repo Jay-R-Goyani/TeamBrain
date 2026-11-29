@@ -1,16 +1,30 @@
-import { Check, Copy, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Check, CircleAlert, Copy, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
+import type { Action, Activity } from "@/api/agent";
 import { useAnswerFeedback } from "@/api/hooks";
 import type { Answer, Citation } from "@/api/schemas";
 import { Markdown } from "@/components/Markdown";
 import { ExpertCard, type SourceRef } from "@/components/people/ExpertCard";
 import { ErrorState } from "@/components/States";
 import { cn } from "@/lib/utils";
+import { ActionCard } from "./ActionCard";
 import { Logo } from "./Logo";
 import { SourceChips } from "./SourceChips";
 
-export type Turn = { question: string; answer?: Answer; draft: string; stage?: string; error?: unknown; stopped?: boolean };
+/** An answer, possibly with the proposals the agent made for it. */
+export type ChatAnswer = Answer & { actions?: Action[]; activities?: Activity[] };
+
+export type Turn = {
+  question: string;
+  answer?: ChatAnswer;
+  draft: string;
+  stage?: string;
+  // the agent's concise progress lines while it works ("Searching company sources")
+  activities?: Activity[];
+  error?: unknown;
+  stopped?: boolean;
+};
 
 const STAGES: Record<string, string> = {
   retrieving: "Searching your company's sources…",
@@ -39,10 +53,7 @@ export function AssistantMessage({ turn, onCite, onOpenSource, onRetry, last }: 
       <div className="min-w-0 flex-1 space-y-4">
         {turn.stage && (
           <>
-            <p role="status" className="flex items-center gap-2 text-sm text-muted">
-              <span className="size-2 animate-pulse rounded-full bg-accent" aria-hidden />
-              {STAGES[turn.stage] ?? "Working…"}
-            </p>
+            <ActivityList activities={turn.activities ?? []} fallback={STAGES[turn.stage] ?? "Working…"} />
             {turn.draft && (
               <div className="caret">
                 <Markdown text={turn.draft} />
@@ -74,6 +85,7 @@ export function AssistantMessage({ turn, onCite, onOpenSource, onRetry, last }: 
               </section>
             )}
             <SourceChips citations={a.citations} onOpen={onCite} />
+            <Proposals answer={a} onOpenSource={onOpenSource} />
             <Actions answer={a} onRetry={onRetry} last={last} />
           </>
         )}
@@ -90,6 +102,7 @@ export function AssistantMessage({ turn, onCite, onOpenSource, onRetry, last }: 
                 .
               </p>
             </div>
+            <Proposals answer={a} onOpenSource={onOpenSource} />
             <Actions answer={a} onRetry={onRetry} last={last} />
           </>
         )}
@@ -103,6 +116,47 @@ export function AssistantMessage({ turn, onCite, onOpenSource, onRetry, last }: 
         )}
       </div>
     </div>
+  );
+}
+
+/** What the agent is doing right now: one short line per step, the running one pulsing. */
+export function ActivityList({ activities, fallback }: { activities: Activity[]; fallback: string }) {
+  if (activities.length === 0) {
+    return (
+      <p role="status" className="flex items-center gap-2 text-sm text-muted">
+        <span className="size-2 animate-pulse rounded-full bg-accent" aria-hidden />
+        {fallback}
+      </p>
+    );
+  }
+  return (
+    <ol role="status" aria-label="What TeamBrain is doing" className="space-y-1 text-sm text-muted">
+      {activities.map((a) => (
+        <li key={a.text} className="flex items-center gap-2">
+          {a.status === "running" ? (
+            <span className="size-2 animate-pulse rounded-full bg-accent" aria-hidden />
+          ) : a.status === "failed" ? (
+            <CircleAlert className="size-3.5 text-warn" aria-hidden />
+          ) : (
+            <Check className={cn("size-3.5", a.status === "skipped" ? "text-muted/50" : "text-ok")} aria-hidden />
+          )}
+          <span className={cn(a.status === "running" && "text-content")}>{a.text}</span>
+          {a.status === "failed" && <span className="text-xs">(skipped)</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Actions the agent proposed for this answer: each waits for the person's explicit decision. */
+function Proposals({ answer, onOpenSource }: { answer: ChatAnswer; onOpenSource: (s: SourceRef) => void }) {
+  if (!answer.actions || answer.actions.length === 0) return null;
+  return (
+    <section aria-label="Proposed actions" className="space-y-3">
+      {answer.actions.map((a) => (
+        <ActionCard key={a.id} action={a} onOpenSource={onOpenSource} />
+      ))}
+    </section>
   );
 }
 

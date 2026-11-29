@@ -6,7 +6,7 @@
     },
     "servers": [
         {
-            "url": "http://localhost:8080",
+            "url": "http://127.0.0.1:8080",
             "description": "Generated server url"
         }
     ],
@@ -18,6 +18,10 @@
         {
             "name": "Answers",
             "description": "Grounded answers with citations, conversations and feedback"
+        },
+        {
+            "name": "Agent",
+            "description": "Bounded, tool-using runs that gather evidence as the caller and may propose actions; actions wait for the caller's explicit approval of the exact payload"
         },
         {
             "name": "Knowledge graph",
@@ -60,6 +64,48 @@
                             "*/*": {
                                 "schema": {
                                     "$ref": "#/components/schemas/Member"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/actions/{id}/payload": {
+            "put": {
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "Change the payload of a proposal still awaiting approval; it then needs a fresh approval",
+                "operationId": "edit",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Payload"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ActionView"
                                 }
                             }
                         }
@@ -344,6 +390,218 @@
                             "text/event-stream": {
                                 "schema": {
                                     "$ref": "#/components/schemas/SseEmitter"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/tasks": {
+            "post": {
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "Run the agent and wait for its result",
+                "operationId": "run",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Request"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Result"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/tasks/{id}/cancel": {
+            "post": {
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "Stop one of the caller's running tasks",
+                "operationId": "cancel",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/tasks/stream": {
+            "post": {
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "Run the agent with Server-Sent Events: task, activity..., stage, delta..., then answer or error",
+                "operationId": "stream_1",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Request"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "text/event-stream": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SseEmitter"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/actions/{id}/reject": {
+            "post": {
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "Reject a proposal",
+                "operationId": "reject",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Rejection"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ActionView"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/actions/{id}/cancel": {
+            "post": {
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "Withdraw a proposal",
+                "operationId": "cancelAction",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ActionView"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/actions/{id}/approve": {
+            "post": {
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "Approve exactly the payload with this hash and execute the action (409 if it changed or was decided)",
+                "operationId": "approve",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Approval"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ActionView"
                                 }
                             }
                         }
@@ -683,6 +941,73 @@
                 }
             }
         },
+        "/api/v1/workspace/audit": {
+            "get": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Audit trail of this workspace (agent runs, actions, security events)",
+                "operationId": "audit",
+                "parameters": [
+                    {
+                        "name": "category",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "default": "all"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 100
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/AuditEntry"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/agents": {
+            "get": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Agent runs in the last day, runs in flight, proposed actions by status, and the limits in force",
+                "operationId": "agents",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/search": {
             "get": {
                 "tags": [
@@ -1003,6 +1328,58 @@
                 }
             }
         },
+        "/api/v1/graph/entities/{id}/graph": {
+            "get": {
+                "tags": [
+                    "Knowledge graph"
+                ],
+                "summary": "The entity's neighbourhood: nodes and relationships up to depth 2, each with evidence the caller can read (404 when missing or not visible)",
+                "operationId": "explore",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "depth",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 1
+                        }
+                    },
+                    {
+                        "name": "maxNodes",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 30
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Neighborhood"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/experts": {
             "get": {
                 "tags": [
@@ -1169,6 +1546,139 @@
                     }
                 }
             }
+        },
+        "/api/v1/agent/tools": {
+            "get": {
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "The tools the agent may use, with their risk class and limits",
+                "operationId": "tools",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/ToolInfo"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/tasks/{id}": {
+            "get": {
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "One of the caller's runs: status, activities, steps and proposals",
+                "operationId": "task",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/TaskView"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/actions": {
+            "get": {
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "The caller's proposed actions in a conversation, or those still awaiting their decision",
+                "operationId": "actions",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 20
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/ActionView"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/actions/{id}": {
+            "get": {
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "One action (404 unless it is the caller's, or the caller administers the workspace)",
+                "operationId": "action",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ActionView"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     },
     "components": {
@@ -1207,6 +1717,124 @@
                         "items": {
                             "type": "string"
                         }
+                    }
+                }
+            },
+            "Payload": {
+                "type": "object",
+                "properties": {
+                    "payload": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
+                },
+                "required": [
+                    "payload"
+                ]
+            },
+            "ActionView": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "taskId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "conversationId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "messageId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "type": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "targetSystem": {
+                        "type": "string"
+                    },
+                    "risk": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "impact": {
+                        "type": "string"
+                    },
+                    "payload": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    },
+                    "payloadHash": {
+                        "type": "string"
+                    },
+                    "evidence": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/EvidenceRef"
+                        }
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "approvedBy": {
+                        "type": "string"
+                    },
+                    "approvedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "executedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "executionMode": {
+                        "type": "string"
+                    },
+                    "result": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    },
+                    "error": {
+                        "type": "string"
+                    },
+                    "expiresAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "canDecide": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "EvidenceRef": {
+                "type": "object",
+                "properties": {
+                    "documentId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "title": {
+                        "type": "string"
                     }
                 }
             },
@@ -1461,7 +2089,8 @@
                             "SERVICE",
                             "TECHNOLOGY",
                             "TOPIC",
-                            "DECISION"
+                            "DECISION",
+                            "INCIDENT"
                         ]
                     },
                     "name": {
@@ -1590,6 +2219,116 @@
                         "format": "int64"
                     }
                 }
+            },
+            "Request": {
+                "type": "object",
+                "properties": {
+                    "request": {
+                        "type": "string",
+                        "maxLength": 2000,
+                        "minLength": 0
+                    },
+                    "conversationId": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "required": [
+                    "request"
+                ]
+            },
+            "Activity": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    }
+                }
+            },
+            "Result": {
+                "type": "object",
+                "properties": {
+                    "conversationId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "messageId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "ANSWERED",
+                            "INSUFFICIENT_EVIDENCE",
+                            "ERROR"
+                        ]
+                    },
+                    "text": {
+                        "type": "string"
+                    },
+                    "citations": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Citation"
+                        }
+                    },
+                    "model": {
+                        "type": "string"
+                    },
+                    "latencyMs": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "experts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Expert"
+                        }
+                    },
+                    "taskId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "activities": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Activity"
+                        }
+                    },
+                    "actions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ActionView"
+                        }
+                    }
+                }
+            },
+            "Rejection": {
+                "type": "object",
+                "properties": {
+                    "reason": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "minLength": 0
+                    }
+                }
+            },
+            "Approval": {
+                "type": "object",
+                "properties": {
+                    "payloadHash": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 0
+                    }
+                },
+                "required": [
+                    "payloadHash"
+                ]
             },
             "UpdateRequest": {
                 "type": "object",
@@ -1898,6 +2637,38 @@
                     }
                 }
             },
+            "AuditEntry": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "occurredAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "actor": {
+                        "type": "string"
+                    },
+                    "actorName": {
+                        "type": "string"
+                    },
+                    "action": {
+                        "type": "string"
+                    },
+                    "subjectType": {
+                        "type": "string"
+                    },
+                    "subjectId": {
+                        "type": "string"
+                    },
+                    "details": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
+                }
+            },
             "Response": {
                 "type": "object",
                 "properties": {
@@ -1934,54 +2705,6 @@
                     "tookMs": {
                         "type": "integer",
                         "format": "int64"
-                    }
-                }
-            },
-            "Result": {
-                "type": "object",
-                "properties": {
-                    "documentId": {
-                        "type": "string",
-                        "format": "uuid"
-                    },
-                    "title": {
-                        "type": "string"
-                    },
-                    "source": {
-                        "type": "string"
-                    },
-                    "docType": {
-                        "type": "string"
-                    },
-                    "url": {
-                        "type": "string"
-                    },
-                    "author": {
-                        "type": "string"
-                    },
-                    "updatedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "section": {
-                        "type": "string"
-                    },
-                    "passage": {
-                        "type": "integer",
-                        "format": "int32"
-                    },
-                    "snippet": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/components/schemas/Segment"
-                        }
-                    },
-                    "matchedBy": {
-                        "type": "string"
-                    },
-                    "score": {
-                        "type": "number",
-                        "format": "double"
                     }
                 }
             },
@@ -2080,7 +2803,8 @@
                             "SERVICE",
                             "TECHNOLOGY",
                             "TOPIC",
-                            "DECISION"
+                            "DECISION",
+                            "INCIDENT"
                         ]
                     },
                     "name": {
@@ -2153,6 +2877,7 @@
                             "WORKED_WITH",
                             "DISCUSSED",
                             "MADE",
+                            "RESOLVED",
                             "USES",
                             "INVOLVES",
                             "OWNED_BY",
@@ -2200,6 +2925,103 @@
                     "score": {
                         "type": "number",
                         "format": "double"
+                    }
+                }
+            },
+            "GraphEdge": {
+                "type": "object",
+                "properties": {
+                    "source": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "MEMBER_OF",
+                            "WORKED_ON",
+                            "OWNS",
+                            "MENTIONED",
+                            "WORKED_WITH",
+                            "DISCUSSED",
+                            "MADE",
+                            "RESOLVED",
+                            "USES",
+                            "INVOLVES",
+                            "OWNED_BY",
+                            "AFFECTS"
+                        ]
+                    },
+                    "target": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "strength": {
+                        "type": "string",
+                        "enum": [
+                            "strong",
+                            "good",
+                            "limited"
+                        ]
+                    },
+                    "evidenceCount": {
+                        "type": "integer",
+                        "format": "int32"
+                    }
+                }
+            },
+            "GraphNode": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "PERSON",
+                            "TEAM",
+                            "PROJECT",
+                            "SERVICE",
+                            "TECHNOLOGY",
+                            "TOPIC",
+                            "DECISION",
+                            "INCIDENT"
+                        ]
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "detail": {
+                        "type": "string"
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "format": "int32"
+                    }
+                }
+            },
+            "Neighborhood": {
+                "type": "object",
+                "properties": {
+                    "center": {
+                        "$ref": "#/components/schemas/GraphNode"
+                    },
+                    "nodes": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/GraphNode"
+                        }
+                    },
+                    "edges": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/GraphEdge"
+                        }
+                    },
+                    "truncated": {
+                        "type": "boolean"
                     }
                 }
             },
@@ -2332,6 +3154,115 @@
                         "type": "array",
                         "items": {
                             "$ref": "#/components/schemas/Expert"
+                        }
+                    }
+                }
+            },
+            "ToolInfo": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "risk": {
+                        "type": "string"
+                    },
+                    "input": {
+                        "type": "string"
+                    },
+                    "timeoutMs": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "StepView": {
+                "type": "object",
+                "properties": {
+                    "ordinal": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "tool": {
+                        "type": "string"
+                    },
+                    "activity": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "summary": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    },
+                    "durationMs": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "error": {
+                        "type": "string"
+                    }
+                }
+            },
+            "TaskView": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "intent": {
+                        "type": "string"
+                    },
+                    "request": {
+                        "type": "string"
+                    },
+                    "activities": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Activity"
+                        }
+                    },
+                    "toolCalls": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "conversationId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "messageId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "startedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "finishedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "error": {
+                        "type": "string"
+                    },
+                    "steps": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/StepView"
+                        }
+                    },
+                    "actions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ActionView"
                         }
                     }
                 }

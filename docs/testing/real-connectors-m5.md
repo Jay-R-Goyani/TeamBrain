@@ -115,5 +115,5 @@ After the sync:
 - `Project Nimbus` must not appear for anyone outside leadership. In Slack it lives in a private
   channel; in Drive keep it shared with one person only.
 
-`kayzen/generated/kayzen-technology/m5_truth.json` lists what the demo dataset should produce;
+`kayzen/generated/kayzen-technology/graph_truth.json` lists what the demo dataset should produce;
 the same expectations apply to the exported copy, apart from authorship as described above.

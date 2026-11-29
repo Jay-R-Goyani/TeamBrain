@@ -190,6 +190,19 @@ teambrain:
     indirect-factor: 0.3
     strong-score: 8.0
     good-score: 3.5
+  agents:
+    # bounded agent runs: tool calls, time per tool, time for the tool phase, runs in flight per user
+    max-tool-calls: 8
+    tool-timeout: PT15S
+    task-timeout: PT60S
+    max-concurrent-tasks: 2
+    requests-per-minute: 20
+    # proposed actions wait this long for a decision
+    action-expiry: PT24H
+    # simulated: nothing is sent to Jira or Slack; results are labelled as simulated (the only mode implemented)
+    action-mode: ${TEAMBRAIN_ACTION_MODE:simulated}
+    execution-timeout: PT20S
+    expiry-check: PT60S
   embeddings:
     # ollama (local, default) | openai (any OpenAI-compatible endpoint) | hashing (tests only) | none
     provider: ${TEAMBRAIN_EMBEDDINGS_PROVIDER:ollama}

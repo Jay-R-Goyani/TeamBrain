@@ -5,6 +5,7 @@ import com.teambrain.graph.ExpertFinder;
 import com.teambrain.graph.GraphProperties;
 import com.teambrain.graph.KnowledgeGraph.EntityRef;
 import com.teambrain.graph.KnowledgeGraph.EntityView;
+import com.teambrain.graph.KnowledgeGraph.Neighborhood;
 import com.teambrain.graph.KnowledgeGraph.RelatedEntity;
 import com.teambrain.graph.KnowledgeGraph;
 import com.teambrain.permissions.CurrentUsers.CurrentUser;
@@ -93,6 +94,22 @@ class GraphController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "entity not found");
         }
         return graph.related(user.ref(), id);
+    }
+
+    @Operation(summary = "The entity's neighbourhood: nodes and relationships up to depth 2, each with evidence the caller can read "
+            + "(404 when missing or not visible)")
+    @GetMapping(ApiPaths.V1 + "/graph/entities/{id}/graph")
+    Neighborhood explore(Authentication auth, @PathVariable UUID id, @RequestParam(defaultValue = "1") int depth,
+            @RequestParam(defaultValue = "30") int maxNodes) {
+        var user = user(auth);
+        if (depth < 1 || depth > 2) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "depth must be 1 or 2");
+        }
+        if (maxNodes < 5 || maxNodes > 60) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "maxNodes must be 5-60");
+        }
+        return graph.explore(user.ref(), id, depth, maxNodes)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "entity not found"));
     }
 
     private static EntityType type(String type) {

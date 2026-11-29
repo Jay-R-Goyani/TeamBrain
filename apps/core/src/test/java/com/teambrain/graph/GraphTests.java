@@ -124,6 +124,22 @@ class GraphTests {
     }
 
     @Test
+    void aPermissionOnlyVersionBumpNeverStopsReprocessing() {
+        // a permission sync records a newer version without new text: the index has nothing to do,
+        // and the graph must still be able to rebuild from the indexed passages
+        w.a.share("atlas-arch", "eng", "product");
+        long bumped = w.a.versions.get("atlas-arch") + 100;
+        jdbc.sql("UPDATE document SET source_version = ? WHERE id = ?").params(bumped, w.a.doc("atlas-arch")).update();
+        var before = counts(w.a.id);
+        processing.reprocess(w.a.id);
+        processing.drain();
+        assertThat(processing.status(w.a.id).documents()).containsEntry("pending", 0L).containsEntry("failed", 0L);
+        assertThat(counts(w.a.id)).isEqualTo(before);
+        assertThat(jdbc.sql("SELECT processed_version FROM graph_document_state WHERE document_id = ?").param(w.a.doc("atlas-arch"))
+                .query(Long.class).single()).isEqualTo(bumped);
+    }
+
+    @Test
     void updatesReplaceAndDeletionsRemoveTheirFacts() {
         var kamala = w.a.ref("kamala");
         // the ticket is reassigned: Shaurya's assignment evidence goes with the old version

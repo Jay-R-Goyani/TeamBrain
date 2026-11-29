@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ENG_USER, OTHER_TENANT_USER, signIn, signOut } from "./helpers";
 
-// From the Kayzen Technology demo story (kayzen/generated/kayzen-technology/m5_truth.json)
+// From the Kayzen Technology demo story (kayzen/generated/kayzen-technology/graph_truth.json)
 const KAFKA_EXPERT = "Shaurya Loke";
 const ONLY_THANKED = "Lakshmi Sidhu";
 const LEADER = process.env.TB_E2E_LEADER_USER ?? "isaac.bakshi@kayzen.tech";

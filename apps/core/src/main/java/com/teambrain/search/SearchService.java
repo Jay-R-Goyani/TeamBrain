@@ -90,6 +90,11 @@ public class SearchService {
         public SearchRequest(String query, SearchFilters filters, int page, int pageSize) {
             this(query, filters, page, pageSize, null);
         }
+
+        /** The first page, no filters: for callers (agents) that may not know the document model. */
+        public static SearchRequest firstPage(String query, int pageSize) {
+            return new SearchRequest(query, SearchFilters.none(), 0, pageSize, null);
+        }
     }
 
     /** Text with highlighted parts marked, so clients never have to render HTML from the server. */

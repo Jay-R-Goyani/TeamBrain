@@ -80,7 +80,7 @@ models: `TEAMBRAIN_EMBEDDINGS_PROVIDER=openai`, `TEAMBRAIN_EMBEDDINGS_URL`, `TEA
 | Command | |
 |---------|-|
 | `make test` | Java (incl. Testcontainers), Python, web unit tests |
-| `make indexing-test`, `make search-test`, `make answer-test`, `make permissions-test` | one area |
+| `make indexing-test`, `make search-test`, `make answer-test`, `make graph-test`, `make agent-test`, `make permissions-test` | one area |
 | `make evaluation` / `make evaluation-live` | evaluation report (deterministic / local models) |
 | `make search-performance-test`, `make permissions-performance-test` | latency reports |
 | `make web-build`, `make web-test`, `make e2e` | web app |
@@ -88,4 +88,9 @@ models: `TEAMBRAIN_EMBEDDINGS_PROVIDER=openai`, `TEAMBRAIN_EMBEDDINGS_URL`, `TEA
 | `make user-token USER_EMAIL=…`, `make admin-token` | tokens for curl |
 | `make infra-check`, `make app-check` | health checks |
 
-Troubleshooting: [runbooks/search-and-answers.md](../runbooks/search-and-answers.md).
+Agents: every chat message runs through `/api/v1/agent/tasks/stream`; proposed actions execute in
+simulated mode only (`TEAMBRAIN_ACTION_MODE=simulated`, the only value accepted). Limits are
+`teambrain.agents.*` in `application.yaml`.
+
+Troubleshooting: [runbooks/search-and-answers.md](../runbooks/search-and-answers.md),
+[runbooks/agents.md](../runbooks/agents.md).

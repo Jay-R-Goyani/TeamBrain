@@ -28,8 +28,10 @@ public class GraphSource {
     /**
      * Documents whose graph facts are out of date: indexed at a version (or with an extractor) the
      * graph hasn't seen, failed ones that may be retried, and deleted ones that still have facts.
-     * Documents that name their project in metadata go first, so the project names they introduce
-     * are known when other documents mention them.
+     * "Indexed" means the index has nothing newer to do for the document ({@code indexed_version =
+     * target_version}); a permission-only version bump leaves the text as indexed, and must not stop
+     * the graph from (re)processing it. Documents that name their project in metadata go first, so
+     * the project names they introduce are known when other documents mention them.
      */
     public List<Pending> pending(String extractorVersion, int maxAttempts, int limit) {
         return jdbc.sql("SELECT d.id, d.tenant_id, d.source_version, d.deleted_at IS NOT NULL AS deleted" + PENDING + """
@@ -54,7 +56,7 @@ public class GraphSource {
             LEFT JOIN document_index i ON i.document_id = d.id
             WHERE (CAST(:t AS uuid) IS NULL OR d.tenant_id = :t)
               AND (g.document_id IS NULL OR g.next_attempt_at <= now()) AND (
-                (d.deleted_at IS NULL AND i.status = 'indexed' AND i.indexed_version = d.source_version AND (
+                (d.deleted_at IS NULL AND i.status = 'indexed' AND i.indexed_version = i.target_version AND (
                     g.document_id IS NULL
                     OR (g.status <> 'failed' AND (g.processed_version < d.source_version
                         OR g.extractor_version <> :v OR g.status = 'deleted'))

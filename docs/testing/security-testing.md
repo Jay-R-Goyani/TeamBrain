@@ -27,6 +27,9 @@ credentials.
 | `KayzenTruthOracleTests` | every Kayzen user × every Kayzen document vs the generator's `truth.json` |
 | `PermissionLeakPropertyTests` | randomized worlds vs `PermissionOracle` |
 | `PermissionAdminApiTests` | debug endpoints need the admin role, never return content |
+| `GraphTests`, `GraphApiTests`, `KayzenGraphTruthTests` | a restricted project doesn't exist for non-readers (search, details, experts, chat), revocation hides facts at once, other tenants' entity ids are 404, exploration shows only edges with readable evidence |
+| `AgentTests` | the agent never cites or summarizes the HR-only hiring plan for an engineer (and does for HR); another tenant's run sees nothing; document instructions never propose actions or leak salary bands; tasks are per owner |
+| `ActionTests`, `AgentApiTests` | approval needs the requester (or their workspace admin) and the exact payload hash; edits invalidate; six concurrent approvals execute once; rejected/cancelled/expired can't be approved; another tenant's admin sees nothing; the audit trail is tenant-scoped |
 
 ## The oracle
 

@@ -1,7 +1,7 @@
 # Core Modules
 
-> **Implementation status (end of M4):** all modules exist with declared, test-enforced
-> boundaries. Everything except `people` and `agents` has code. Boundary changes are recorded as
+> **Implementation status (end of M6):** all modules exist with declared, test-enforced
+> boundaries. Everything except `people` has code (people and expert discovery live in `graph`). Boundary changes are recorded as
 > ADRs ([0005](../adr/0005-indexing-search-answers.md) for M4, [0006](../adr/0006-knowledge-graph-storage.md) for
 > the M5 knowledge graph). `documents::graph` is a named interface like `documents::indexing`: system reads for
 > graph extraction, usable by the `graph` module only.
@@ -22,12 +22,12 @@ sub-package of `com.teambrain` is a module.
 | `connectors` | Source integrations: sync content and permissions, track sync state | `documents`, `permissions`, `identity`, `shared` | **M1–M2:** SPI (named interface `spi`), engine (incremental/reconcile, sweeps), OAuth, webhooks, scheduler, locks, secrets; Kayzen, handbook, Google Drive, Confluence, Jira, Slack |
 | `indexing` | Extraction, chunking, embeddings; the indexing queue and workers | `documents`, `documents::indexing`, `shared` | **M4:** `IndexingService`, `Embeddings`, Tika `ContentExtractor`, `Chunker`, workers |
 | `search` | Hybrid retrieval with permission filtering, ranking, reranking | `permissions`, `documents`, `indexing`, `identity`, `shared`, `platform` | **M4:** `SearchService` (keyword + vector, RRF, reranker, late checks, snippets, preview, suggestions, facets), search API |
-| `graph` | Knowledge graph and Expert Finder: entities, relationships, evidence; extraction worker; graph and expert APIs | `documents`, `documents::graph`, `identity`, `permissions`, `search`, `shared`, `platform` | **M5:** rule-based `Extractor`, `GraphProcessing` (worker, retries, reprocess), `KnowledgeGraph` (entity search/detail, related projects, chat context), `ExpertFinder`; every read checks the evidence's documents ([knowledge-graph.md](knowledge-graph.md)) |
+| `graph` | Knowledge graph and Expert Finder: entities (incl. incidents), relationships, evidence; extraction worker; graph, exploration and expert APIs | `documents`, `documents::graph`, `identity`, `permissions`, `search`, `shared`, `platform` | **M6:** rule-based `Extractor`, `GraphProcessing` (worker, retries, reprocess), `KnowledgeGraph` (entity search/detail, related projects, chat context), `ExpertFinder`; every read checks the evidence's documents ([knowledge-graph.md](knowledge-graph.md)) |
 | `answers` | Grounded answer generation with citations | `search`, `graph`, `permissions`, `shared`, `platform` | **M4:** `AnswerService`, model providers, prompt fences, injection guard, citation validation, conversations, feedback, answer API (incl. SSE) |
 | `people` | People and expertise search from authorized signals | `permissions`, `identity`, `documents`, `shared`, `platform` | Declared, empty |
-| `agents` | Approved action catalogue, execution as the requesting user, approval flow | `permissions`, `identity`, `shared`, `platform` | Declared, empty |
+| `agents` | Bounded tool-using runs (deterministic planner, tool registry, limits, cancellation), proposals with hash-bound human approval, simulated execution, agent/action audit | `search`, `graph`, `answers`, `permissions`, `identity`, `audit`, `shared`, `platform` | **M6:** `AgentService`, `ActionService`, `ToolRegistry` + 10 tools, `Planner`, agent API; may not depend on `documents` ([agents.md](agents.md), [ADR 0007](../adr/0007-agents-and-approved-actions.md)) |
 | `audit` | Append-only record of queries, results, answers, and actions | `identity`, `permissions`, `shared` | **M3:** `AuditLog` (`audit_event`): identity links, user status, revocations, cross-tenant attempts, admin actions |
-| `admin` | Admin-facing APIs: connector config, policies, sync health | `connectors`, `connectors::spi`, `documents`, `permissions`, `audit`, `identity`, `indexing`, `graph`, `shared`, `platform` | **M1–M4:** connector + identity + permission-debugging + audit + indexing admin API (Keycloak `teambrain-admin`), OAuth callback, webhook endpoint; `seed`/`ingest` tasks |
+| `admin` | Admin-facing APIs: connector config, policies, sync health, workspace admin (graph, agents, audit) | `connectors`, `connectors::spi`, `documents`, `permissions`, `audit`, `identity`, `indexing`, `graph`, `agents`, `shared`, `platform` | **M1–M6:** connector + identity + permission-debugging + audit + indexing admin API (Keycloak `teambrain-admin`), OAuth callback, webhook endpoint; `seed`/`ingest` tasks; workspace admin API incl. `/workspace/agents` and `/workspace/audit` |
 
 "Declared, empty" means the package exists with a `package-info.java` declaring the
 module and its allowed dependencies, but has no classes yet. `documents` gained
@@ -56,8 +56,8 @@ this, so the existing names were kept:
   is the **only** way to read documents (`Documents` has write methods only, verified by
   `PermissionArchitectureTests`). `search`, `answers`, `people`, and `agents` must use it; none of
   them implement their own access logic. See [permissions.md](permissions.md).
-- `answers` may **not** depend on `documents`. It can only see content that
-  `search` has already authorized.
+- `answers` and `agents` may **not** depend on `documents`. They can only see content that
+  `search` and `graph` have already authorized.
 - `connectors` must not call `search` or `answers`; it publishes events instead.
 - No module depends on `admin`.
 - `shared` and `platform` depend on nothing.

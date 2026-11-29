@@ -45,9 +45,12 @@ export async function api<T>(path: string, schema: z.ZodType<T>, init: RequestIn
 }
 
 export type StreamEvent =
+  | { type: "task"; taskId: string }
+  | { type: "activity"; text: string; status: string }
   | { type: "stage"; stage: string }
   | { type: "delta"; text: string }
   | { type: "answer"; data: unknown }
+  | { type: "cancelled"; detail: string }
   | { type: "error"; status: number; detail: string };
 
 /**
@@ -94,7 +97,12 @@ export async function stream(path: string, body: unknown, onEvent: (e: StreamEve
       if (data.length === 0) continue;
       const parsed = JSON.parse(data.join("\n"));
       if (name === "stage") onEvent({ type: "stage", stage: parsed.stage });
-      else if (name === "delta") onEvent({ type: "delta", text: parsed.text });
+      else if (name === "task") onEvent({ type: "task", taskId: parsed.taskId });
+      else if (name === "activity") onEvent({ type: "activity", text: parsed.text, status: parsed.status });
+      else if (name === "cancelled") {
+        finished = true;
+        onEvent({ type: "cancelled", detail: parsed.detail });
+      } else if (name === "delta") onEvent({ type: "delta", text: parsed.text });
       else if (name === "answer") {
         finished = true;
         onEvent({ type: "answer", data: parsed });

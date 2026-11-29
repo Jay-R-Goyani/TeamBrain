@@ -30,7 +30,7 @@ endef
 .PHONY: help up down seed ingest test eval require-env kayzen-venv kayzen-generate kayzen-test kayzen-verify \
         handbook-clone handbook-update admin-token connectors-test connectors-check test-live-connectors \
         permissions-test permissions-leak-test permissions-performance-test \
-        indexing-test search-test answer-test evaluation evaluation-live web-install web-dev web-build web-test e2e \
+        indexing-test search-test answer-test graph-test agent-test evaluation evaluation-live web-install web-dev web-build web-test e2e \
         search-performance-test reindex user-token \
         infra-up infra-down infra-ps infra-logs infra-check infra-config infra-reset \
         app-build app-test app-modules app-run app-check
@@ -167,6 +167,12 @@ search-test: ## Permission-aware hybrid search: security, relevance, filters, pr
 
 answer-test: ## Grounded answers: citations, prompt injection, conversations, revocation
 	$(GRADLE) test --tests 'com.teambrain.answers.*'
+
+graph-test: kayzen-generate ## Knowledge graph: extraction, evidence, permissions, Kayzen truth, exploration
+	$(GRADLE) test --tests 'com.teambrain.graph.*'
+
+agent-test: ## Agents and approved actions: planner, tools, limits, cancellation, injection, approvals, audit
+	$(GRADLE) test --tests 'com.teambrain.agents.*'
 
 evaluation: kayzen-generate ## Search/answer evaluation, deterministic models (report: evals/results/<run>/report.md)
 	$(GRADLE) evaluation

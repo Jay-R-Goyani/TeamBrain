@@ -21,6 +21,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/actions/{id}/payload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the payload of a proposal still awaiting approval; it then needs a fresh approval */
+        put: operations["edit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/graph/reprocess": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Extract the whole workspace again (after an extractor change); runs in the background */
+        post: operations["reprocessGraph"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/connectors": {
         parameters: {
             query?: never;
@@ -141,6 +175,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run the agent and wait for its result */
+        post: operations["run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/tasks/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop one of the caller's running tasks */
+        post: operations["cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/tasks/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run the agent with Server-Sent Events: task, activity..., stage, delta..., then answer or error */
+        post: operations["stream_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/actions/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject a proposal */
+        post: operations["reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/actions/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw a proposal */
+        post: operations["cancelAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/actions/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve exactly the payload with this hash and execute the action (409 if it changed or was decided) */
+        post: operations["approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/connectors/{id}": {
         parameters: {
             query?: never;
@@ -246,6 +382,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Knowledge graph processing in this workspace: what was extracted, what's waiting, what failed */
+        get: operations["graph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/connectors/{id}/runs": {
         parameters: {
             query?: never;
@@ -255,6 +408,40 @@ export interface paths {
         };
         /** Recent syncs of a source */
         get: operations["runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Audit trail of this workspace (agent runs, actions, security events) */
+        get: operations["audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agent runs in the last day, runs in flight, proposed actions by status, and the limits in force */
+        get: operations["agents"];
         put?: never;
         post?: never;
         delete?: never;
@@ -347,6 +534,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/graph/entities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Entities whose name matches, that the caller can see */
+        get: operations["search_1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/graph/entities/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One entity with its relationships and their evidence (404 when missing or not visible) */
+        get: operations["entity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/graph/entities/{id}/related": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Projects and services related to this one, with the reasons */
+        get: operations["related"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/graph/entities/{id}/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The entity's neighbourhood: nodes and relationships up to depth 2, each with evidence the caller can read (404 when missing or not visible) */
+        get: operations["explore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/experts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** People who may help with a topic, ranked by evidence the caller can read */
+        get: operations["experts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/documents/{id}": {
         parameters: {
             query?: never;
@@ -398,6 +670,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tools the agent may use, with their risk class and limits */
+        get: operations["tools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/tasks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the caller's runs: status, activities, steps and proposals */
+        get: operations["task"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's proposed actions in a conversation, or those still awaiting their decision */
+        get: operations["actions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/actions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One action (404 unless it is the caller's, or the caller administers the workspace) */
+        get: operations["action"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -412,6 +752,56 @@ export interface components {
             displayName?: string;
             status?: string;
             groups?: string[];
+        };
+        Payload: {
+            payload: {
+                [key: string]: unknown;
+            };
+        };
+        ActionView: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            taskId?: string;
+            /** Format: uuid */
+            conversationId?: string;
+            /** Format: uuid */
+            messageId?: string;
+            type?: string;
+            label?: string;
+            targetSystem?: string;
+            risk?: string;
+            title?: string;
+            reason?: string;
+            impact?: string;
+            payload?: {
+                [key: string]: unknown;
+            };
+            payloadHash?: string;
+            evidence?: components["schemas"]["EvidenceRef"][];
+            status?: string;
+            approvedBy?: string;
+            /** Format: date-time */
+            approvedAt?: string;
+            /** Format: date-time */
+            executedAt?: string;
+            executionMode?: string;
+            result?: {
+                [key: string]: unknown;
+            };
+            error?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+            canDecide?: boolean;
+        };
+        EvidenceRef: {
+            /** Format: uuid */
+            documentId?: string;
+            title?: string;
         };
         ConnectRequest: {
             type: string;
@@ -482,6 +872,7 @@ export interface components {
             model?: string;
             /** Format: int64 */
             latencyMs?: number;
+            experts?: components["schemas"]["Expert"][];
         };
         Citation: {
             /** Format: int32 */
@@ -499,6 +890,42 @@ export interface components {
             /** Format: date-time */
             updatedAt?: string;
         };
+        EntityRef: {
+            /** Format: uuid */
+            id?: string;
+            /** @enum {string} */
+            type?: "PERSON" | "TEAM" | "PROJECT" | "SERVICE" | "TECHNOLOGY" | "TOPIC" | "DECISION" | "INCIDENT";
+            name?: string;
+            detail?: string;
+        };
+        Expert: {
+            /** Format: uuid */
+            personId?: string;
+            name?: string;
+            title?: string;
+            team?: string;
+            email?: string;
+            /** @enum {string} */
+            strength?: "strong" | "good" | "limited";
+            /** Format: double */
+            score?: number;
+            reasons?: components["schemas"]["Reason"][];
+            related?: components["schemas"]["EntityRef"][];
+        };
+        Reason: {
+            text?: string;
+            /** @enum {string} */
+            kind?: "directory" | "owner" | "assigned" | "authored" | "decided" | "reported" | "participated" | "described" | "mentioned";
+            /** Format: uuid */
+            documentId?: string;
+            title?: string;
+            source?: string;
+            docType?: string;
+            /** Format: int32 */
+            passage?: number;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
         AnswerFeedback: {
             rating: string;
             reason?: string;
@@ -507,6 +934,39 @@ export interface components {
         SseEmitter: {
             /** Format: int64 */
             timeout?: number;
+        };
+        Request: {
+            request: string;
+            /** Format: uuid */
+            conversationId?: string;
+        };
+        Activity: {
+            text?: string;
+            status?: string;
+        };
+        Result: {
+            /** Format: uuid */
+            conversationId?: string;
+            /** Format: uuid */
+            messageId?: string;
+            /** @enum {string} */
+            status?: "ANSWERED" | "INSUFFICIENT_EVIDENCE" | "ERROR";
+            text?: string;
+            citations?: components["schemas"]["Citation"][];
+            model?: string;
+            /** Format: int64 */
+            latencyMs?: number;
+            experts?: components["schemas"]["Expert"][];
+            /** Format: uuid */
+            taskId?: string;
+            activities?: components["schemas"]["Activity"][];
+            actions?: components["schemas"]["ActionView"][];
+        };
+        Rejection: {
+            reason?: string;
+        };
+        Approval: {
+            payloadHash: string;
         };
         UpdateRequest: {
             name?: string;
@@ -600,6 +1060,46 @@ export interface components {
             /** Format: int32 */
             memberCount?: number;
         };
+        GraphFailure: {
+            /** Format: uuid */
+            documentId?: string;
+            title?: string;
+            error?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        GraphStatus: {
+            entities?: {
+                [key: string]: number;
+            };
+            /** Format: int64 */
+            relationships?: number;
+            /** Format: int64 */
+            evidence?: number;
+            documents?: {
+                [key: string]: number;
+            };
+            /** Format: date-time */
+            lastProcessedAt?: string;
+            extractorVersion?: string;
+            /** Format: int64 */
+            unresolvedMentions?: number;
+            recentFailures?: components["schemas"]["GraphFailure"][];
+        };
+        AuditEntry: {
+            /** Format: int64 */
+            id?: number;
+            /** Format: date-time */
+            occurredAt?: string;
+            actor?: string;
+            actorName?: string;
+            action?: string;
+            subjectType?: string;
+            subjectId?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
         Response: {
             query?: string;
             results?: components["schemas"]["Result"][];
@@ -614,24 +1114,6 @@ export interface components {
             reranker?: string;
             /** Format: int64 */
             tookMs?: number;
-        };
-        Result: {
-            /** Format: uuid */
-            documentId?: string;
-            title?: string;
-            source?: string;
-            docType?: string;
-            url?: string;
-            author?: string;
-            /** Format: date-time */
-            updatedAt?: string;
-            section?: string;
-            /** Format: int32 */
-            passage?: number;
-            snippet?: components["schemas"]["Segment"][];
-            matchedBy?: string;
-            /** Format: double */
-            score?: number;
         };
         Segment: {
             text?: string;
@@ -656,6 +1138,74 @@ export interface components {
             workspaceName?: string;
             demo?: boolean;
             admin?: boolean;
+        };
+        EntityView: {
+            /** Format: uuid */
+            id?: string;
+            /** @enum {string} */
+            type?: "PERSON" | "TEAM" | "PROJECT" | "SERVICE" | "TECHNOLOGY" | "TOPIC" | "DECISION" | "INCIDENT";
+            name?: string;
+            detail?: string;
+            relationships?: components["schemas"]["RelationshipView"][];
+        };
+        EvidenceView: {
+            /** @enum {string} */
+            kind?: "directory" | "owner" | "assigned" | "authored" | "decided" | "reported" | "participated" | "described" | "mentioned";
+            /** Format: uuid */
+            documentId?: string;
+            title?: string;
+            source?: string;
+            docType?: string;
+            snippet?: string;
+            /** Format: int32 */
+            passage?: number;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        RelationshipView: {
+            /** @enum {string} */
+            type?: "MEMBER_OF" | "WORKED_ON" | "OWNS" | "MENTIONED" | "WORKED_WITH" | "DISCUSSED" | "MADE" | "RESOLVED" | "USES" | "INVOLVES" | "OWNED_BY" | "AFFECTS";
+            direction?: string;
+            other?: components["schemas"]["EntityRef"];
+            /** @enum {string} */
+            strength?: "strong" | "good" | "limited";
+            /** Format: int32 */
+            evidenceCount?: number;
+            evidence?: components["schemas"]["EvidenceView"][];
+        };
+        RelatedEntity: {
+            entity?: components["schemas"]["EntityRef"];
+            reasons?: string[];
+            /** Format: double */
+            score?: number;
+        };
+        GraphEdge: {
+            /** Format: uuid */
+            source?: string;
+            /** @enum {string} */
+            type?: "MEMBER_OF" | "WORKED_ON" | "OWNS" | "MENTIONED" | "WORKED_WITH" | "DISCUSSED" | "MADE" | "RESOLVED" | "USES" | "INVOLVES" | "OWNED_BY" | "AFFECTS";
+            /** Format: uuid */
+            target?: string;
+            /** @enum {string} */
+            strength?: "strong" | "good" | "limited";
+            /** Format: int32 */
+            evidenceCount?: number;
+        };
+        GraphNode: {
+            /** Format: uuid */
+            id?: string;
+            /** @enum {string} */
+            type?: "PERSON" | "TEAM" | "PROJECT" | "SERVICE" | "TECHNOLOGY" | "TOPIC" | "DECISION" | "INCIDENT";
+            name?: string;
+            detail?: string;
+            /** Format: int32 */
+            depth?: number;
+        };
+        Neighborhood: {
+            center?: components["schemas"]["GraphNode"];
+            nodes?: components["schemas"]["GraphNode"][];
+            edges?: components["schemas"]["GraphEdge"][];
+            truncated?: boolean;
         };
         Preview: {
             /** Format: uuid */
@@ -701,6 +1251,49 @@ export interface components {
             /** Format: date-time */
             createdAt?: string;
             evidence?: string[];
+            experts?: components["schemas"]["Expert"][];
+        };
+        ToolInfo: {
+            name?: string;
+            description?: string;
+            risk?: string;
+            input?: string;
+            /** Format: int64 */
+            timeoutMs?: number;
+        };
+        StepView: {
+            /** Format: int32 */
+            ordinal?: number;
+            tool?: string;
+            activity?: string;
+            status?: string;
+            summary?: {
+                [key: string]: unknown;
+            };
+            /** Format: int32 */
+            durationMs?: number;
+            error?: string;
+        };
+        TaskView: {
+            /** Format: uuid */
+            id?: string;
+            status?: string;
+            intent?: string;
+            request?: string;
+            activities?: components["schemas"]["Activity"][];
+            /** Format: int32 */
+            toolCalls?: number;
+            /** Format: uuid */
+            conversationId?: string;
+            /** Format: uuid */
+            messageId?: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+            error?: string;
+            steps?: components["schemas"]["StepView"][];
+            actions?: components["schemas"]["ActionView"][];
         };
     };
     responses: never;
@@ -733,6 +1326,54 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["Member"];
+                };
+            };
+        };
+    };
+    edit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Payload"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ActionView"];
+                };
+            };
+        };
+    };
+    reprocessGraph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -927,6 +1568,152 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["SseEmitter"];
+                };
+            };
+        };
+    };
+    run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Request"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["Result"];
+                };
+            };
+        };
+    };
+    cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+    };
+    stream_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Request"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["SseEmitter"];
+                };
+            };
+        };
+    };
+    reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["Rejection"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ActionView"];
+                };
+            };
+        };
+    };
+    cancelAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ActionView"];
+                };
+            };
+        };
+    };
+    approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Approval"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ActionView"];
                 };
             };
         };
@@ -1127,6 +1914,26 @@ export interface operations {
             };
         };
     };
+    graph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["GraphStatus"];
+                };
+            };
+        };
+    };
     runs: {
         parameters: {
             query?: {
@@ -1149,6 +1956,51 @@ export interface operations {
                     "*/*": {
                         [key: string]: unknown;
                     }[];
+                };
+            };
+        };
+    };
+    audit: {
+        parameters: {
+            query?: {
+                category?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["AuditEntry"][];
+                };
+            };
+        };
+    };
+    agents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -1265,6 +2117,122 @@ export interface operations {
             };
         };
     };
+    search_1: {
+        parameters: {
+            query: {
+                q: string;
+                type?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["EntityRef"][];
+                };
+            };
+        };
+    };
+    entity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["EntityView"];
+                };
+            };
+        };
+    };
+    related: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RelatedEntity"][];
+                };
+            };
+        };
+    };
+    explore: {
+        parameters: {
+            query?: {
+                depth?: number;
+                maxNodes?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["Neighborhood"];
+                };
+            };
+        };
+    };
+    experts: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["Result"];
+                };
+            };
+        };
+    };
     preview: {
         parameters: {
             query?: {
@@ -1331,6 +2299,93 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["Citation"];
+                };
+            };
+        };
+    };
+    tools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ToolInfo"][];
+                };
+            };
+        };
+    };
+    task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["TaskView"];
+                };
+            };
+        };
+    };
+    actions: {
+        parameters: {
+            query?: {
+                conversationId?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ActionView"][];
+                };
+            };
+        };
+    };
+    action: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ActionView"];
                 };
             };
         };

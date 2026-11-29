@@ -165,3 +165,31 @@ export const useGraphStatus = () =>
 
 export const useReprocessGraph = () =>
   useWorkspaceMutation(() => api("/api/v1/workspace/graph/reprocess", Ack.partial().optional(), { method: "POST" }));
+
+export const AgentsStatus = z.object({
+  tasksLast24h: z.record(z.string(), z.number()).default({}),
+  running: z.number().default(0),
+  actions: z.record(z.string(), z.number()).default({}),
+  limits: z.object({ maxToolCalls: z.number(), toolTimeoutMs: z.number(), taskTimeoutMs: z.number(), actionMode: z.string() }),
+});
+export type AgentsStatus = z.infer<typeof AgentsStatus>;
+
+export const useAgentsStatus = () => useQuery({ queryKey: [...KEY, "agents"], queryFn: () => api("/api/v1/workspace/agents", AgentsStatus) });
+
+export const AuditEntry = z.object({
+  id: z.number(),
+  occurredAt: z.string(),
+  actor: z.string(),
+  actorName: z.string().nullish(),
+  action: z.string(),
+  subjectType: z.string().nullish(),
+  subjectId: z.string().nullish(),
+  details: z.record(z.string(), z.unknown()).default({}),
+});
+export type AuditEntry = z.infer<typeof AuditEntry>;
+
+export const useAudit = (category: string) =>
+  useQuery({
+    queryKey: [...KEY, "audit", category],
+    queryFn: () => api(`/api/v1/workspace/audit?category=${encodeURIComponent(category)}&limit=200`, AuditEntry.array()),
+  });

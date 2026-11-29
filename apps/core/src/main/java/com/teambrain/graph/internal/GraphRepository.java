@@ -147,8 +147,16 @@ public class GraphRepository {
                 .param(documentId).query(Integer.class).single();
     }
 
-    /** Every document of the tenant is processed again (live ones; deleted ones stay forgotten). */
+    /**
+     * Rebuilds the tenant's graph from its documents: all document evidence goes, so do the
+     * relationships and the non-directory entities nothing supports any more (their names and ids are
+     * recreated by the next extraction, so an entity named after a first sighting under an older
+     * extractor gets its proper name), and every live document is queued again. People and teams
+     * keep their ids. Deleted documents stay forgotten.
+     */
     public int reprocess(UUID tenantId) {
+        jdbc.sql("DELETE FROM graph_evidence WHERE tenant_id = ? AND document_id IS NOT NULL").param(tenantId).update();
+        collectGarbage(tenantId);
         return jdbc.sql("DELETE FROM graph_document_state WHERE tenant_id = ? AND status <> 'deleted'").param(tenantId)
                 .update();
     }
@@ -251,6 +259,73 @@ public class GraphRepository {
                 .query(GraphRepository::row);
         return group(rows.list());
     }
+
+    /** Entities of these types with evidence in these documents (what a document is about), strongest first. */
+    public List<Entity> subjectsOf(UUID tenantId, Collection<UUID> documentIds, Set<EntityType> types, int limit) {
+        if (documentIds.isEmpty() || types.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("""
+                SELECT n.* FROM graph_entity n JOIN (
+                    SELECT x.id, max(v.weight) AS weight
+                    FROM graph_evidence v JOIN graph_edge e ON e.id = v.edge_id
+                    JOIN graph_entity x ON x.id IN (e.source_id, e.target_id)
+                    WHERE v.tenant_id = :t AND v.document_id IN (:docs) AND x.type IN (:types)
+                    GROUP BY x.id) s ON s.id = n.id
+                WHERE n.tenant_id = :t ORDER BY s.weight DESC, n.name LIMIT :limit""")
+                .param("t", tenantId).param("docs", List.copyOf(documentIds))
+                .param("types", types.stream().map(Enum::name).toList()).param("limit", limit)
+                .query(this::entity).list();
+    }
+
+    /**
+     * Incidents the text names: by the words of their label or any title they were seen under ("the
+     * checkout incident" finds "Checkout outage (2025-12-05)" through "Checkout API outage — RCA").
+     * A question that talks about an incident needs one distinctive shared word; otherwise two.
+     */
+    public List<Entity> incidentsNamed(UUID tenantId, String text, int limit) {
+        var words = new java.util.LinkedHashSet<String>();
+        for (String w : Keys.of(text).split(" ")) {
+            if (w.length() >= 4 && !STOP.contains(w)) {
+                words.add(w);
+            }
+        }
+        if (words.isEmpty()) {
+            return List.of();
+        }
+        boolean aboutIncidents = INCIDENT_WORDS.matcher(text).find();
+        var names = new LinkedHashMap<UUID, Set<String>>();
+        var entities = new LinkedHashMap<UUID, Entity>();
+        jdbc.sql("""
+                SELECT n.*, a.alias FROM graph_entity n LEFT JOIN graph_alias a ON a.entity_id = n.id
+                WHERE n.tenant_id = ? AND n.type = 'INCIDENT'""").param(tenantId)
+                .query(rs -> {
+                    var e = entity(rs, 0);
+                    entities.putIfAbsent(e.id(), e);
+                    var set = names.computeIfAbsent(e.id(), k -> new java.util.HashSet<>(List.of(e.key().split(" "))));
+                    String alias = rs.getString("alias");
+                    if (alias != null) {
+                        set.addAll(List.of(Keys.of(alias).split(" ")));
+                    }
+                });
+        var out = new ArrayList<Entity>();
+        for (var e : entities.values()) {
+            var name = names.get(e.id());
+            long shared = words.stream().filter(w -> name.contains(w) && !STOP.contains(w)).count();
+            boolean distinctive = words.stream().anyMatch(w -> w.length() >= 5 && name.contains(w));
+            if (shared >= 2 || (aboutIncidents && shared >= 1 && distinctive)) {
+                out.add(e);
+            }
+        }
+        return out.size() > limit ? List.copyOf(out.subList(0, limit)) : List.copyOf(out);
+    }
+
+    private static final java.util.regex.Pattern INCIDENT_WORDS = java.util.regex.Pattern.compile(
+            "(?i)\\b(incident|outage|rca|post-?mortem|root cause)\\b");
+    private static final Set<String> STOP = Set.of("incident", "outage", "postmortem", "mortem", "worked", "working", "people",
+            "person", "find", "summarize", "summarise", "what", "happened", "which", "about", "with", "that", "this", "from",
+            "have", "were", "know", "knows", "help", "during", "after", "before", "team", "who", "the", "and", "service",
+            "project", "errors", "issue", "issues");
 
     /** Documents behind any relationship of these entities, strongest first (to decide who may see them). */
     public Map<UUID, List<UUID>> documentsOf(UUID tenantId, Collection<UUID> entityIds, int perEntity) {

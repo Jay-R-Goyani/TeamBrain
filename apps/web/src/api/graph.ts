@@ -42,6 +42,33 @@ export type EntityDetail = z.infer<typeof EntityDetail>;
 
 export const Related = z.object({ entity: EntityRef, reasons: z.array(z.string()), score: z.number() });
 
+export const GraphNode = EntityRef.extend({ depth: z.number() });
+export type GraphNode = z.infer<typeof GraphNode>;
+export const GraphEdge = z.object({ source: z.string(), type: z.string(), target: z.string(), strength: Strength, evidenceCount: z.number() });
+export type GraphEdge = z.infer<typeof GraphEdge>;
+export const Neighborhood = z.object({ center: GraphNode, nodes: z.array(GraphNode), edges: z.array(GraphEdge), truncated: z.boolean() });
+export type Neighborhood = z.infer<typeof Neighborhood>;
+
+export const useEntitySearch = (q: string, type: string | undefined, user: string) =>
+  useQuery({
+    queryKey: [user, "entities", q, type ?? ""],
+    queryFn: () => api(`/api/v1/graph/entities?q=${encodeURIComponent(q)}${type ? `&type=${encodeURIComponent(type)}` : ""}&limit=25`, EntityRef.array()),
+    enabled: q.trim().length > 0,
+    placeholderData: keepPreviousData,
+  });
+
+// the neighbourhood is permission-checked per request: never cached across users or revisits
+export const useNeighborhood = (id: string | undefined, depth: 1 | 2, user: string) =>
+  useQuery({
+    queryKey: [user, "neighborhood", id, depth],
+    queryFn: () => api(`/api/v1/graph/entities/${encodeURIComponent(id!)}/graph?depth=${depth}&maxNodes=${depth === 1 ? 24 : 40}`, Neighborhood),
+    enabled: !!id,
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    placeholderData: keepPreviousData,
+  });
+
 export const useExperts = (q: string, user: string) =>
   useQuery({
     queryKey: [user, "experts", q],

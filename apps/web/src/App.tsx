@@ -13,11 +13,13 @@ import { ChatPage } from "./pages/ChatPage";
 const SearchPage = lazy(() => import("./pages/SearchPage").then((m) => ({ default: m.SearchPage })));
 const PeoplePage = lazy(() => import("./pages/PeoplePage").then((m) => ({ default: m.PeoplePage })));
 const EntityPage = lazy(() => import("./pages/EntityPage").then((m) => ({ default: m.EntityPage })));
+const GraphPage = lazy(() => import("./pages/GraphPage").then((m) => ({ default: m.GraphPage })));
 const DocumentPage = lazy(() => import("./pages/DocumentPage").then((m) => ({ default: m.DocumentPage })));
 const AdminLayout = lazy(() => import("./pages/admin/AdminLayout").then((m) => ({ default: m.AdminLayout })));
 const OverviewPage = lazy(() => import("./pages/admin/OverviewPage").then((m) => ({ default: m.OverviewPage })));
 const ConnectionsPage = lazy(() => import("./pages/admin/ConnectionsPage").then((m) => ({ default: m.ConnectionsPage })));
 const UsersPage = lazy(() => import("./pages/admin/UsersPage").then((m) => ({ default: m.UsersPage })));
+const ActivityPage = lazy(() => import("./pages/admin/ActivityPage").then((m) => ({ default: m.ActivityPage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -56,6 +58,7 @@ export function App() {
               <Route index element={<OverviewPage />} />
               <Route path="connections" element={<ConnectionsPage />} />
               <Route path="users" element={<UsersPage />} />
+              <Route path="activity" element={<ActivityPage />} />
             </Route>
             <Route
               element={
@@ -70,6 +73,7 @@ export function App() {
               <Route path="documents/:id" element={<Suspense fallback={null}><DocumentPage /></Suspense>} />
               <Route path="people" element={<Suspense fallback={null}><PeoplePage /></Suspense>} />
               <Route path="entities/:id" element={<Suspense fallback={null}><EntityPage /></Suspense>} />
+              <Route path="graph" element={<Suspense fallback={null}><GraphPage /></Suspense>} />
               <Route path="ask" element={<OldChatLink />} />
               <Route path="ask/:conversationId" element={<OldChatLink />} />
               <Route

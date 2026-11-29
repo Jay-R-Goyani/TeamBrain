@@ -1,8 +1,8 @@
 # Project Progress
 
-- **Current milestone:** M3 — Permissions you can prove, v0.3 (**complete with warnings**)
-- **Current stage:** M3 done. Next: M4 (not started)
-- **Last updated:** 2026-11-28
+- **Current milestone:** M6 — Knowledge graph & agents, v0.6 (**complete with documented limits**)
+- **Current stage:** M6 done. Next: M7 (Slack bot, MCP server; not started)
+- **Last updated:** 2026-11-29
 
 Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
 
@@ -16,11 +16,16 @@ Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
 | M1 | Foundation | Repository, infrastructure, core app, schema, Kayzen data, Keycloak, connectors, CI | DONE (with warnings) |
 | M2 | Real connectors | Google Drive, Confluence, Jira, Slack; source identities, permission sync, webhooks, reconciliation, OAuth, admin auth | DONE (with warnings) |
 | M3 | Permissions you can prove (v0.3) | Principals, nested groups, principalsOf + Redis cache + invalidation, early filter, late check with source re-verification, audit, oracle + property leak tests | DONE (with warnings) |
-| M4 | Indexing and permission-aware search | Python parsing/embedding workers, pgvector + full-text hybrid search, people search | NOT STARTED |
-| M5 | Grounded answers | Spring AI answer generation with citations, reranking | NOT STARTED |
-| M6 | Web and admin apps | React + TypeScript end-user and admin front ends | NOT STARTED |
-| M7 | Agents, Slack and MCP | Approved actions, Slack bot, MCP server | NOT STARTED |
-| M8 | Evaluation, hardening and demo deployment | Eval suite incl. permission-leak tests, sensitive-data handling, AWS demo | NOT STARTED |
+| M4 | Indexing and permission-aware search (v0.4) | Tika extraction, chunking, embeddings, pgvector + full-text hybrid search, reranking, web app | DONE (with warnings) |
+| M5 | Answers and MVP (v0.5) | Grounded answers with validated citations, streaming, conversations, evaluation suite, chat redesign, workspace admin, demo content | DONE |
+| M6 | Knowledge graph and agents (v0.6) | Entities (incl. incidents), evidence-backed relationships, permission-aware graph API and exploration, Expert Finder in chat, bounded tool-using agents, hash-approved actions (simulated execution), agent/action audit | DONE (with documented limits) |
+| M7 | Slack bot and MCP server | TeamBrain where people work | NOT STARTED |
+| M8 | Hardening and demo deployment | Sensitive-data handling, live-source verification, AWS demo | NOT STARTED |
+
+> Note on numbering: the sections below were written as the work happened. The knowledge graph and
+> Expert Finder were first filed under "M5" (section "M5 — Knowledge graph & expert finder"); in
+> the project roadmap they belong to **M6**, together with agents and approved actions. M5 proper is
+> the answers/MVP work (M4 answers, the product rework and the answer quality passes).
 
 ## M1 stages
 
@@ -523,7 +528,7 @@ employee UI, and demo data that couldn't answer real questions. Corrected withou
   gate; the brief's questions answered from the right sources, the pricing decision withheld from
   engineering and answered for sales.
 
-## M5 — Knowledge graph & expert finder (v0.5)
+## M6 (part 1, first filed as "M5") — Knowledge graph & expert finder
 
 Built on the M3 read gate and M4 indexing; storage decision in [ADR 0006](adr/0006-knowledge-graph-storage.md),
 design in [knowledge-graph.md](architecture/knowledge-graph.md).
@@ -544,7 +549,7 @@ design in [knowledge-graph.md](architecture/knowledge-graph.md).
   naming a project, service or technology get graph evidence added to normal retrieval.
 - **Data**: 26 curated engineering items per demo company (Kafka, Atlas, payments, CDP, CRM, a
   leadership-only Project Nimbus, an RCA, a decision, an outdated RabbitMQ note), ground truth in
-  `m5_truth.json`, `kayzen_gen export` and a real Slack / Google Drive guide
+  `graph_truth.json`, `kayzen_gen export` and a real Slack / Google Drive guide
   ([real-connectors-m5.md](testing/real-connectors-m5.md)).
 - Verified 2026-11-29: 378 backend tests (incl. graph truth tests against the generated company),
   47 generator tests, 12 web unit tests, 15/15 browser journeys (7 for M5), evaluation security 0.
@@ -567,6 +572,67 @@ Tested with the user's own Slack workspace (30 channels, 251 threads) and broad 
 - Known limit: one name used for two different things across sources (the demo "Atlas" event
   platform vs. the Slack "Atlas search") is still blended by the model.
 
-## M6–M8
+## M6 — Knowledge graph, expert discovery, agents & approved actions (v0.6)
+
+Built 2026-11-29 on the graph above. Design: [agents.md](architecture/agents.md),
+[knowledge-graph.md](architecture/knowledge-graph.md), [ADR 0007](adr/0007-agents-and-approved-actions.md).
+Full report with measurements: [reports/m6-implementation.md](reports/m6-implementation.md).
+
+### Audit first
+
+Before M6 work the repository was audited and re-verified (388 backend tests, 12 web unit tests,
+48 generator tests passing; the running app with 2,188 Kayzen documents indexed and embedded).
+Findings: M1–M5 working; the knowledge graph existed but was labelled M5 and lacked incidents and
+graph exploration; `agents` was an empty module; no approved actions; no agent audit or admin view.
+
+### What was built
+
+- **Graph**: `INCIDENT` entities from RCAs, incident tickets and threads (shared `incident` label),
+  `RESOLVED` (incident lead, assignee, "Fix implemented by"), incidents affect projects/services and
+  involve technologies/topics; extractor `rules-v2`. Neighbourhood endpoint
+  (`/graph/entities/{id}/graph`, 1–2 hops, ≤ 60 nodes, readable evidence only, mentions excluded).
+  Web: `/graph` explore page (search, kind filter), Connections map on entity pages.
+- **Agents** (`agents` module, V14): deterministic planner (intent → tool calls), tool registry with
+  10 tools (9 read, 1 propose) running as the user, per-tool timeout, read-only retry, tool-call and
+  tool-phase limits, concurrency limit, rate limit, cancellation (flag + interrupt, API and Stop
+  button), step log with content-free summaries, audit events. Tool results feed the existing answer
+  pipeline (`AnswerService.Gathered`): same fences, injection guard, citation validation, storage,
+  revocation. Chat now streams through the agent (`/agent/tasks/stream`) with concise activity
+  lines; plain questions take the unchanged M5 path.
+- **Approved actions**: `agent_action` lifecycle awaiting_approval → approved → executing →
+  completed / failed, plus rejected, cancelled, expired; approval bound to the payload's SHA-256 and
+  to the requester (or their workspace admin); guarded updates make execution at-most-once (six
+  concurrent approvals → one execution); strict payload validation; **simulated** executors for
+  `create_jira_issue` and `draft_slack_message`, labelled as such everywhere. Action cards in chat
+  show the full payload, reason, impact, evidence; Approve / Edit (new hash) / Reject.
+- **Audit**: 14 agent/action events in `audit_event` (ids, statuses, hashes, counts, durations);
+  `GET /workspace/audit`, `GET /workspace/agents`; Admin → Activity page.
+- **Demo data**: Workflow Engine (Platform), Reporting Pipeline (Data) with a delay status note and
+  blockers, Checkout API outage RCA/ticket/thread, Identity Platform (Security), an HR-only hiring
+  plan naming engineers (Project Falcon), a runbook mirror with instructions aimed at agents;
+  `graph_truth.json` (renamed from `m5_truth.json`) extended with incidents, delays, restricted HR
+  and injection cases. 57 curated items.
+
+### Verified (2026-11-29)
+
+- Backend: full suite (see the final report for the count), including `PlannerTests`, `AgentTests`
+  (investigation, incident, plain question, injection, restricted HR data, tenant isolation,
+  proposal-only-when-asked, cancellation), `ActionTests` (approve/execute simulated, edit invalidates,
+  invalid payloads, requester/admin only, at-most-once under concurrency, reject/cancel/expire),
+  `AgentApiTests` (HTTP contract, SSE, admin audit), graph exploration and incident extraction,
+  Kayzen truth tests against the regenerated dataset.
+- Web: typecheck, lint, 18 unit tests (action card approval/edit, activity list, graph map).
+- Browser: `apps/web/e2e/agent.spec.ts` (investigation activity, stop, Jira proposal → approve
+  (simulated) → reopen, Slack draft reject, injection, HR-only hiring plan hidden/visible, graph
+  exploration, admin activity). Results in the final report.
+
+### Known limits
+
+- Tool selection is rule-based; requests outside the patterns are plain questions.
+- Action execution is simulated only (connectors are read-only); `action-mode` refuses other values.
+- Running tasks are tracked per instance; cross-instance cancel goes through the database flag.
+- Live sources and hosted models still untested here.
+
+## M7–M8
 
 Not started.

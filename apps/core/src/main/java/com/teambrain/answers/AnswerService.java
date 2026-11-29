@@ -127,12 +127,35 @@ public class AnswerService {
     }
 
     public static class InvalidQuestion extends RuntimeException {
-        InvalidQuestion() {
+        public InvalidQuestion() {
             super("question must be 1-2000 characters");
         }
     }
 
+    /**
+     * What an agent gathered with its tools before asking for an answer: passages to put in front of
+     * the model first (already permission-checked by the tools, and checked again here), notes about
+     * what the tools found (shown to the model as context, never as a source to cite), and, for people
+     * questions, the ranked people it found instead of a fresh Expert Finder run.
+     */
+    public record Gathered(List<PassageAddress> passages, String notes, ExpertFinder.Result people, String focus) {
+        public static final Gathered NONE = new Gathered(List.of(), null, null, null);
+
+        public Gathered {
+            passages = passages == null ? List.of() : List.copyOf(passages);
+        }
+
+        /** {@code focus}: the question to retrieve for and answer when the request itself is a task ("create a ticket for…"). */
+        public Gathered(List<PassageAddress> passages, String notes, ExpertFinder.Result people) {
+            this(passages, notes, people, null);
+        }
+    }
+
     public Answer ask(CurrentUser user, String question, UUID conversationId, Listener listener) {
+        return ask(user, question, conversationId, listener, Gathered.NONE);
+    }
+
+    public Answer ask(CurrentUser user, String question, UUID conversationId, Listener listener, Gathered gathered) {
         long started = System.nanoTime();
         String q = question == null ? "" : question.strip();
         if (q.isEmpty() || q.length() > 2000) {
@@ -146,13 +169,15 @@ public class AnswerService {
                         .orElseThrow(() -> new NotFound("conversation"));
         var earlier = conversation == null ? List.<String>of() : earlierQuestions(tenantId, userId, conversation);
         Instant askedAt = clock.instant();
+        // what is answered: the request, or the question an agent distilled from it (the request is still what's stored)
+        String asked = gathered.focus() == null || gathered.focus().isBlank() ? q : gathered.focus().strip();
 
         listener.stage("retrieving");
-        String retrieval = retrievalQuery(q, earlier);
+        String retrieval = retrievalQuery(asked, earlier);
         // the graph adds evidence: for people questions the passages that rank the experts, for other
         // questions what it knows about the projects and technologies named; search fills the rest
-        var people = asksForPeople(q) ? experts.find(user.ref(), retrieval, 5) : null;
-        var found = new ArrayList<Evidence>();
+        var people = gathered.people() != null ? gathered.people() : asksForPeople(asked) ? experts.find(user.ref(), retrieval, 5) : null;
+        var found = new ArrayList<Evidence>(search.evidenceAt(user.ref(), gathered.passages()));
         if (people != null) {
             found.addAll(search.evidenceAt(user.ref(), evidenceOf(people.experts())));
         } else {
@@ -183,7 +208,7 @@ public class AnswerService {
             evidence.forEach(e -> flagged.addAll(InjectionGuard.flagged(e.text())));
             var draft = new DraftFilter(flagged, listener::delta);
             Future<String> generation = models.submit(() -> {
-                var grounding = PromptBuilder.build(user.tenantSlug(), q, earlier, sources, notes(people, byId));
+                var grounding = PromptBuilder.build(user.tenantSlug(), asked, earlier, sources, notes(people, byId, gathered.notes()));
                 String generated = provider.stream(grounding, draft::accept);
                 draft.finish();
                 return generated;
@@ -358,7 +383,15 @@ public class AnswerService {
     }
 
     /** The ranked people, for the model to describe; each line points at the sources that back it. */
-    private static String notes(ExpertFinder.Result people, Map<String, Evidence> byId) {
+    private static String notes(ExpertFinder.Result people, Map<String, Evidence> byId, String gathered) {
+        String ranked = peopleNotes(people, byId);
+        if (gathered == null || gathered.isBlank()) {
+            return ranked;
+        }
+        return ranked == null ? gathered : gathered + "\n" + ranked;
+    }
+
+    private static String peopleNotes(ExpertFinder.Result people, Map<String, Evidence> byId) {
         if (people == null) {
             return null;
         }

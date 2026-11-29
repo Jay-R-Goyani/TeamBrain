@@ -1,8 +1,8 @@
-# Knowledge graph and Expert Finder (M5)
+# Knowledge graph and Expert Finder (M6)
 
 TeamBrain turns the company's documents into a graph of who works on what, what each project
-uses and who decided what. On top of it sits an Expert Finder that recommends people, and it also
-feeds chat answers. **Every relationship has evidence, and nothing is shown to someone who can't
+uses, who decided what and who resolved which incident. On top of it sits an Expert Finder that
+recommends people; it feeds chat answers and the [agents' tools](agents.md). **Every relationship has evidence, and nothing is shown to someone who can't
 read that evidence.** Storage decision: [ADR 0006](../adr/0006-knowledge-graph-storage.md).
 
 ```mermaid
@@ -31,6 +31,7 @@ flowchart LR
 | `TECHNOLOGY` | a curated vocabulary with aliases (`k8s` = Kubernetes, `postgres` = PostgreSQL) | Kafka |
 | `TOPIC` | a curated vocabulary | Consumer lag, Authentication, Incident response |
 | `DECISION` | "Decision" sections and "Decision:" lines | Adopt Kafka for asynchronous event processing… |
+| `INCIDENT` | `incident` metadata (one label shared by an RCA, its ticket and its thread), or an RCA / incident ticket by title (not a chat) | Checkout API outage |
 
 Relationships form a closed set. Each allows only its own kinds of entity, and this is checked in
 code (`Relation.check`):
@@ -44,9 +45,12 @@ code (`Relation.check`):
 | `WORKED_WITH` | person → technology, topic | a direct role in a document about it |
 | `DISCUSSED` | person → technology, topic | said it themselves in a thread |
 | `MADE` | person → decision | named in or as the decision's makers |
+| `RESOLVED` | person → incident | incident lead or owner, the incident ticket's assignee, "Fix implemented by <Name>" |
+| `WORKED_ON` / `MENTIONED` | person → incident | author or reporter of its documents, spoke in its thread / only named |
 | `USES` / `INVOLVES` | project, service → technology / topic | described in its (non-chat) documents |
+| `INVOLVES` | incident → technology, topic | what the incident's documents are about |
 | `OWNED_BY` | project, service → team | "Owned by <Team>", "Team: <Team>" under Owners |
-| `AFFECTS` | decision → project, service | the decision's document is about it |
+| `AFFECTS` | decision, incident → project, service | the decision's or incident's document is about it |
 
 "Related projects" isn't stored. It's computed on request from shared technologies, people, teams
 and topics.
@@ -88,12 +92,16 @@ extractor version. The kinds, strongest first:
    Documents that declare their project go first, so the project names they introduce are known
    when other documents mention them.
 2. `GraphProcessing` (a background worker every 5 s, `teambrain.graph.worker-enabled`) extracts the
-   document's facts from its indexed passages and replaces its old evidence in one transaction.
+   facts with the rules extractor (version `rules-v2`; a version change reprocesses everything) from the
+   document's indexed passages and replaces its old evidence in one transaction.
    This is idempotent: reprocessing changes nothing.
 3. Deleted documents lose their evidence. Edges and non-directory entities left without evidence
    are removed (garbage collection per batch).
 4. Failures retry with exponential backoff (30 s base) and are parked as `failed` after 5
-   attempts. Admins see them and can reprocess the workspace.
+   attempts. Admins see them and can **reprocess** the workspace: a rebuild from the documents.
+   Document evidence, relationships and the entities they supported are dropped and re-extracted
+   (people and teams keep their ids; other entities get new ids and their names from the current
+   extractor), and the graph is complete again within seconds on the demo data.
 5. People and teams are refreshed from the directory every 10 minutes.
 
 Metrics: `teambrain.graph.documents{outcome}`, `teambrain.graph.duration`, `teambrain.graph.experts`.
@@ -183,6 +191,7 @@ Checkout API, not on everyone who touched payments.
 | GET | `/api/v1/graph/entities?q=&type=&limit=` (limit ≤ 25) | `[{id,type,name,detail}]` |
 | GET | `/api/v1/graph/entities/{id}` | `{id,type,name,detail,relationships[{type,direction,other,strength,evidenceCount,evidence[…]}]}`, 404 if not visible |
 | GET | `/api/v1/graph/entities/{id}/related` | `[{entity, reasons[], score}]` |
+| GET | `/api/v1/graph/entities/{id}/graph?depth=1|2&maxNodes=5..60` | `{center, nodes[{id,type,name,detail,depth}], edges[{source,type,target,strength,evidenceCount}], truncated}`: the neighbourhood, nearest and strongest first, mentions left out; 404 if not visible |
 | GET | `/api/v1/workspace/graph` (workspace admin) | entities by type, relationships, evidence, documents `{processed, pending, failed}`, last run, extractor version, unresolved mentions, recent failures |
 | POST | `/api/v1/workspace/graph/reprocess` (workspace admin) | 202 `{queued}` |
 
@@ -192,6 +201,14 @@ Answers (`POST /api/v1/answers`, the SSE `answer` event, stored messages) gain `
 
 The API is rate-limited per user (120/min), validates its inputs, and returns problem-detail
 errors.
+
+### Exploring
+
+The entity page's **Connections** map calls the neighbourhood endpoint: one hop by default, two on
+request, at most 60 nodes, strongest relationships kept when the cap cuts. Every edge shown has
+evidence the user can read; a node appears only through such an edge (or from the directory).
+Dashed edges mean limited evidence. `/graph` is the search-first entry: type a name, filter by kind,
+open an entity, expand. The whole graph is never drawn.
 
 ## Measured (Kayzen dataset, this laptop)
 
@@ -209,7 +226,7 @@ PostgreSQL 17:
 ## Limits and future work
 
 - **Rules, not a model.** Extraction finds what follows the conventions: metadata, Owners and
-  Decision sections, speaker lines, the vocabulary. Free-form prose ("Rahul led the load test")
+  Decision sections, "Fix implemented by" lines, speaker lines, the vocabulary. Free-form prose ("Rahul led the load test")
   isn't understood. An LLM extractor with a fixed JSON schema could add facts as a separate
   `extractor_version` with lower weights, keeping the evidence rules. It isn't implemented.
 - **The vocabulary is curated.** Technologies outside it aren't recognized until added.

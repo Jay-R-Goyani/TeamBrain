@@ -1,4 +1,4 @@
-"""The engineering story (M5): the conventions the extractor relies on, and m5_truth."""
+"""The engineering story (M5/M6): the conventions the extractor relies on, and graph_truth."""
 
 import re
 
@@ -19,7 +19,7 @@ def ds(request) -> dataset.Dataset:
 
 
 def story(ds):
-    ids = {i for ids in ds.m5_truth["objects"].values() for i in ids}
+    ids = {i for ids in ds.graph_truth["objects"].values() for i in ids}
     return [o for o in ds.objects if o.id in ids]
 
 
@@ -36,18 +36,18 @@ def readers(ds, obj) -> set[str]:
 
 def test_story_is_curated_and_every_project_item_names_its_project(ds):
     objects = story(ds)
-    assert len(objects) == 26
-    projects = set(ds.m5_truth["projects"])
+    assert len(objects) == 41
+    projects = set(ds.graph_truth["projects"])
     for o in objects:
         assert o.metadata["curated"] is True
-        if o.title not in ("Auth Service — overview",):
+        if o.title not in ("Auth Service — overview",) and not o.title.startswith("Confidential:"):
             assert o.metadata["project"] in projects, o.title
 
 
 def test_tickets_follow_the_contract(ds):
     emails = {p.email for p in ds.people}
     tickets = [o for o in story(ds) if o.collection == "tickets"]
-    assert len(tickets) == 10
+    assert len(tickets) == 15
     for t in tickets:
         key = t.metadata["key"]
         assert re.fullmatch(r"[A-Z]+-\d+", key) and t.title.startswith(f"{key}: ")
@@ -80,11 +80,15 @@ def test_everyone_named_on_an_object_can_read_it(ds):
                 by_name[n] for n in re.findall(r"^- [^:\n]+: (.+)$", o.body.split("## Owners", 1)[1], re.M)
             }
         named |= {by_name[n] for n in re.findall(r"^\*\*(.+?)\*\*:", o.body, re.M)}
+        if o.title.startswith("Confidential:"):
+            # the HR-only hiring plan names people who must not be able to read it: that's the test case
+            assert not (named - {o.author}) <= readers(ds, o), o.title
+            continue
         assert named <= readers(ds, o), o.title
 
 
 def test_the_kafka_expert_has_strong_evidence_and_the_thanked_person_none(ds):
-    truth = ds.m5_truth
+    truth = ds.graph_truth
     expert, second = truth["experts"]["Kafka"]["strong"][0], truth["experts"]["Kafka"]["good"][0]
     thanked = truth["experts"]["Kafka"]["not_experts"][0]
     objects = story(ds)
@@ -103,18 +107,18 @@ def test_the_kafka_expert_has_strong_evidence_and_the_thanked_person_none(ds):
 def test_kubernetes_is_only_mentioned_once_in_passing(ds):
     mentions = [o for o in story(ds) if "Kubernetes" in o.body]
     assert len(mentions) == 1 and mentions[0].collection == "chats"
-    assert ds.m5_truth["experts"]["Kubernetes"]["strong"] == []
+    assert ds.graph_truth["experts"]["Kubernetes"]["strong"] == []
 
 
 def test_technologies_named_for_each_project_appear_in_its_pages(ds):
-    for project, facts in ds.m5_truth["projects"].items():
+    for project, facts in ds.graph_truth["projects"].items():
         text = " ".join(o.body for o in story(ds) if o.metadata.get("project") == project)
         for tech in facts["technologies"]:
             assert tech in TECHNOLOGIES and tech in text, (project, tech)
 
 
 def test_outdated_design_note_and_the_decision_that_replaced_it(ds):
-    conflict = ds.m5_truth["conflicts"][0]
+    conflict = ds.graph_truth["conflicts"][0]
     old = next(o for o in ds.objects if o.id == conflict["outdated"]["document"])
     new = next(o for o in ds.objects if o.id == conflict["current"]["document"])
     assert "RabbitMQ" in old.body and old.updated_at < new.updated_at
@@ -122,19 +126,19 @@ def test_outdated_design_note_and_the_decision_that_replaced_it(ds):
 
 
 def test_the_ambiguous_mention_is_a_bare_first_name(ds):
-    amb = ds.m5_truth["ambiguous_mentions"][0]
+    amb = ds.graph_truth["ambiguous_mentions"][0]
     thread = next(o for o in ds.objects if o.id == amb["document"])
     assert re.search(rf"\b{amb['mention']} said\b", thread.body)
     assert all(p.first_name == amb["mention"] for p in ds.people if p.email in amb["candidates"])
 
 
 def test_kayzen_has_a_genuinely_ambiguous_first_name():
-    amb = dataset.build(dataset.Config()).m5_truth["ambiguous_mentions"][0]
+    amb = dataset.build(dataset.Config()).graph_truth["ambiguous_mentions"][0]
     assert len(amb["candidates"]) >= 2
 
 
 def test_project_nimbus_is_leadership_only(ds):
-    restricted = ds.m5_truth["restricted"]
+    restricted = ds.graph_truth["restricted"]
     nimbus = [o for o in ds.objects if o.metadata.get("project") == NIMBUS]
     assert sorted(o.id for o in nimbus) == restricted["objects"]
     for o in nimbus:
@@ -154,7 +158,7 @@ def test_story_text_uses_the_company_name(ds):
 
 def test_adding_the_story_changed_nothing_generated_before_it():
     ds = dataset.build(dataset.Config())
-    first_story_id = min(i for ids in ds.m5_truth["objects"].values() for i in ids)
+    first_story_id = min(i for ids in ds.graph_truth["objects"].values() for i in ids)
     assert first_story_id not in {"doc-00001", "tkt-00001", "chat-00001"}
     assert [o.id for o in ds.objects if not o.metadata.get("curated")][:2] == ["doc-00001", "doc-00002"]
 

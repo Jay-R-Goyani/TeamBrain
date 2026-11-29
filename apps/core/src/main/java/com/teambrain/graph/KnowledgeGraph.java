@@ -11,6 +11,7 @@ import com.teambrain.permissions.UserRef;
 import com.teambrain.search.SearchService.PassageAddress;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -228,7 +229,7 @@ public class KnowledgeGraph {
             }
         }
         var about = EnumSet.of(Relation.USES, Relation.OWNED_BY, Relation.INVOLVES, Relation.OWNS, Relation.WORKED_ON,
-                Relation.AFFECTS);
+                Relation.AFFECTS, Relation.RESOLVED);
         var edges = new ArrayList<Edge>(graph.from(tenant, focus, about, EDGE_ROWS));
         edges.addAll(graph.into(tenant, focus, about, EDGE_ROWS));
         edges.sort(Comparator.comparingDouble(e -> -e.evidence().getFirst().weight()));
@@ -277,6 +278,97 @@ public class KnowledgeGraph {
                         && EnumSet.of(EntityType.PROJECT, EntityType.SERVICE).contains(things.get(w.getKey()).type()))
                 .sorted(Map.Entry.<UUID, Double>comparingByValue().reversed())
                 .limit(4).map(Map.Entry::getKey).toList();
+    }
+
+    public record GraphNode(UUID id, EntityType type, String name, String detail, int depth) {
+    }
+
+    public record GraphEdge(UUID source, Relation type, UUID target, Strength strength, int evidenceCount) {
+    }
+
+    /** A bounded neighbourhood of one entity; {@code truncated} says the node cap cut it short. */
+    public record Neighborhood(GraphNode center, List<GraphNode> nodes, List<GraphEdge> edges, boolean truncated) {
+    }
+
+    private static final int MAX_DEPTH = 2;
+    private static final int MAX_NODES = 60;
+
+    /**
+     * The entity and what connects to it, up to {@code depth} hops (at most {@value #MAX_DEPTH}) and
+     * {@code maxNodes} nodes (at most {@value #MAX_NODES}), nearest first. Every edge shown has evidence
+     * this user can read; mentions are left out (they're not relationships). Empty when the centre
+     * isn't visible.
+     */
+    public Optional<Neighborhood> explore(UserRef user, UUID id, int depth, int maxNodes) {
+        var entity = graph.find(user.tenantId(), id);
+        if (entity.isEmpty()) {
+            return Optional.empty();
+        }
+        int hops = Math.max(1, Math.min(depth, MAX_DEPTH));
+        int cap = Math.max(5, Math.min(maxNodes, MAX_NODES));
+        var vis = visibility(user);
+        var relations = EnumSet.complementOf(EnumSet.of(Relation.MENTIONED));
+        var nodes = new LinkedHashMap<UUID, GraphNode>();
+        var edges = new LinkedHashMap<UUID, GraphEdge>();
+        var seen = new HashSet<UUID>();
+        var frontier = List.of(id);
+        boolean truncated = false;
+        for (int hop = 1; hop <= hops && !frontier.isEmpty() && !truncated; hop++) {
+            seen.addAll(frontier);
+            var found = new ArrayList<Edge>(graph.from(user.tenantId(), frontier, relations, EDGE_ROWS));
+            found.addAll(graph.into(user.tenantId(), frontier, relations, EDGE_ROWS));
+            vis.check(Visibility.documents(found));
+            var others = new LinkedHashSet<UUID>();
+            found.forEach(e -> {
+                others.add(e.sourceId());
+                others.add(e.targetId());
+            });
+            var entities = graph.find(user.tenantId(), others);
+            var next = new ArrayList<UUID>();
+            // strongest relationships first, so the cap keeps the ones that matter
+            found.sort(Comparator.comparingDouble(e -> -e.evidence().stream().mapToDouble(GraphRepository.Evidence::weight).sum()));
+            for (var e : found) {
+                if (edges.containsKey(e.id())) {
+                    continue;
+                }
+                var evidence = e.evidence().stream().filter(v -> vis.visible(v.documentId(), v.kind())).toList();
+                var source = entities.get(e.sourceId());
+                var target = entities.get(e.targetId());
+                if (evidence.isEmpty() || source == null || target == null || !shown(vis, source) || !shown(vis, target)) {
+                    continue;
+                }
+                UUID other = seen.contains(e.sourceId()) ? e.targetId() : e.sourceId();
+                if (!nodes.containsKey(other) && !other.equals(id)) {
+                    if (nodes.size() + 1 >= cap) {
+                        truncated = true;
+                        break;
+                    }
+                    nodes.put(other, node(entities.get(other), hop));
+                    next.add(other);
+                }
+                edges.put(e.id(), new GraphEdge(e.sourceId(), e.relation(), e.targetId(), Strength.of(evidence, props),
+                        (int) evidence.stream().map(GraphRepository.Evidence::documentId).distinct().count()));
+            }
+            frontier = next.stream().filter(n -> !seen.contains(n)).toList();
+        }
+        var centre = entity.get();
+        boolean visible = centre.type().fromDirectory() ? shown(vis, centre) : !edges.isEmpty();
+        if (!visible) {
+            return Optional.empty();
+        }
+        return Optional.of(new Neighborhood(node(centre, 0), List.copyOf(nodes.values()), List.copyOf(edges.values()), truncated));
+    }
+
+    /** Entities of these types that this user can see and that these documents are evidence for. */
+    public List<EntityRef> entitiesIn(UserRef user, Collection<UUID> documentIds, Set<EntityType> types, int limit) {
+        var candidates = graph.subjectsOf(user.tenantId(), documentIds, types, limit * 4);
+        var vis = visibility(user);
+        var visible = visible(vis, candidates);
+        return candidates.stream().filter(e -> visible.contains(e.id())).limit(limit).map(KnowledgeGraph::ref).toList();
+    }
+
+    private static GraphNode node(Entity e, int depth) {
+        return new GraphNode(e.id(), e.type(), e.name(), detail(e), depth);
     }
 
     // ---- helpers ---------------------------------------------------------------------------

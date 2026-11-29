@@ -107,7 +107,7 @@ class GraphApiTests {
         status.hasStatusOk();
         status.bodyJson().extractingPath("$.entities.PROJECT").asNumber().satisfies(n -> assertThat(n.intValue()).isGreaterThanOrEqualTo(3));
         status.bodyJson().extractingPath("$.documents.pending").isEqualTo(0);
-        status.bodyJson().extractingPath("$.extractorVersion").isEqualTo("rules-v1");
+        status.bodyJson().extractingPath("$.extractorVersion").isEqualTo("rules-v2");
         assertThat(mvc.post().uri("/api/v1/workspace/graph/reprocess").with(admin).exchange()).hasStatus(HttpStatus.ACCEPTED);
         assertThat(processing.status(w.a.id).documents().get("pending")).isPositive();
         // employees don't get the admin view
