@@ -550,6 +550,23 @@ design in [knowledge-graph.md](architecture/knowledge-graph.md).
   47 generator tests, 12 web unit tests, 15/15 browser journeys (7 for M5), evaluation security 0.
   Measured: extraction ~627 docs/s; expert search p50 20 ms / p95 154 ms; entity detail p95 8 ms.
 
+## Answer quality pass with real Slack (2026-11-29)
+
+Tested with the user's own Slack workspace (30 channels, 251 threads) and broad scenario sets.
+
+- **Slack**: synced nothing because the app was in no channel, while showing "Connected". Now joins
+  public channels itself (`channels:join`, never re-joining after a removal) and says "Reconnect
+  needed" with the reason when it can't. Real users map to Slack accounts by verified email via
+  `kayzen/local-people.json`.
+- **Answers**: typo tolerance as a fallback ("levae polcy"), instruction words and recency intent
+  ("summarize the latest team updates"), team questions through the graph, unsupported figures
+  dropped, citation and formatting clean-ups, fewer and stronger expert cards. Two regressions found
+  by the evaluation (spelling corrections in semantic search; trailing citations dropped) were fixed
+  before release.
+- Evaluation (2 live runs): correctness 30/30, citation precision 1.0, security 0.
+- Known limit: one name used for two different things across sources (the demo "Atlas" event
+  platform vs. the Slack "Atlas search") is still blended by the model.
+
 ## M6–M8
 
 Not started.

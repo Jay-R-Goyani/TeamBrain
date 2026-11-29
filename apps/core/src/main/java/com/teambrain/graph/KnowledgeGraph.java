@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -215,6 +216,7 @@ public class KnowledgeGraph {
         for (var n : named) {
             graph.find(tenant, n.type(), n.key()).ifPresent(e -> ids.add(e.id()));
         }
+        ids.addAll(teamWork(tenant, question));
         if (ids.isEmpty()) {
             return List.of();
         }
@@ -247,6 +249,34 @@ public class KnowledgeGraph {
             }
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * "What is the platform team working on?": the projects and services the team owns, or its people
+     * own or work on, strongest evidence first.
+     */
+    private List<UUID> teamWork(UUID tenant, String question) {
+        var teams = new ArrayList<UUID>();
+        for (String key : Mentions.teams(question, graph.names(tenant, EntityType.TEAM))) {
+            graph.find(tenant, EntityType.TEAM, key).ifPresent(t -> teams.add(t.id()));
+        }
+        if (teams.isEmpty()) {
+            return List.of();
+        }
+        var people = graph.into(tenant, teams, EnumSet.of(Relation.MEMBER_OF), EDGE_ROWS).stream().map(Edge::sourceId).distinct().toList();
+        var work = new ArrayList<Edge>(graph.from(tenant, people, EnumSet.of(Relation.OWNS, Relation.WORKED_ON), EDGE_ROWS));
+        work.addAll(graph.into(tenant, teams, EnumSet.of(Relation.OWNED_BY), EDGE_ROWS));
+        var weight = new HashMap<UUID, Double>();
+        for (var e : work) {
+            UUID thing = teams.contains(e.targetId()) ? e.sourceId() : e.targetId();
+            weight.merge(thing, e.evidence().stream().mapToDouble(GraphRepository.Evidence::weight).sum(), Double::sum);
+        }
+        var things = graph.find(tenant, weight.keySet());
+        return weight.entrySet().stream()
+                .filter(w -> things.containsKey(w.getKey())
+                        && EnumSet.of(EntityType.PROJECT, EntityType.SERVICE).contains(things.get(w.getKey()).type()))
+                .sorted(Map.Entry.<UUID, Double>comparingByValue().reversed())
+                .limit(4).map(Map.Entry::getKey).toList();
     }
 
     // ---- helpers ---------------------------------------------------------------------------

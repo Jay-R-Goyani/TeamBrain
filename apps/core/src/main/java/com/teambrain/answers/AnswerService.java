@@ -9,6 +9,7 @@ import com.teambrain.answers.internal.InjectionGuard;
 import com.teambrain.answers.internal.PromptBuilder;
 import com.teambrain.graph.ExpertFinder.Expert;
 import com.teambrain.graph.ExpertFinder;
+import com.teambrain.graph.Strength;
 import com.teambrain.graph.KnowledgeGraph;
 import com.teambrain.permissions.CurrentUsers.CurrentUser;
 import com.teambrain.search.SearchService.Evidence;
@@ -201,6 +202,9 @@ public class AnswerService {
                 if (validated.droppedMarkers() > 0) {
                     meters.counter("teambrain.answers.invalid_citations").increment(validated.droppedMarkers());
                 }
+                if (validated.droppedFigures() > 0) {
+                    meters.counter("teambrain.answers.unsupported_figures").increment(validated.droppedFigures());
+                }
                 if (validated.correctedCitations() > 0) {
                     meters.counter("teambrain.answers.corrected_citations").increment(validated.correctedCitations());
                 }
@@ -231,7 +235,9 @@ public class AnswerService {
         }
         conversations.addMessage(tenantId, conversation, "user", q, null, List.of(), List.of(), List.of(), null, null,
                 askedAt);
-        List<Expert> named = people == null || status == Status.ERROR ? List.of() : people.experts();
+        // cards only for people with real evidence, and few of them: a long list of weak matches reads as noise
+        List<Expert> named = people == null || status == Status.ERROR ? List.of() : people.experts().stream()
+                .filter(x -> x.strength() != Strength.LIMITED).limit(3).toList();
         var shown = new LinkedHashSet<UUID>();
         evidence.forEach(e -> shown.add(e.documentId()));
         named.forEach(x -> x.reasons().forEach(r -> shown.add(r.documentId())));

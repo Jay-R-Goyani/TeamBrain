@@ -174,3 +174,18 @@ def test_export_writes_drive_slack_and_jira_files(tmp_path):
     assert "ATLAS-19" in issues and "@kayzen.tech" in issues
     # refuses to write into a folder that already has files
     assert main(["export", "--data", str(data), "--out", str(out)]) == 1
+
+
+def test_local_people_join_without_changing_anything_generated():
+    from kayzen_gen import dataset
+
+    base = dataset.build(dataset.Config(users=60, objects=300))
+    extra = (
+        {"name": "Asha Rao", "email": "Asha@Example.com", "team": "eng", "title": "Engineer", "admin": True},
+    )
+    ds = dataset.build(dataset.Config(users=60, objects=300, extra_people=extra))
+    assert [o.id for o in ds.objects] == [o.id for o in base.objects]
+    assert [p.email for p in ds.people[:-1]] == [p.email for p in base.people]
+    asha = ds.people[-1]
+    assert (asha.display_name, asha.email, asha.groups) == ("Asha Rao", "asha@example.com", ["eng"])
+    assert "asha@example.com" in dataset.admins(ds)

@@ -78,6 +78,9 @@ class SlackConnectorFactory implements ConnectorFactory {
     @Override
     public List<String> requiredScopes(Map<String, Object> config) {
         var scopes = new ArrayList<>(PUBLIC_SCOPES);
+        if (!Boolean.FALSE.equals(config.get("joinPublicChannels"))) {
+            scopes.add("channels:join");
+        }
         if (Boolean.TRUE.equals(config.get("includePrivateChannels"))) {
             scopes.addAll(PRIVATE_SCOPES);
         }

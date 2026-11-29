@@ -14,6 +14,7 @@ import com.teambrain.search.internal.QueryUnderstanding;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import jakarta.annotation.PreDestroy;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -108,10 +109,11 @@ public class SearchService {
         long started = System.nanoTime();
         int size = Math.max(1, Math.min(request.pageSize(), props.maxPageSize()));
         int page = Math.max(0, request.page());
-        var q = understanding.understand(request.query());
+        var asked = understanding.understand(request.query());
+        var q = asked;
         var filters = request.filters() == null ? SearchFilters.none() : request.filters();
         if (q.text().isEmpty()) {
-            return new Response(q.text(), List.of(), page, size, false, 0, mode(false), rerankerName(), 0);
+            return new Response(asked.text(), List.of(), page, size, false, 0, mode(false), rerankerName(), 0);
         }
 
         var fusion = fuse(user, q, filters);
@@ -143,7 +145,7 @@ public class SearchService {
         long took = (System.nanoTime() - started) / 1_000_000;
         sample.stop(meters.timer("teambrain.search", "mode", mode(fusion.semantic())));
         meters.summary("teambrain.search.results").record(results.size());
-        return new Response(q.text(), results, page, size, hasMore, index, mode(fusion.semantic()), rerankerName(), took);
+        return new Response(asked.text(), results, page, size, hasMore, index, mode(fusion.semantic()), rerankerName(), took);
     }
 
     /** One retrieved passage for answering: authorized (early filter and late check) and complete. */
@@ -321,6 +323,15 @@ public class SearchService {
         Future<Optional<List<ChunkHit>>> semantic = parallel.submit(() -> embeddings.embedQuery(q.text())
                 .map(v -> retrieval.semantic(user, v, embeddings.model(), filters, props.candidates())));
         var keyword = retrieval.keyword(user, q.keywordQuery(), filters, props.candidates());
+        if (keyword.size() < FEW) {
+            // almost nothing matches the words as typed: try the closest words in the company's documents
+            // ("levae polcy"). Only then, since a real word the documents don't use ("stole") would
+            // otherwise be "corrected" into a common one ("store") and drown the meaning-based matches.
+            var corrected = understanding.withSpellings(q, retrieval.spellings(user, q.terms()));
+            if (corrected != q) {
+                keyword = retrieval.keyword(user, corrected.keywordQuery(), filters, props.candidates());
+            }
+        }
         Optional<List<ChunkHit>> semanticHits;
         try {
             semanticHits = semantic.get();
@@ -348,9 +359,28 @@ public class SearchService {
             f.score += props.semanticWeight() / (props.rrfK() + ++rank);
             f.semantic = true;
         }
+        if (q.recent() && !fused.isEmpty()) {
+            boostRecent(user, fused.values());
+        }
         var list = new ArrayList<>(fused.values());
         list.sort(Comparator.comparingDouble((FusedChunk f) -> f.score).reversed());
         return new Fusion(list, semanticHits.isPresent());
+    }
+
+    private static final int FEW = 3;
+
+    // "latest updates": a match from this week outranks an equally good one from last year (up to 1.5x,
+    // halving every 30 days of age)
+    private void boostRecent(UserRef user, Collection<FusedChunk> chunks) {
+        var updated = retrieval.documents(user, chunks.stream().map(f -> f.hit.documentId()).distinct().toList());
+        Instant now = Instant.now();
+        for (var f : chunks) {
+            var info = updated.get(f.hit.documentId());
+            if (info != null && info.updatedAt() != null) {
+                double days = Math.max(0, Duration.between(info.updatedAt(), now).toDays());
+                f.score *= 1 + 0.5 * Math.pow(0.5, days / 30);
+            }
+        }
     }
 
     private List<DocCandidate> rankDocuments(UserRef user, QueryUnderstanding.Query q, List<FusedChunk> fused) {

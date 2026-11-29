@@ -84,6 +84,12 @@ class SlackConnectorTests {
         return doc(jdbc, tenant.id(), "slack", id);
     }
 
+    long liveIn(String channel) {
+        return jdbc.sql("""
+                SELECT count(*) FROM document WHERE tenant_id = ? AND source = 'slack' AND external_id LIKE ?
+                  AND deleted_at IS NULL""").params(tenant.id(), channel + "/%").query(Long.class).single();
+    }
+
     String t() {
         return tenant.slug();
     }
@@ -97,7 +103,8 @@ class SlackConnectorTests {
         var result = connectors.syncNow(connector.id());
 
         assertThat(result.status()).isEqualTo(SyncResult.Status.SUCCEEDED);
-        assertThat(live(jdbc, tenant.id(), "slack")).isEqualTo(2); // C1's two threads; G1 private, C9 not joined
+        // C1's two threads and C9's (public: joined); G1 is private and private channels are off
+        assertThat(live(jdbc, tenant.id(), "slack")).isEqualTo(3);
         // documents name only their channel; a public channel's group contains the workspace group
         assertThat(row(threadId()).get("acl")).isEqualTo("[\"s:" + t() + ":slack:C1\"]");
         String content = new String(objects.get((String) row(threadId()).get("object_key")), StandardCharsets.UTF_8);
@@ -187,12 +194,48 @@ class SlackConnectorTests {
     }
 
     @Test
+    void publicChannelsAreJoinedOnlyWhenAllowedAndNeverAgainAfterTheAppIsRemoved() {
+        connectors.delete(connector.id());
+        var invitedOnly = connectors.create(new CreateConnector(tenant.slug(), "slack", "Slack invited only",
+                Map.of("authMode", "token", "joinPublicChannels", false),
+                Map.of("botToken", "xoxb-test-token", "signingSecret", "slack-signing"), true, null));
+        connectors.syncNow(invitedOnly.id());
+        assertThat(slack.channels.get("C9").botIsMember).isFalse();
+        connectors.delete(invitedOnly.id());
+
+        connector = create(false);
+        connectors.syncNow(connector.id());
+        assertThat(slack.channels.get("C9").botIsMember).isTrue();
+        assertThat(slack.channels.get("G1").botIsMember).isTrue(); // invited; private channels are never joined
+        // removed from C9 by someone in the workspace: the next run drops it and doesn't join it again
+        slack.channels.get("C9").botIsMember = false;
+        connectors.syncNow(connector.id());
+        assertThat(slack.channels.get("C9").botIsMember).isFalse();
+        assertThat(liveIn("C9")).isZero();
+    }
+
+    @Test
+    void anAppInNoChannelThatCantJoinAsksToBeReconnectedInsteadOfSyncingNothing() {
+        slack.canJoin = false;
+        slack.channels.values().forEach(c -> c.botIsMember = false);
+        var result = connectors.syncNow(connector.id());
+        assertThat(result.status()).isEqualTo(SyncResult.Status.FAILED);
+        assertThat(result.error()).contains("channels:join");
+        assertThat(connectors.get(connector.id()).authState()).isEqualTo("reauthorization_required");
+
+        // with the scope missing but a channel it was invited to, it reads that channel
+        slack.channels.get("C1").botIsMember = true;
+        assertThat(connectors.syncNow(connector.id()).status()).isEqualTo(SyncResult.Status.SUCCEEDED);
+    }
+
+    @Test
     void channelTheBotLeftIsDropped() {
         connectors.syncNow(connector.id());
         slack.channels.get("C1").botIsMember = false;
         var result = connectors.syncNow(connector.id());
         assertThat(result.stats().deleted()).isEqualTo(2);
-        assertThat(live(jdbc, tenant.id(), "slack")).isZero();
+        assertThat(liveIn("C1")).isZero();
+        assertThat(slack.channels.get("C1").botIsMember).isFalse(); // and not joined again
     }
 
     @Test
@@ -202,7 +245,7 @@ class SlackConnectorTests {
         assertThat(connectors.syncNow(connector.id()).stats().deleted()).isZero();
         var reconcile = connectors.syncNow(connector.id(), true);
         assertThat(reconcile.stats().deleted()).isEqualTo(1);
-        assertThat(live(jdbc, tenant.id(), "slack")).isEqualTo(1);
+        assertThat(live(jdbc, tenant.id(), "slack")).isEqualTo(2); // C1's remaining thread and C9's
     }
 
     @Test

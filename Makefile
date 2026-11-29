@@ -95,7 +95,8 @@ $(KAYZEN_PY): kayzen/requirements.txt kayzen/requirements-dev.txt
 kayzen-venv: $(KAYZEN_PY) ## Create the Python venv for the Kayzen generator
 
 kayzen-generate: $(KAYZEN_PY) ## Generate the Kayzen dataset (deterministic, replaces previous output)
-	cd kayzen && .venv/bin/python -m kayzen_gen generate --seed $(KAYZEN_SEED) --out generated/kayzen-technology --overwrite
+	cd kayzen && .venv/bin/python -m kayzen_gen generate --seed $(KAYZEN_SEED) --out generated/kayzen-technology --overwrite \
+		$(if $(wildcard kayzen/local-people.json),--people local-people.json)
 
 kayzen-test: $(KAYZEN_PY) ## Lint and test the Kayzen generator
 	cd kayzen && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -q

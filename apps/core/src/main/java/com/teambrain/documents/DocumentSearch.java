@@ -12,8 +12,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -230,6 +232,55 @@ public class DocumentSearch {
     }
 
     public record Suggestion(UUID documentId, String title) {
+    }
+
+    /**
+     * The closest word in the company's documents for each query word that occurs in none of them:
+     * two swapped letters first ("levae" -> "leave", the commonest typo, which plain edit distance counts
+     * as two edits), then at most one edit for short words and two for longer ones; ties go to the more
+     * common word. Only for widening a search internally: nothing is returned to a reader as such, and
+     * whatever the corrected search finds still passes their permission checks.
+     */
+    public Map<String, String> spellings(UserRef user, Collection<String> words) {
+        var candidates = words.stream().filter(w -> w.length() >= 4 && w.length() <= 30 && w.chars().allMatch(Character::isLetter))
+                .map(w -> w.toLowerCase(Locale.ROOT)).distinct().toList();
+        if (candidates.isEmpty()) {
+            return Map.of();
+        }
+        var known = new HashSet<>(jdbc.sql("SELECT word FROM search_word WHERE tenant_id = :t AND word IN (:words)")
+                .param("t", user.tenantId()).param("words", candidates).query(String.class).list());
+        var out = new LinkedHashMap<String, String>();
+        for (String w : candidates) {
+            if (known.contains(w)) {
+                continue;
+            }
+            var swapped = new ArrayList<String>();
+            for (int i = 0; i + 1 < w.length(); i++) {
+                char[] c = w.toCharArray();
+                char x = c[i];
+                c[i] = c[i + 1];
+                c[i + 1] = x;
+                swapped.add(new String(c));
+            }
+            var swap = jdbc.sql("""
+                    SELECT word FROM search_word WHERE tenant_id = :t AND word IN (:words)
+                    ORDER BY documents DESC, word LIMIT 1""")
+                    .param("t", user.tenantId()).param("words", swapped).query(String.class).optional();
+            if (swap.isPresent()) {
+                out.put(w, swap.get());
+                continue;
+            }
+            int edits = w.length() <= 4 ? 1 : 2;
+            jdbc.sql("""
+                    SELECT word FROM search_word
+                    WHERE tenant_id = :t AND length(word) BETWEEN :min AND :max
+                      AND levenshtein_less_equal(word, :w, :edits) <= :edits
+                    ORDER BY levenshtein(word, :w), documents DESC, word LIMIT 1""")
+                    .param("t", user.tenantId()).param("min", w.length() - edits).param("max", w.length() + edits)
+                    .param("w", w).param("edits", edits)
+                    .query(String.class).optional().ifPresent(c -> out.put(w, c));
+        }
+        return out;
     }
 
     /** Readable documents whose title starts with (or contains) the prefix, for typeahead. */

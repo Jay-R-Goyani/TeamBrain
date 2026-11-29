@@ -151,6 +151,25 @@ Unauthorized chunks are never fetched, so they can't leak through snippets, coun
 prompts. Then every document on a result page passes `canRead` (the M3 late check: freshness,
 source re-verification). Denied documents are skipped and the page fills from the next candidates.
 
+### Understanding the question
+
+- **Instruction words aren't topics.** "Summarize", "tell", "explain", "list", "latest", ... are left
+  out of the keyword query (unless nothing else is left), so "Summarize the latest team updates"
+  searches for *team updates*, not for pages that happen to say "summary".
+- **Recency is an intent.** "latest", "recent", "newest", "today", "this week", "last week" boost newer
+  documents: up to 1.5x, halving every 30 days of age. It breaks near-ties; it doesn't override a much
+  better match.
+- **Typos, as a fallback.** When the words as typed find almost nothing by keyword (fewer than 3
+  passages), each word that occurs in none of the company's documents is also searched as the
+  closest one that does: two swapped letters first ("levae" -> "leave"), then up to one edit for
+  4-letter words and two for longer ones, ties to the more common word (V13 `search_word`, updated as
+  documents are indexed). Only as a fallback, because a real word the documents don't use ("stole")
+  would otherwise be "corrected" into a common one ("store"); and only for keywords, since
+  meaning-based search handles paraphrases itself. Corrections are never shown, and everything found
+  still passes the reader's permission checks, so the vocabulary can't reveal a restricted word.
+- **Teams.** A question naming "the <name> team" adds graph evidence for the projects and services
+  that team owns or its people work on (see knowledge-graph.md).
+
 ### Hybrid fusion and ranking
 
 1. Keyword and semantic retrieval run **in parallel**, 50 chunks each.
@@ -207,6 +226,21 @@ endpoint, which re-checks access. **Re-reading a conversation re-checks every ci
 any is no longer readable, that answer is hidden entirely (its text may repeat what the document
 said) and its citations aren't returned; `GET …/citations/{n}` returns 404 for it.
 
+
+### Answer checks (after generation)
+
+- Citations must be backed by their passage (word overlap), otherwise they move to a passage that
+  backs the sentence or go.
+- **Figures must be in the cited passages.** A cited sentence with a number its sources don't contain
+  ("50% of tenants" where the source says 5%) is dropped: the citation would vouch for it. Calendar
+  years and list numbering are ignored, and number words count ("two" = 2).
+- Repeated sentences, citation markers written after the full stop or on a line of their own
+  (attached to the sentence above), an uncited closing "Overall, ..." sentence, and blank gaps left
+  by removed sentences are tidied.
+- People questions show at most 3 expert cards, only with good or strong evidence.
+
+Measured on the evaluation set (2 live runs each): correctness 30/30 before and after; citation
+precision 0.919 -> 1.0; groundedness 0.834 -> 0.84-0.86; retrieval unchanged (hybrid MRR 0.983).
 ### Conversations and feedback
 
 Every query filters by tenant **and** owner: another user (or tenant) gets 404, never a 403 that

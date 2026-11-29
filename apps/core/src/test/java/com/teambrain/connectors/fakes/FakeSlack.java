@@ -41,6 +41,8 @@ public final class FakeSlack {
     public final Map<String, User> users = new LinkedHashMap<>();
     public final Map<String, Channel> channels = new LinkedHashMap<>();
     public String token = "xoxb-test-token";
+    // whether the installed app was granted channels:join
+    public boolean canJoin = true;
     public final AtomicInteger rateLimitNext = new AtomicInteger();
 
     public User user(String id, String email) {
@@ -109,6 +111,17 @@ public final class FakeSlack {
             }
             return Map.of("channel", Map.of("id", c.id, "name", c.name, "is_private", c.isPrivate,
                     "is_member", c.botIsMember, "is_im", false, "is_mpim", false));
+        }));
+        api.on("POST", "/slack/api/conversations.join", r -> call(r, () -> {
+            var c = channels.get(r.q("channel"));
+            if (!canJoin) {
+                return Map.of("ok", false, "error", "missing_scope", "needed", "channels:join");
+            }
+            if (c == null || c.isPrivate) {
+                return Map.of("ok", false, "error", c == null ? "channel_not_found" : "method_not_supported_for_channel_type");
+            }
+            c.botIsMember = true;
+            return Map.of("channel", Map.of("id", c.id, "name", c.name));
         }));
         api.on("GET", "/slack/api/conversations.members", r -> call(r, () -> {
             var c = channels.get(r.q("channel"));

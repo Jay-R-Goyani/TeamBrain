@@ -169,6 +169,9 @@ function ConnectorRow({ connector: c }: { connector: Connector }) {
           Last sync failed{c.consecutiveFailures > 1 ? ` ${c.consecutiveFailures} times in a row` : ""}: {c.lastError}
         </p>
       )}
+      {c.status === "reauthorization_required" && c.lastError && (
+        <p className="mt-3 rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">{c.lastError.replace(/^\w*Exception: /, "")}</p>
+      )}
       {failed && (
         <p role="alert" className="mt-3 text-sm text-danger">
           {failed instanceof Error ? failed.message : "That didn't work."}

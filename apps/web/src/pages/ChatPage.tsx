@@ -201,8 +201,7 @@ function pair(messages: Message[]): Turn[] {
         citations: m.citations,
         model: m.model ?? "",
         latencyMs: m.latencyMs ?? 0,
-        // people suggestions belong to the live answer; stored messages keep the text and citations
-        experts: [],
+        experts: m.experts,
       };
     }
   }

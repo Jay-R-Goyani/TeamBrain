@@ -29,6 +29,8 @@ class Config:
     users: int = 200
     objects: int = 2000
     reference_time: datetime = datetime(2026, 1, 1)
+    # real people added to the generated company, e.g. to test with your own Slack account; see local_people()
+    extra_people: tuple = ()
 
     @property
     def base_url(self) -> str:
@@ -65,7 +67,32 @@ def build(config: Config) -> Dataset:
     gen.company_knowledge()
     gen.rng = random.Random(config.seed + 2)
     m5 = engineering_knowledge(gen)
+    # added after everything generated, so they change nothing else
+    people.extend(local_people(config))
     return Dataset(config, people, gen.objects, gen, m5)
+
+
+def local_people(config: Config) -> list[Person]:
+    """Real accounts joining the demo company, from a local file: [{name, email, team, title, admin}]."""
+    teams = {t.key for t in TEAMS}
+    out = []
+    for i, p in enumerate(config.extra_people, 1):
+        if p["team"] not in teams:
+            raise ValueError(f"{p['email']}: unknown team {p['team']!r} (one of {', '.join(sorted(teams))})")
+        first, _, last = p["name"].strip().partition(" ")
+        key = f"local-{i:02d}"
+        person = Person(
+            key,
+            stable_id(config.tenant, "user", key),
+            first,
+            last,
+            p["email"].strip().lower(),
+            p["team"],
+            p.get("title", "Employee"),
+        )
+        person.groups.append(p["team"])
+        out.append(person)
+    return out
 
 
 # --- views of the dataset -------------------------------------------------------------------
@@ -74,7 +101,8 @@ def build(config: Config) -> Dataset:
 def admins(ds: Dataset) -> list[str]:
     """Who administers the workspace: the first person in operations below the CEO."""
     ops = [p for p in ds.people if p.team == "operations" and p.manager is not None]
-    return [ops[0].email] if ops else []
+    local = [p["email"].strip().lower() for p in ds.config.extra_people if p.get("admin")]
+    return ([ops[0].email] if ops else []) + local
 
 
 def users_json(ds: Dataset) -> list[dict]:

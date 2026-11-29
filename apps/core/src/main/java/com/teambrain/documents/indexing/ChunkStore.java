@@ -60,6 +60,16 @@ public class ChunkStore {
                     .param("vec", vector[0]).param("model", vector[1]).param("title", title)
                     .update();
         }
+        // the words this document adds to the company's spelling vocabulary (see DocumentSearch.spellings)
+        var text = new StringBuilder(title == null ? "" : title);
+        chunks.forEach(c -> text.append(' ').append(c.heading() == null ? "" : c.heading()).append(' ').append(c.content()));
+        jdbc.sql("""
+                INSERT INTO search_word (tenant_id, word, documents)
+                SELECT :t, w.word, 1
+                FROM (SELECT DISTINCT word FROM regexp_split_to_table(lower(:text), '[^[:alpha:]]+') AS word) w
+                WHERE length(w.word) BETWEEN 4 AND 30
+                ON CONFLICT (tenant_id, word) DO UPDATE SET documents = search_word.documents + 1""")
+                .param("t", tenantId).param("text", text.toString()).update();
         return true;
     }
 

@@ -240,6 +240,37 @@ class SearchTests {
     }
 
     @Test
+    void misspelledWordsAreAlsoSearchedAsTheClosestWordInTheCompanysDocuments() {
+        // a dropped letter, a missing one, and two swapped letters ("allowacne")
+        var r = search.search(w.a.ref("ana"), new SearchRequest("domestc travl allowacne", SearchFilters.none(), 0, 10));
+        assertThat(r.results()).extracting(Result::title).contains(TRAVEL);
+        // what the reader typed is what they see
+        assertThat(r.query()).isEqualTo("domestc travl allowacne");
+        // a correction towards a word that only an unreadable document contains finds nothing of it
+        assertThat(titles(w.a.ref("ana"), "payrol bonuss pool")).doesNotContain(PAYROLL);
+        assertThat(titles(w.a.ref("hal"), "payrol bonuss pool")).contains(PAYROLL);
+    }
+
+    @Test
+    void askingForTheLatestPutsTheNewerOfTwoEquallyGoodMatchesFirst() {
+        for (String week : List.of("w1", "w2")) {
+            w.write(w.a, "status-" + week, "Status " + week, "slack", "slack_thread", "ana",
+                    "Weekly status: the warehouse robots project is on track and the pilot continues.", w.a.all());
+        }
+        w.indexAll();
+        jdbc.sql("UPDATE document SET source_updated_at = now() - interval '60 days' WHERE tenant_id = ? AND external_id = 'status-w2'")
+                .param(w.a.id).update();
+        jdbc.sql("UPDATE document SET source_updated_at = now() - interval '1 day' WHERE tenant_id = ? AND external_id = 'status-w1'")
+                .param(w.a.id).update();
+        assertThat(titles(w.a.ref("ana"), "latest warehouse robots status").getFirst()).isEqualTo("Status w1");
+        jdbc.sql("UPDATE document SET source_updated_at = now() - interval '1 day' WHERE tenant_id = ? AND external_id = 'status-w2'")
+                .param(w.a.id).update();
+        jdbc.sql("UPDATE document SET source_updated_at = now() - interval '60 days' WHERE tenant_id = ? AND external_id = 'status-w1'")
+                .param(w.a.id).update();
+        assertThat(titles(w.a.ref("ana"), "latest warehouse robots status").getFirst()).isEqualTo("Status w2");
+    }
+
+    @Test
     void emptyAndOversizedQueriesAreHandled() {
         assertThat(find(w.a.ref("ana"), "   ")).isEmpty();
         assertThat(find(w.a.ref("ana"), "travel ".repeat(200))).isNotNull();

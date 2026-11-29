@@ -139,6 +139,7 @@ export const Message = z.object({
   model: z.string().nullable(),
   latencyMs: z.number().nullable(),
   createdAt: z.string(),
+  experts: z.array(Expert).default([]),
 });
 export type Message = z.infer<typeof Message>;
 

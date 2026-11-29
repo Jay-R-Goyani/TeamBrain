@@ -141,6 +141,16 @@ class KayzenGraphTruthTests {
     }
 
     @Test
+    void aQuestionAboutATeamBringsInWhatThatTeamWorksOn() {
+        var passages = graph.contextFor(engineer(), "What is the platform team working on?", 6);
+        var titles = jdbc.sql("SELECT title FROM document WHERE id IN (:ids)")
+                .param("ids", passages.stream().map(p -> p.documentId()).toList()).query(String.class).list();
+        assertThat(titles).anyMatch(t -> t.contains("Atlas"));
+        // "product priorities" isn't a team question
+        assertThat(graph.contextFor(engineer(), "What are our product priorities?", 6)).isEmpty();
+    }
+
+    @Test
     void projectsHaveTheirOwnersContributorsAndTechnologies() {
         truth.get("projects").properties().forEach(entry -> {
             String project = entry.getKey();

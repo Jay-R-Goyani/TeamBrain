@@ -37,6 +37,16 @@ public final class Mentions {
         return List.copyOf(out.values());
     }
 
+    /**
+     * Teams named as "<name> team" ("the platform team"), by key. Team names like Product or Platform
+     * are ordinary words otherwise, so a bare name doesn't count.
+     */
+    public static List<String> teams(String question, Map<String, String> teams) {
+        String text = " " + Keys.of(question) + " ";
+        return teams.entrySet().stream().filter(t -> text.contains(" " + Keys.of(t.getValue()) + " team "))
+                .map(Map.Entry::getKey).distinct().toList();
+    }
+
     /** "Which projects are similar to Atlas?" */
     public static boolean asksForRelated(String question) {
         String q = question.toLowerCase(Locale.ROOT);

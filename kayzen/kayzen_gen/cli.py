@@ -41,6 +41,7 @@ def cmd_generate(args) -> int:
         users=args.users,
         objects=args.objects,
         reference_time=datetime.strptime(args.reference_time, "%Y-%m-%d"),
+        extra_people=tuple(json.loads(Path(args.people).read_text())) if args.people else (),
     )
     ds = dataset.build(config)
     try:
@@ -310,6 +311,11 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--tenant", default="kayzen", help="tenant slug (default kayzen)")
     g.add_argument("--company", default="Kayzen Technology", help="company name")
     g.add_argument("--domain", default="kayzen.tech", help="email domain (default kayzen.tech)")
+    g.add_argument(
+        "--people",
+        help="JSON file of real people to add, e.g. to test with your own Slack account "
+        '([{"name", "email", "team", "title", "admin"}]; see README)',
+    )
     g.add_argument(
         "--reference-time",
         default="2026-01-01",

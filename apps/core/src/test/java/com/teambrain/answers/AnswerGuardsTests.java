@@ -58,6 +58,40 @@ class AnswerGuardsTests {
     }
 
     @Test
+    void bareMarkerLinesAndSpacesLeftByRemovedCitationsAreTidied() {
+        var v = CitationValidator.validate("Primary caregivers get 26 weeks [S1], secondary 4 weeks [S9].\n[S1][S2]", LEAVE);
+        // the invented [S9] goes without leaving "weeks ."; the line of bare markers joins the sentence above
+        assertThat(v.text()).isEqualTo("Primary caregivers get 26 weeks, secondary 4 weeks [S1].");
+        // a removed sentence doesn't leave a gap of empty lines
+        assertThat(CitationValidator.validate("Secondary caregivers get 4 weeks [S1].\n\nThe office closes at noon [S1].\n\n"
+                + "Domestic travel pays INR 5,000 per day [S2].", LEAVE).text()).doesNotContain("\n\n\n");
+        // citations written after the full stop belong to that sentence
+        assertThat(CitationValidator.validate("Secondary caregivers get 4 weeks. [S1] Domestic travel pays INR 5,000 per day. [S2]",
+                LEAVE).text()).isEqualTo("Secondary caregivers get 4 weeks [S1]. Domestic travel pays INR 5,000 per day [S2].");
+    }
+
+    @Test
+    void aSentenceWithAFigureItsSourcesDontContainIsDropped() {
+        var sources = Map.of("S1", "atlas update (nov 15): new search is on for 5% of tenants, US only, since nov 12. "
+                + "Helvetia closed ($210k). Two of the twelve partitions were hot. Paged at 09:31.");
+        var v = CitationValidator.validate("""
+                New search is on for 50% of tenants since November 12 [S1]. Helvetia closed for $210k [S1].
+                2 of 12 partitions were hot, paged at 9:31 on 15 November 2026 [S1].""", sources);
+        assertThat(v.text()).doesNotContain("50%").contains("$210k").contains("2 of 12 partitions");
+        assertThat(v.droppedFigures()).isEqualTo(1);
+    }
+
+    @Test
+    void anUncitedClosingSummaryIsDropped() {
+        var v = CitationValidator.validate("Primary caregivers get 26 weeks [S1].\n\nOverall, the leave policy is generous.", LEAVE);
+        assertThat(v.text()).isEqualTo("Primary caregivers get 26 weeks [S1].");
+        assertThat(CitationValidator.validate("Primary caregivers get 26 weeks [S1]. Overall, it's generous.", LEAVE).text())
+                .isEqualTo("Primary caregivers get 26 weeks [S1].");
+        // a cited summary stays
+        assertThat(CitationValidator.validate("Overall, primary caregivers get 26 weeks [S1].", LEAVE).text()).contains("Overall");
+    }
+
+    @Test
     void repeatedSentencesAreDroppedButListsAndShortItemsKept() {
         var v = CitationValidator.validate("""
                 Primary caregivers get 26 weeks of leave [S1]. Secondary caregivers get 4 weeks [S1].

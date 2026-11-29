@@ -56,6 +56,26 @@ What to expect, and the limits of a one-person test:
 - Free Slack workspaces show only the last 90 days of history, and the API returns the same; older
   messages won't sync.
 
+### Reading channels and seeing your own messages
+
+- **Public channels are joined automatically** (setting "Read all public channels", on by default;
+  needs the `channels:join` scope). Channels someone removes the app from are not joined again.
+  Private channels still need `/invite @<your app>`. If the app is in no channel and can't join, the
+  connection shows **Reconnect needed** with the reason instead of syncing nothing; reconnect to
+  grant the scope.
+- **Slack messages are only visible to TeamBrain users mapped to a Slack account** (by verified
+  email, or by an admin). The demo company's people have made-up `@kayzen.tech` addresses, so
+  nobody would match your real Slack accounts. Add yourselves to the demo company instead: create
+  `kayzen/local-people.json` (git-ignored) and re-seed:
+
+  ```json
+  [{"name": "Your Name", "email": "you@gmail.com", "team": "eng", "title": "Engineer", "admin": true}]
+  ```
+
+  `make seed` adds these people (with Keycloak logins, password `TEAMBRAIN_DEMO_PASSWORD`, `admin`
+  making them workspace admins) and changes nothing else about the company. The next Slack sync maps
+  your Slack accounts by verified email; sign in at http://localhost:5173 with that email.
+
 ## 3. Google Drive test data (free account)
 
 1. Use a separate Google account for testing. Create a folder **Kayzen Technology (demo)** in My Drive.

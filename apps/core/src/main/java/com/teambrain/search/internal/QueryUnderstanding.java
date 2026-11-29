@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -31,8 +32,15 @@ public final class QueryUnderstanding {
         this.synonyms = Map.copyOf(lower);
     }
 
-    public record Query(String text, String keywordQuery, List<String> terms) {
+    /** {@code recent}: the question asks for the latest ("latest updates", "this week"); newer documents rank higher. */
+    public record Query(String text, String keywordQuery, List<String> terms, boolean recent) {
     }
+
+    // what the asker wants done, not what it's about: searching for these finds pages that happen to say "summary"
+    private static final Set<String> INSTRUCTIONS = Set.of("summarize", "summarise", "summary", "tell", "explain",
+            "describe", "list", "show", "give", "please", "latest", "recent", "recently", "newest", "current", "currently");
+    private static final Pattern RECENT = Pattern.compile(
+            "(?i)\\b(latest|recent(ly)?|newest|current(ly)?|today|yesterday|this (week|month)|last (week|few days))\\b");
 
     public Query understand(String raw) {
         String text = raw == null ? "" : SPACES.matcher(raw).replaceAll(" ").strip();
@@ -51,10 +59,26 @@ public final class QueryUnderstanding {
             }
         }
         boolean syntax = text.contains("\"") || text.matches(".*(^|\\s)-\\S.*");
-        var any = new LinkedHashSet<String>(syntax ? List.of(text) : terms);
+        var topical = terms.stream().filter(t -> !INSTRUCTIONS.contains(t)).toList();
+        var any = new LinkedHashSet<String>(syntax ? List.of(text) : topical.isEmpty() ? terms : topical);
         any.addAll(expansions);
         // websearch syntax: "a or b or c"
         String keyword = String.join(" or ", any);
-        return new Query(text, keyword, List.copyOf(terms));
+        return new Query(text, keyword, List.copyOf(terms), RECENT.matcher(text).find());
+    }
+
+    /**
+     * Also searches the corrected spelling of each misspelled word, by keyword only. The question's own
+     * wording still goes to semantic search: a word that isn't in any document is often a paraphrase
+     * ("notebook" for laptop), which meaning-based search handles and a "correction" would break.
+     */
+    public Query withSpellings(Query q, Map<String, String> corrections) {
+        if (corrections.isEmpty()) {
+            return q;
+        }
+        var terms = new ArrayList<>(q.terms());
+        terms.addAll(corrections.values());
+        return new Query(q.text(), q.keywordQuery() + " or " + String.join(" or ", corrections.values()),
+                List.copyOf(terms), q.recent());
     }
 }

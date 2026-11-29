@@ -76,6 +76,10 @@ final class Integrations {
                                         "oauth"),
                                 Field.secret("clientSecret", "Slack app client secret", null, "oauth"),
                                 Field.secret("botToken", "Bot token", "xoxb-… token of an installed app.", "token"),
+                                Field.select("joinPublicChannels", "Read all public channels",
+                                        "TeamBrain joins public channels itself (anyone in the workspace can read "
+                                                + "them). Choose false to read only channels you invite the app to.",
+                                        List.of("true", "false")),
                                 Field.select("includePrivateChannels", "Include private channels the app is in",
                                         "Private channel messages stay visible only to that channel's members.",
                                         List.of("false", "true")),

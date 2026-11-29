@@ -29,6 +29,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -47,6 +49,7 @@ import tools.jackson.databind.json.JsonMapper;
 class SlackConnector implements Connector {
 
     static final String WORKSPACE = "workspace";
+    private static final Logger log = LoggerFactory.getLogger(SlackConnector.class);
     private static final Set<String> SKIPPED_SUBTYPES = Set.of("channel_join", "channel_leave", "channel_topic",
             "channel_purpose", "channel_name", "channel_archive", "channel_unarchive", "group_join", "group_leave");
 
@@ -57,6 +60,9 @@ class SlackConnector implements Connector {
     private final JsonMapper json;
     private final Clock clock;
     private final boolean includePrivate;
+    // public channels are readable by the whole workspace anyway; joining them saves inviting the app
+    // to each one. Private channels still need an invitation.
+    private final boolean joinPublic;
     private final List<String> allowlist;
     private final int historyDays;
     private final int recentHours;
@@ -81,6 +87,7 @@ class SlackConnector implements Connector {
         this.json = json;
         this.clock = clock;
         this.includePrivate = Boolean.TRUE.equals(def.config().get("includePrivateChannels"));
+        this.joinPublic = !Boolean.FALSE.equals(def.config().get("joinPublicChannels"));
         this.allowlist = (List<String>) def.config().getOrDefault("channels", List.of());
         this.historyDays = def.intOr("historyDays", 90);
         this.recentHours = def.intOr("recentHours", 24);
@@ -178,9 +185,16 @@ class SlackConnector implements Connector {
             for (JsonNode ch : page.path("channels")) {
                 String id = ch.path("id").asString();
                 boolean isPrivate = ch.path("is_private").asBoolean(false);
-                if (!ch.path("is_member").asBoolean(false) || (isPrivate && !includePrivate)
-                        || (!allowlist.isEmpty() && !allowlist.contains(id))) {
+                if ((isPrivate && !includePrivate) || (!allowlist.isEmpty() && !allowlist.contains(id))) {
                     continue;
+                }
+                if (!ch.path("is_member").asBoolean(false)) {
+                    // a channel read before and no longer joined: someone removed the app; respect that
+                    boolean removed = c.known().containsKey(id);
+                    boolean archived = ch.path("is_archived").asBoolean(false);
+                    if (isPrivate || archived || removed || !joinPublic || !join(id, ch.path("name").asString(id))) {
+                        continue;
+                    }
                 }
                 Channel old = c.known().get(id);
                 accessible.put(id, new Channel(ch.path("name").asString(id), isPrivate, old == null ? null : old.latest()));
@@ -198,6 +212,11 @@ class SlackConnector implements Connector {
             next = blankToNull(page.path("response_metadata").path("next_cursor").asString(null));
         } while (next != null);
 
+        if (accessible.isEmpty() && missingJoinScope) {
+            // otherwise every run "succeeds" with nothing to read and nobody knows why
+            throw ConnectorException.auth("TeamBrain isn't in any Slack channel and can't join public channels: "
+                    + "reconnect Slack to allow it (channels:join), or invite the app to the channels to read");
+        }
         var sweeps = new ArrayList<SweepScope>();
         for (String id : c.known().keySet()) {
             if (!accessible.containsKey(id)) {
@@ -371,8 +390,29 @@ class SlackConnector implements Connector {
         return url == null ? null : URI.create(url).getHost();
     }
 
-    private JsonNode call(String method, String query) throws ConnectorException {
-        var auth = "token".equals(def.config().get("authMode"))
+    private boolean missingJoinScope;
+
+    // false (and remembered) when the app wasn't granted channels:join; installs from before the scope was
+    // requested keep working with the channels they were invited to
+    private boolean join(String channel, String name) throws ConnectorException {
+        if (missingJoinScope) {
+            return false;
+        }
+        JsonNode r = http.postForm(api + "/conversations.join", Map.of("channel", channel), auth());
+        if (r.path("ok").asBoolean(false)) {
+            log.info("Joined #{} to read it", name);
+            return true;
+        }
+        if ("missing_scope".equals(r.path("error").asString(""))) {
+            missingJoinScope = true;
+            return false;
+        }
+        check("conversations.join", r);
+        return false;
+    }
+
+    private SourceHttp.Auth auth() {
+        return "token".equals(def.config().get("authMode"))
                 ? SourceHttp.Auth.bearer(new SourceHttp.TokenSource() {
                     @Override
                     public String token() throws ConnectorException {
@@ -395,7 +435,13 @@ class SlackConnector implements Connector {
                         credentials.invalidateAccessToken();
                     }
                 });
-        JsonNode r = http.getJson(api + "/" + method + (query.isEmpty() ? "" : "?" + query), auth);
+    }
+
+    private JsonNode call(String method, String query) throws ConnectorException {
+        return check(method, http.getJson(api + "/" + method + (query.isEmpty() ? "" : "?" + query), auth()));
+    }
+
+    private JsonNode check(String method, JsonNode r) throws ConnectorException {
         if (r.path("ok").asBoolean(false)) {
             return r;
         }
