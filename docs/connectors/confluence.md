@@ -15,8 +15,8 @@ allowed to see them; anything the account can't read leads to quarantined pages.
 
 ```json
 {
-  "tenant": "acme", "type": "confluence", "name": "Confluence",
-  "config": { "siteUrl": "https://acme.atlassian.net", "email": "sync-bot@acme.com", "spaces": ["ENG", "HR"] },
+  "tenant": "kayzen", "type": "confluence", "name": "Confluence",
+  "config": { "siteUrl": "https://kayzen.atlassian.net", "email": "sync-bot@kayzen.com", "spaces": ["ENG", "HR"] },
   "secrets": { "apiToken": "<token>", "webhookSecret": "<random string>" }
 }
 ```

@@ -89,8 +89,8 @@ public final class FakeSlack {
         api.on("POST", "/slack/api/oauth.v2.access", r -> "good-code".equals(r.q("code"))
                 ? json(Map.of("ok", true, "access_token", token, "token_type", "bot", "team", Map.of("id", "T1")))
                 : json(Map.of("ok", false, "error", "invalid_code")));
-        api.on("GET", "/slack/api/auth.test", r -> call(r, () -> Map.of("url", "https://acme-test.slack.com/",
-                "team", "Acme", "user", "teambrain", "team_id", "T1")));
+        api.on("GET", "/slack/api/auth.test", r -> call(r, () -> Map.of("url", "https://kayzen-test.slack.com/",
+                "team", "Kayzen", "user", "teambrain", "team_id", "T1")));
         api.on("GET", "/slack/api/users.list", r -> call(r, () -> Map.of("members", users.values().stream()
                 .map(u -> Map.of("id", u.id, "name", u.id, "deleted", u.deleted, "is_bot", u.bot,
                         "is_restricted", u.guest, "profile", u.email == null ? Map.of("real_name", u.id)

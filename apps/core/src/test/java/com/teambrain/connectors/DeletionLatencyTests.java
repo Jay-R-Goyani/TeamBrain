@@ -52,7 +52,7 @@ class DeletionLatencyTests {
         FakeSources.API.reset();
         var slack = new FakeSlack();
         slack.install(FakeSources.API);
-        slack.user("U1", "a@acme.test");
+        slack.user("U1", "a@kayzen.test");
         String ts = (Instant.now().getEpochSecond() - 60) + ".000100";
         slack.channel("C1", "general", false, "U1").messages.add(FakeSlack.message(ts, "U1", "to be deleted"));
         var tenant = ConnectorTestSupport.newTenant(tenants);
@@ -83,7 +83,7 @@ class DeletionLatencyTests {
         var drive = new FakeDrive();
         drive.install(FakeSources.API);
         for (int i = 0; i < 50; i++) {
-            drive.file("f" + i, "File " + i).permissions.add(FakeDrive.user("u1", "a@acme.test"));
+            drive.file("f" + i, "File " + i).permissions.add(FakeDrive.user("u1", "a@kayzen.test"));
         }
         var tenant = ConnectorTestSupport.newTenant(tenants);
         var c = connectors.create(new CreateConnector(tenant.slug(), "gdrive", "Drive",

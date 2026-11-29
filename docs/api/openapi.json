@@ -1,0 +1,2341 @@
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title": "OpenAPI definition",
+        "version": "v0"
+    },
+    "servers": [
+        {
+            "url": "http://localhost:8080",
+            "description": "Generated server url"
+        }
+    ],
+    "tags": [
+        {
+            "name": "Search",
+            "description": "Permission-aware hybrid search, suggestions, filters and document preview"
+        },
+        {
+            "name": "Answers",
+            "description": "Grounded answers with citations, conversations and feedback"
+        },
+        {
+            "name": "Knowledge graph",
+            "description": "People with evidence-backed experience, and what the graph knows about projects, services, technologies and teams. Only facts backed by documents the caller can read are returned."
+        }
+    ],
+    "paths": {
+        "/api/v1/workspace/users/{id}/status": {
+            "put": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Disable or re-enable a person's access to TeamBrain",
+                "operationId": "setStatus",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/StatusRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Member"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/graph/reprocess": {
+            "post": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Extract the whole workspace again (after an extractor change); runs in the background",
+                "operationId": "reprocessGraph",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/connectors": {
+            "get": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Connected sources with their sync and indexing state",
+                "operationId": "connectors",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/Source"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Connect a source; OAuth sources return the URL to authorize at, others start syncing",
+                "operationId": "connect",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ConnectRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Connected"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/connectors/{id}/sync": {
+            "post": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Sync a source now (runs in the background)",
+                "operationId": "sync",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/connectors/{id}/authorize": {
+            "post": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Start (or restart) the OAuth authorization of a source",
+                "operationId": "authorize",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/search/feedback": {
+            "post": {
+                "tags": [
+                    "Search"
+                ],
+                "summary": "Rate a search result (the query is stored only as a hash)",
+                "operationId": "feedback",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/SearchFeedback"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/answers": {
+            "post": {
+                "tags": [
+                    "Answers"
+                ],
+                "summary": "Ask a question; the answer cites only sources the caller may read",
+                "operationId": "ask",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Ask"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Answer"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/answers/{messageId}/feedback": {
+            "post": {
+                "tags": [
+                    "Answers"
+                ],
+                "summary": "Rate an answer (one rating per user and answer; later ones replace it)",
+                "operationId": "feedback_1",
+                "parameters": [
+                    {
+                        "name": "messageId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AnswerFeedback"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/answers/stream": {
+            "post": {
+                "tags": [
+                    "Answers"
+                ],
+                "summary": "Ask with streaming (Server-Sent Events): stage, delta ..., then answer (validated) or error",
+                "operationId": "stream",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Ask"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "text/event-stream": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SseEmitter"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/connectors/{id}": {
+            "delete": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Disconnect a source; its documents are removed from TeamBrain",
+                "operationId": "disconnect",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    }
+                }
+            },
+            "patch": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Rename a source or pause/resume its syncing",
+                "operationId": "update",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UpdateRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Source"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/conversations/{id}": {
+            "get": {
+                "tags": [
+                    "Answers"
+                ],
+                "summary": "One conversation; answers whose sources are no longer readable are hidden",
+                "operationId": "conversation",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConversationView"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "Answers"
+                ],
+                "summary": "Delete one of the caller's conversations",
+                "operationId": "delete",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    }
+                }
+            },
+            "patch": {
+                "tags": [
+                    "Answers"
+                ],
+                "summary": "Rename one of the caller's conversations",
+                "operationId": "rename",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Rename"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Conversation"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/users": {
+            "get": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "People in this workspace (synchronized from the identity provider)",
+                "operationId": "users",
+                "parameters": [
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 100,
+                            "minLength": 0
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/Member"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/overview": {
+            "get": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Workspace health: sources, indexing, people, models",
+                "operationId": "overview",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Overview"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/integrations": {
+            "get": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Sources this workspace can connect, with the settings each one needs",
+                "operationId": "integrations",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/Integration"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/groups": {
+            "get": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Groups in this workspace with their direct member count",
+                "operationId": "groups",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/GroupSummary"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/graph": {
+            "get": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Knowledge graph processing in this workspace: what was extracted, what's waiting, what failed",
+                "operationId": "graph",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GraphStatus"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/workspace/connectors/{id}/runs": {
+            "get": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Recent syncs of a source",
+                "operationId": "runs",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 20
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "additionalProperties": {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/search": {
+            "get": {
+                "tags": [
+                    "Search"
+                ],
+                "summary": "Search documents the caller may read",
+                "operationId": "search",
+                "parameters": [
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    {
+                        "name": "type",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    {
+                        "name": "updatedAfter",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "format": "date-time"
+                        }
+                    },
+                    {
+                        "name": "updatedBefore",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "format": "date-time"
+                        }
+                    },
+                    {
+                        "name": "author",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 0
+                        }
+                    },
+                    {
+                        "name": "size",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 10
+                        }
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Response"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/search/suggest": {
+            "get": {
+                "tags": [
+                    "Search"
+                ],
+                "summary": "Title suggestions for typeahead (readable documents only)",
+                "operationId": "suggest",
+                "parameters": [
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Suggestions"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/search/filters": {
+            "get": {
+                "tags": [
+                    "Search"
+                ],
+                "summary": "Filter values present in documents the caller may read",
+                "operationId": "filters",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Facets"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/ping": {
+            "get": {
+                "tags": [
+                    "ping-controller"
+                ],
+                "operationId": "ping",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Pong"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me": {
+            "get": {
+                "tags": [
+                    "Session"
+                ],
+                "summary": "The signed-in user and their workspace (403 when the token maps to no active TeamBrain user)",
+                "operationId": "me",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Me"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/graph/entities": {
+            "get": {
+                "tags": [
+                    "Knowledge graph"
+                ],
+                "summary": "Entities whose name matches, that the caller can see",
+                "operationId": "search_1",
+                "parameters": [
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "type",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 10
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/EntityRef"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/graph/entities/{id}": {
+            "get": {
+                "tags": [
+                    "Knowledge graph"
+                ],
+                "summary": "One entity with its relationships and their evidence (404 when missing or not visible)",
+                "operationId": "entity",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/EntityView"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/graph/entities/{id}/related": {
+            "get": {
+                "tags": [
+                    "Knowledge graph"
+                ],
+                "summary": "Projects and services related to this one, with the reasons",
+                "operationId": "related",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/RelatedEntity"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/experts": {
+            "get": {
+                "tags": [
+                    "Knowledge graph"
+                ],
+                "summary": "People who may help with a topic, ranked by evidence the caller can read",
+                "operationId": "experts",
+                "parameters": [
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 5
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Result"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/documents/{id}": {
+            "get": {
+                "tags": [
+                    "Search"
+                ],
+                "summary": "Preview a document: re-checks permissions on every call; 404 if not readable",
+                "operationId": "preview",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "passage",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32"
+                        }
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Preview"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/conversations": {
+            "get": {
+                "tags": [
+                    "Answers"
+                ],
+                "summary": "The caller's conversations, newest first",
+                "operationId": "conversations",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 30
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/Conversation"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/answers/{messageId}/citations/{n}": {
+            "get": {
+                "tags": [
+                    "Answers"
+                ],
+                "summary": "A citation of one of the caller's answers (404 if its source is no longer readable)",
+                "operationId": "citation",
+                "parameters": [
+                    {
+                        "name": "messageId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "n",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Citation"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "StatusRequest": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "active|disabled"
+                    }
+                },
+                "required": [
+                    "status"
+                ]
+            },
+            "Member": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "email": {
+                        "type": "string"
+                    },
+                    "displayName": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "groups": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "ConnectRequest": {
+                "type": "object",
+                "properties": {
+                    "type": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "[a-z][a-z0-9-]*"
+                    },
+                    "name": {
+                        "type": "string",
+                        "maxLength": 100,
+                        "minLength": 0
+                    },
+                    "config": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    },
+                    "secrets": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": [
+                    "type"
+                ]
+            },
+            "Connected": {
+                "type": "object",
+                "properties": {
+                    "connector": {
+                        "$ref": "#/components/schemas/Source"
+                    },
+                    "authorizeUrl": {
+                        "type": "string"
+                    }
+                }
+            },
+            "Source": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "type": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "authState": {
+                        "type": "string"
+                    },
+                    "account": {
+                        "type": "string"
+                    },
+                    "lastAttemptAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "lastSuccessAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "lastError": {
+                        "type": "string"
+                    },
+                    "consecutiveFailures": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "documents": {
+                        "$ref": "#/components/schemas/SourceDocuments"
+                    },
+                    "lastRun": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "SourceDocuments": {
+                "type": "object",
+                "properties": {
+                    "live": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "indexed": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "failed": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "SearchFeedback": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "minLength": 0
+                    },
+                    "documentId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "rating": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "helpful|not_helpful"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "pattern": "not_relevant|outdated|missing_result|other"
+                    }
+                },
+                "required": [
+                    "query",
+                    "rating"
+                ]
+            },
+            "Ask": {
+                "type": "object",
+                "properties": {
+                    "question": {
+                        "type": "string",
+                        "maxLength": 2000,
+                        "minLength": 0
+                    },
+                    "conversationId": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "required": [
+                    "question"
+                ]
+            },
+            "Answer": {
+                "type": "object",
+                "properties": {
+                    "conversationId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "messageId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "ANSWERED",
+                            "INSUFFICIENT_EVIDENCE",
+                            "ERROR"
+                        ]
+                    },
+                    "text": {
+                        "type": "string"
+                    },
+                    "citations": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Citation"
+                        }
+                    },
+                    "model": {
+                        "type": "string"
+                    },
+                    "latencyMs": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "experts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Expert"
+                        }
+                    }
+                }
+            },
+            "Citation": {
+                "type": "object",
+                "properties": {
+                    "n": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "documentId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "passage": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "url": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "string"
+                    },
+                    "section": {
+                        "type": "string"
+                    },
+                    "snippet": {
+                        "type": "string"
+                    },
+                    "docType": {
+                        "type": "string"
+                    },
+                    "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "EntityRef": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "PERSON",
+                            "TEAM",
+                            "PROJECT",
+                            "SERVICE",
+                            "TECHNOLOGY",
+                            "TOPIC",
+                            "DECISION"
+                        ]
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "detail": {
+                        "type": "string"
+                    }
+                }
+            },
+            "Expert": {
+                "type": "object",
+                "properties": {
+                    "personId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "team": {
+                        "type": "string"
+                    },
+                    "email": {
+                        "type": "string"
+                    },
+                    "strength": {
+                        "type": "string",
+                        "enum": [
+                            "strong",
+                            "good",
+                            "limited"
+                        ]
+                    },
+                    "score": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "reasons": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Reason"
+                        }
+                    },
+                    "related": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/EntityRef"
+                        }
+                    }
+                }
+            },
+            "Reason": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "directory",
+                            "owner",
+                            "assigned",
+                            "authored",
+                            "decided",
+                            "reported",
+                            "participated",
+                            "described",
+                            "mentioned"
+                        ]
+                    },
+                    "documentId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "string"
+                    },
+                    "docType": {
+                        "type": "string"
+                    },
+                    "passage": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "AnswerFeedback": {
+                "type": "object",
+                "properties": {
+                    "rating": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "helpful|not_helpful"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "pattern": "incorrect|incomplete|wrong_sources|not_relevant|outdated|other"
+                    },
+                    "comment": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "minLength": 0
+                    }
+                },
+                "required": [
+                    "rating"
+                ]
+            },
+            "SseEmitter": {
+                "type": "object",
+                "properties": {
+                    "timeout": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "UpdateRequest": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "maxLength": 100,
+                        "minLength": 1
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "Rename": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "maxLength": 120,
+                        "minLength": 0
+                    }
+                },
+                "required": [
+                    "title"
+                ]
+            },
+            "Conversation": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "DocumentCounts": {
+                "type": "object",
+                "properties": {
+                    "indexed": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "pending": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "failed": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "Models": {
+                "type": "object",
+                "properties": {
+                    "embeddings": {
+                        "type": "string"
+                    },
+                    "answers": {
+                        "type": "string"
+                    }
+                }
+            },
+            "Overview": {
+                "type": "object",
+                "properties": {
+                    "workspace": {
+                        "$ref": "#/components/schemas/WorkspaceInfo"
+                    },
+                    "users": {
+                        "$ref": "#/components/schemas/UserCounts"
+                    },
+                    "groups": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "sources": {
+                        "$ref": "#/components/schemas/SourceCounts"
+                    },
+                    "documents": {
+                        "$ref": "#/components/schemas/DocumentCounts"
+                    },
+                    "chunks": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "embeddedChunks": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "lastSuccessfulSyncAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "failedSyncsLast24h": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "models": {
+                        "$ref": "#/components/schemas/Models"
+                    }
+                }
+            },
+            "SourceCounts": {
+                "type": "object",
+                "properties": {
+                    "total": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "healthy": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "failing": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "needsAttention": {
+                        "type": "integer",
+                        "format": "int32"
+                    }
+                }
+            },
+            "UserCounts": {
+                "type": "object",
+                "properties": {
+                    "active": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "disabled": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "WorkspaceInfo": {
+                "type": "object",
+                "properties": {
+                    "slug": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "demo": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "Field": {
+                "type": "object",
+                "properties": {
+                    "key": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "type": {
+                        "type": "string"
+                    },
+                    "required": {
+                        "type": "boolean"
+                    },
+                    "secret": {
+                        "type": "boolean"
+                    },
+                    "help": {
+                        "type": "string"
+                    },
+                    "placeholder": {
+                        "type": "string"
+                    },
+                    "mode": {
+                        "type": "string"
+                    },
+                    "options": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "Integration": {
+                "type": "object",
+                "properties": {
+                    "type": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "authModes": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "fields": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Field"
+                        }
+                    },
+                    "docsUrl": {
+                        "type": "string"
+                    }
+                }
+            },
+            "GroupSummary": {
+                "type": "object",
+                "properties": {
+                    "key": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "memberCount": {
+                        "type": "integer",
+                        "format": "int32"
+                    }
+                }
+            },
+            "GraphFailure": {
+                "type": "object",
+                "properties": {
+                    "documentId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "error": {
+                        "type": "string"
+                    },
+                    "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "GraphStatus": {
+                "type": "object",
+                "properties": {
+                    "entities": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    "relationships": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "evidence": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "documents": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer",
+                            "format": "int64"
+                        }
+                    },
+                    "lastProcessedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "extractorVersion": {
+                        "type": "string"
+                    },
+                    "unresolvedMentions": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "recentFailures": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/GraphFailure"
+                        }
+                    }
+                }
+            },
+            "Response": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string"
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Result"
+                        }
+                    },
+                    "page": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "pageSize": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "hasMore": {
+                        "type": "boolean"
+                    },
+                    "nextOffset": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "mode": {
+                        "type": "string"
+                    },
+                    "reranker": {
+                        "type": "string"
+                    },
+                    "tookMs": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "Result": {
+                "type": "object",
+                "properties": {
+                    "documentId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "string"
+                    },
+                    "docType": {
+                        "type": "string"
+                    },
+                    "url": {
+                        "type": "string"
+                    },
+                    "author": {
+                        "type": "string"
+                    },
+                    "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "section": {
+                        "type": "string"
+                    },
+                    "passage": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "snippet": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Segment"
+                        }
+                    },
+                    "matchedBy": {
+                        "type": "string"
+                    },
+                    "score": {
+                        "type": "number",
+                        "format": "double"
+                    }
+                }
+            },
+            "Segment": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string"
+                    },
+                    "match": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "Suggestions": {
+                "type": "object",
+                "properties": {
+                    "suggestions": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "Facets": {
+                "type": "object",
+                "properties": {
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "docTypes": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "authors": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "Pong": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "type": "string"
+                    },
+                    "application": {
+                        "type": "string"
+                    }
+                }
+            },
+            "Me": {
+                "type": "object",
+                "properties": {
+                    "tenant": {
+                        "type": "string"
+                    },
+                    "email": {
+                        "type": "string"
+                    },
+                    "displayName": {
+                        "type": "string"
+                    },
+                    "workspaceName": {
+                        "type": "string"
+                    },
+                    "demo": {
+                        "type": "boolean"
+                    },
+                    "admin": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "EntityView": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "PERSON",
+                            "TEAM",
+                            "PROJECT",
+                            "SERVICE",
+                            "TECHNOLOGY",
+                            "TOPIC",
+                            "DECISION"
+                        ]
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "detail": {
+                        "type": "string"
+                    },
+                    "relationships": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RelationshipView"
+                        }
+                    }
+                }
+            },
+            "EvidenceView": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "directory",
+                            "owner",
+                            "assigned",
+                            "authored",
+                            "decided",
+                            "reported",
+                            "participated",
+                            "described",
+                            "mentioned"
+                        ]
+                    },
+                    "documentId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "string"
+                    },
+                    "docType": {
+                        "type": "string"
+                    },
+                    "snippet": {
+                        "type": "string"
+                    },
+                    "passage": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "RelationshipView": {
+                "type": "object",
+                "properties": {
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "MEMBER_OF",
+                            "WORKED_ON",
+                            "OWNS",
+                            "MENTIONED",
+                            "WORKED_WITH",
+                            "DISCUSSED",
+                            "MADE",
+                            "USES",
+                            "INVOLVES",
+                            "OWNED_BY",
+                            "AFFECTS"
+                        ]
+                    },
+                    "direction": {
+                        "type": "string"
+                    },
+                    "other": {
+                        "$ref": "#/components/schemas/EntityRef"
+                    },
+                    "strength": {
+                        "type": "string",
+                        "enum": [
+                            "strong",
+                            "good",
+                            "limited"
+                        ]
+                    },
+                    "evidenceCount": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "evidence": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/EvidenceView"
+                        }
+                    }
+                }
+            },
+            "RelatedEntity": {
+                "type": "object",
+                "properties": {
+                    "entity": {
+                        "$ref": "#/components/schemas/EntityRef"
+                    },
+                    "reasons": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "score": {
+                        "type": "number",
+                        "format": "double"
+                    }
+                }
+            },
+            "Preview": {
+                "type": "object",
+                "properties": {
+                    "documentId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "string"
+                    },
+                    "docType": {
+                        "type": "string"
+                    },
+                    "url": {
+                        "type": "string"
+                    },
+                    "author": {
+                        "type": "string"
+                    },
+                    "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "passages": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PreviewPassage"
+                        }
+                    },
+                    "focus": {
+                        "type": "integer",
+                        "format": "int32"
+                    }
+                }
+            },
+            "PreviewPassage": {
+                "type": "object",
+                "properties": {
+                    "passage": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "section": {
+                        "type": "string"
+                    },
+                    "text": {
+                        "type": "string"
+                    },
+                    "highlight": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Segment"
+                        }
+                    }
+                }
+            },
+            "ConversationView": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "messages": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Message"
+                        }
+                    }
+                }
+            },
+            "Message": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "role": {
+                        "type": "string"
+                    },
+                    "content": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "citations": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Citation"
+                        }
+                    },
+                    "model": {
+                        "type": "string"
+                    },
+                    "latencyMs": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "evidence": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    "experts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Expert"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -126,7 +126,7 @@ separated by prefix.
 ```json
 {
   "tenantId": "uuid", "documentId": "uuid", "connectorId": "uuid",
-  "source": "acme", "externalId": "doc-00013", "sourceVersion": 1,
+  "source": "kayzen", "externalId": "doc-00013", "sourceVersion": 1,
   "change": "CREATED | UPDATED | DELETED", "occurredAt": "2026-11-28T09:56:06.512Z"
 }
 ```
@@ -189,7 +189,7 @@ locally); no token → 401, wrong role → 403. The app still listens on 127.0.0
 | Request | Result |
 |---------|--------|
 | `POST /api/v1/admin/connectors` | Register. Body: `tenant`, `type`, `name`, `config`, `secrets`, `enabled`, `syncIntervalSeconds` (≥ 60), `reconcileIntervalSeconds` (≥ 300). `201`; `400` invalid config / credentials in config / unknown tenant or type; `409` duplicate type |
-| `GET /api/v1/admin/connectors?tenant=acme`, `GET …/{id}` | Config, `authState`, `secretNames`, `missingSecrets`, `requiredScopes`, sync status, document counts (live/deleted/quarantined) |
+| `GET /api/v1/admin/connectors?tenant=kayzen`, `GET …/{id}` | Config, `authState`, `secretNames`, `missingSecrets`, `requiredScopes`, sync status, document counts (live/deleted/quarantined) |
 | `PATCH …/{id}` | Name, config, enabled, intervals (`reset*` flags restore defaults) |
 | `PUT …/{id}/secrets` | Set/replace secrets (write-only) |
 | `POST …/{id}/test` | Connection test: `{ok, detail, info}` |
@@ -207,6 +207,13 @@ Errors are RFC 9457 problem details. One connector per type per tenant for now, 
 type is also the document `source` (two Jira sites would need a source like `jira:site-a`).
 
 ## OAuth
+
+From the web app (Admin → Connections) a workspace admin enters the OAuth client of *their* app at
+the provider (Google Cloud, Slack, Atlassian), TeamBrain stores the secret encrypted and returns the
+provider's authorization URL; the provider redirects to `/api/v1/oauth/callback`, which for a
+browser stores the tokens, starts the first sync and redirects to
+`${TEAMBRAIN_WEB_URL}/admin/connections?connected=<id>` (or `?error=…`). API clients get JSON.
+
 
 Authorization-code flow for `gdrive`, `confluence`/`jira` with `authMode: oauth`, and `slack`. The
 client secret is a connector secret; `/authorize` stores a SHA-256 of a random state (single use,
@@ -232,22 +239,22 @@ and a sync is started (or picked up by the next scheduler tick if one is running
 hints, never the source of truth: the connector re-reads the item, and reconciliation catches
 anything a webhook missed.
 
-## Acme connector (`type: acme`)
+## Kayzen connector (`type: kayzen`)
 
-Reads the dataset written by the [Acme generator](../../acme/README.md).
+Reads the dataset written by the [Kayzen generator](../../kayzen/README.md).
 
 - Config: `path` (dataset directory), `pageSize` (default 200).
 - Reads `objects/documents.jsonl`, `tickets.jsonl`, `chats.jsonl` line by line, in that order.
 - `externalId` = object id (`doc-00013`, `tkt-00001`, `chat-00001`); `version` from the file.
 - Content stored: `# {title}\n\n{body}` as Markdown. Metadata: the object's metadata plus
   `collection`, `author`, `created_at`.
-- ACL: `{"company": true}` → `t:acme:all`; `{"groups": [...]}` → `g:acme:<key>`;
-  `{"users": [...]}` → `u:acme:<email>`.
+- ACL: `{"company": true}` → `t:kayzen:all`; `{"groups": [...]}` → `g:kayzen:<key>`;
+  `{"users": [...]}` → `u:kayzen:<email>`.
 - `"deleted": true` rows become deletions.
 - Cursor `{"fingerprint": sha256 of the three files, "offset": n, "complete": bool}`. A complete
   pass over unchanged files makes the next sync a no-op without reading anything. If the files
   change, the next sync walks them again and only objects with a higher version are written.
-- Missing dataset → failed run: `Acme dataset not found at ... (run make acme-generate)`.
+- Missing dataset → failed run: `Kayzen dataset not found at ... (run make kayzen-generate)`.
 
 Measured locally: first sync 10 pages, **1,995 created + 5 tombstones**, ~9 s. Second sync:
 1 empty page, 0 changes, 0 events.
@@ -302,5 +309,5 @@ Measured locally (HEAD 3f489816f1, 27 Nov 2026): first sync 43 pages, **4,206 pa
    `Grants` when several permission sets must all hold.
 6. For deletions you can't observe incrementally, implement reconcile: walk everything and declare
    sweep scopes.
-5. Test against a local fixture (see `AcmeConnectorTests`, `HandbookConnectorTests`): first sync,
+5. Test against a local fixture (see `KayzenConnectorTests`, `HandbookConnectorTests`): first sync,
    no-op second sync, update, ACL change, delete, stale version, resume, missing source.

@@ -35,7 +35,7 @@ public final class FakeConfluence {
     public final Map<String, List<Map<String, Object>>> spacePermissions = new LinkedHashMap<>();
     public final Map<String, Page> pages = new LinkedHashMap<>();
     public final Map<String, List<String>> groups = new LinkedHashMap<>(); // id -> member accountIds
-    public String email = "bot@acme.test";
+    public String email = "bot@kayzen.test";
     public String token = "conf-token";
 
     public Page page(String id, String spaceId, String parentId, String title) {
@@ -127,7 +127,7 @@ public final class FakeConfluence {
         api.on("GET", PREFIX + "/wiki/rest/api/group/*/membersByGroupId", r -> {
             var members = groups.getOrDefault(r.wildcards().getFirst(), List.of());
             return json(Map.of("results", members.stream().map(u -> Map.of("accountId", u, "displayName", u,
-                    "email", u + "@acme.test", "accountType", "atlassian")).toList(), "size", members.size()));
+                    "email", u + "@kayzen.test", "accountType", "atlassian")).toList(), "size", members.size()));
         });
     }
 }

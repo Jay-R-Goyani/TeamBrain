@@ -1,12 +1,11 @@
 # apps
 
-Deployable applications. Only `core/` exists so far, as a foundation skeleton
-(M1-C). Each other app gets its own directory when its milestone starts.
+Deployable applications: the core API and the employee web app. Each other app gets its own directory when its milestone starts.
 
 | Directory     | Purpose                                                         | Status  |
 |---------------|-----------------------------------------------------------------|---------|
-| `core/`       | Spring Boot 4 + Spring Modulith modular monolith (Java 25). See [core/README.md](core/README.md) | Foundation (M1-C) |
-| `web/`        | End-user web app (React + TypeScript)                           | Planned |
+| `core/`       | Spring Boot 4 + Spring Modulith modular monolith (Java 25). See [core/README.md](core/README.md) | M1–M4 |
+| `web/`        | End-user web app (React 19 + TypeScript + Vite). See [docs/architecture/frontend.md](../docs/architecture/frontend.md) | M4 |
 | `admin/`      | Admin console (React + TypeScript)                              | Planned |
 | `slack-bot/`  | Slack front end; calls core as the requesting user              | Planned |
 | `mcp-server/` | MCP front end; calls core as the requesting user                | Planned |

@@ -6,7 +6,7 @@
 | Confluence Cloud | `confluence` | API token or OAuth 2.0 (3LO) | CQL every 2 min; webhooks; reconcile every 30 min | [confluence.md](confluence.md) |
 | Jira Cloud | `jira` | API token or OAuth 2.0 (3LO) | JQL every 2 min; webhooks; reconcile every 30 min | [jira.md](jira.md) |
 | Slack | `slack` | OAuth 2.0 bot install, or bot token | history every 2 min; Events API; reconcile every 6 h | [slack.md](slack.md) |
-| Acme Retail (synthetic) | `acme` | none | dataset fingerprint | [../architecture/connectors.md](../architecture/connectors.md#acme-connector-type-acme) |
+| Kayzen Technology (synthetic) | `kayzen` | none | dataset fingerprint | [../architecture/connectors.md](../architecture/connectors.md#kayzen-connector-type-kayzen) |
 | GitLab handbook | `gitlab-handbook` | none (local clone) | git diff | [../architecture/connectors.md](../architecture/connectors.md#gitlab-handbook-connector-type-gitlab-handbook) |
 
 How they work underneath: [connector framework](../architecture/connectors.md),
@@ -19,7 +19,7 @@ Everything goes through the admin API, which needs a Keycloak token with the `te
 role. Locally:
 
 ```sh
-make up && make seed            # stack + Acme users; seed also creates the admin API client
+make up && make seed            # stack + Kayzen users; seed also creates the admin API client
 make app-run                    # in another terminal
 TOKEN=$(make -s admin-token)
 API=http://127.0.0.1:8080/api/v1/admin/connectors

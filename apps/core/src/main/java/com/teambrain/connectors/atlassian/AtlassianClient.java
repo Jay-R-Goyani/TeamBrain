@@ -68,7 +68,7 @@ public final class AtlassianClient {
         // plain http only for local test doubles
         if (!(config.get("siteUrl") instanceof String s) || !(s.startsWith("https://")
                 || s.startsWith("http://localhost") || s.startsWith("http://127.0.0.1"))) {
-            throw new IllegalArgumentException("config.siteUrl is required, e.g. https://acme.atlassian.net");
+            throw new IllegalArgumentException("config.siteUrl is required, e.g. https://kayzen.atlassian.net");
         }
         Object mode = config.getOrDefault("authMode", "api_token");
         if ("api_token".equals(mode)) {

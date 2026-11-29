@@ -12,28 +12,28 @@ class PrincipalTests {
 
     @Test
     void parsesEveryKind() {
-        assertThat(Principal.parse("t:acme:all").kind()).isEqualTo(Principal.Kind.TENANT);
-        assertThat(Principal.parse("g:acme:eng-payments").kind()).isEqualTo(Principal.Kind.GROUP);
-        assertThat(Principal.parse("u:acme:priya@acme.in").kind()).isEqualTo(Principal.Kind.USER);
-        var i = Principal.parse("i:acme:jira:5b10ac8d82e05b22cc7d4ef5");
+        assertThat(Principal.parse("t:kayzen:all").kind()).isEqualTo(Principal.Kind.TENANT);
+        assertThat(Principal.parse("g:kayzen:eng-payments").kind()).isEqualTo(Principal.Kind.GROUP);
+        assertThat(Principal.parse("u:kayzen:priya@kayzen.tech").kind()).isEqualTo(Principal.Kind.USER);
+        var i = Principal.parse("i:kayzen:jira:5b10ac8d82e05b22cc7d4ef5");
         assertThat(i.kind()).isEqualTo(Principal.Kind.SOURCE_USER);
         assertThat(i.value()).isEqualTo("jira:5b10ac8d82e05b22cc7d4ef5");
-        assertThat(Principal.parse("s:acme:slack:C0123").isGroup()).isTrue();
-        assertThat(Principal.parse("i:acme:slack:U1").isGroup()).isFalse();
+        assertThat(Principal.parse("s:kayzen:slack:C0123").isGroup()).isTrue();
+        assertThat(Principal.parse("i:kayzen:slack:U1").isGroup()).isFalse();
     }
 
     @Test
     void normalizeTrimsAndLowerCasesEmailsOnly() {
-        assertThat(Principal.normalize("  u:acme:Priya.Shah@ACME.in ")).isEqualTo("u:acme:priya.shah@acme.in");
+        assertThat(Principal.normalize("  u:kayzen:Priya.Shah@KAYZEN.tech ")).isEqualTo("u:kayzen:priya.shah@kayzen.tech");
         // source ids are case-sensitive at the source (Slack, Drive): never folded
-        assertThat(Principal.normalize("s:acme:slack:C0ABc")).isEqualTo("s:acme:slack:C0ABc");
-        assertThat(Principal.normalize("s:acme:slack:C0ABc")).isNotEqualTo(Principal.normalize("s:acme:slack:c0abc"));
+        assertThat(Principal.normalize("s:kayzen:slack:C0ABc")).isEqualTo("s:kayzen:slack:C0ABc");
+        assertThat(Principal.normalize("s:kayzen:slack:C0ABc")).isNotEqualTo(Principal.normalize("s:kayzen:slack:c0abc"));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "acme", "x:acme:all", "t:acme:everyone", "t:ACME:all", "t:a:all", "g:acme:Eng",
-            "g:acme:", "u:acme:not-an-email", "u:acme:a@b:c", "i:acme:noid", "s:acme:Slack:C1", "s:acme:slack:has space",
-            "t:acme:all:extra"})
+    @ValueSource(strings = {"", "kayzen", "x:kayzen:all", "t:kayzen:everyone", "t:KAYZEN:all", "t:a:all", "g:kayzen:Eng",
+            "g:kayzen:", "u:kayzen:not-an-email", "u:kayzen:a@b:c", "i:kayzen:noid", "s:kayzen:Slack:C1", "s:kayzen:slack:has space",
+            "t:kayzen:all:extra"})
     void rejectsMalformedPrincipals(String bad) {
         assertThat(Principal.isValid(bad)).isFalse();
         assertThatThrownBy(() -> Principal.normalize(bad)).isInstanceOf(IllegalArgumentException.class);
@@ -42,10 +42,10 @@ class PrincipalTests {
     @Test
     void theTenantIsPartOfEveryPrincipal() {
         // same group / email / source id in two tenants are different principals
-        assertThat(Principal.group("acme", "eng").toString()).isNotEqualTo(Principal.group("globex", "eng").toString());
-        assertThat(Principal.user("acme", "a@x.io").belongsTo("acme")).isTrue();
-        assertThat(Principal.user("acme", "a@x.io").belongsTo("globex")).isFalse();
-        assertThat(Principal.sourceGroup("acme", "slack", "C1").toString()).isEqualTo("s:acme:slack:C1");
+        assertThat(Principal.group("kayzen", "eng").toString()).isNotEqualTo(Principal.group("globex", "eng").toString());
+        assertThat(Principal.user("kayzen", "a@x.io").belongsTo("kayzen")).isTrue();
+        assertThat(Principal.user("kayzen", "a@x.io").belongsTo("globex")).isFalse();
+        assertThat(Principal.sourceGroup("kayzen", "slack", "C1").toString()).isEqualTo("s:kayzen:slack:C1");
     }
 
     @Test
@@ -55,7 +55,7 @@ class PrincipalTests {
 
     @Test
     void aclNormalizesAndDeduplicates() {
-        var acl = new Acl(List.of("u:acme:A@x.io", "u:acme:a@x.io ", "t:acme:all"));
-        assertThat(acl.principals()).containsExactly("t:acme:all", "u:acme:a@x.io");
+        var acl = new Acl(List.of("u:kayzen:A@x.io", "u:kayzen:a@x.io ", "t:kayzen:all"));
+        assertThat(acl.principals()).containsExactly("t:kayzen:all", "u:kayzen:a@x.io");
     }
 }

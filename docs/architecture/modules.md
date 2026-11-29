@@ -1,9 +1,10 @@
 # Core Modules
 
-> **Implementation status (end of M3):** all modules exist with declared, test-enforced
-> boundaries. `platform`, `shared`, `identity`, `permissions`, `documents`, `connectors`,
-> `audit` and `admin` have code; `search`, `answers`, `people`, `agents` and `indexing` are
-> still empty. Boundary changes should be recorded as ADRs.
+> **Implementation status (end of M4):** all modules exist with declared, test-enforced
+> boundaries. Everything except `people` and `agents` has code. Boundary changes are recorded as
+> ADRs ([0005](../adr/0005-indexing-search-answers.md) for M4, [0006](../adr/0006-knowledge-graph-storage.md) for
+> the M5 knowledge graph). `documents::graph` is a named interface like `documents::indexing`: system reads for
+> graph extraction, usable by the `graph` module only.
 
 `apps/core` is a single Spring Boot application structured with
 [Spring Modulith](https://spring.io/projects/spring-modulith). Every direct
@@ -13,19 +14,20 @@ sub-package of `com.teambrain` is a module.
 
 | Module | Responsibility | May depend on | Status |
 |--------|----------------|---------------|--------|
-| `shared` | Small, dependency-free shared types (ids, time, errors). Kept deliberately thin | — (nothing) | `Clock` bean |
+| `shared` | Small shared utilities with no TeamBrain dependencies. Kept deliberately thin | — (nothing) | `Clock` bean, `ModelHttp` (model provider HTTP), `RateLimiter` (Redis) |
 | `platform` | Technical API foundation: API base path, ping endpoint, error handling, HTTP security | — (nothing) | **Implemented (M1-C, security M2)** |
 | `identity` | Map authenticated users to TeamBrain principals; resolve groups and external identities (Google, Atlassian, Slack, GitHub) | `shared` | **M1–M3:** tenants, users/groups import; source identities, memberships and mapping; recursive membership query; `AccessChange` events |
 | `permissions` | ACL model, principals, the access rules, principal cache | `identity`, `shared` | **M3:** `Principal`, `Acl`, `AccessPrincipals` (`principalsOf`, `groupsOf`), Redis cache + invalidation, `AccessPolicy` |
 | `documents` | Canonical document and chunk model, object storage, lifecycle; the only document read API | `permissions`, `shared` | **M1–M3:** version-guarded store, S3 content, `DocumentChanged` → Kafka; `DocumentAccess` (`visibleDocuments`, `canRead`) |
-| `connectors` | Source integrations: sync content and permissions, track sync state | `documents`, `permissions`, `identity`, `shared` | **M1–M2:** SPI (named interface `spi`), engine (incremental/reconcile, sweeps), OAuth, webhooks, scheduler, locks, secrets; Acme, handbook, Google Drive, Confluence, Jira, Slack |
-| `indexing` | Coordinate parsing/embedding via workers, write vector and full-text index entries | `documents`, `shared` | Declared, empty |
-| `search` | Hybrid retrieval with permission filtering, ranking, reranking | `permissions`, `documents`, `identity`, `shared`, `platform` | Declared, empty |
-| `answers` | Grounded answer generation with citations | `search`, `permissions`, `shared`, `platform` | Declared, empty |
+| `connectors` | Source integrations: sync content and permissions, track sync state | `documents`, `permissions`, `identity`, `shared` | **M1–M2:** SPI (named interface `spi`), engine (incremental/reconcile, sweeps), OAuth, webhooks, scheduler, locks, secrets; Kayzen, handbook, Google Drive, Confluence, Jira, Slack |
+| `indexing` | Extraction, chunking, embeddings; the indexing queue and workers | `documents`, `documents::indexing`, `shared` | **M4:** `IndexingService`, `Embeddings`, Tika `ContentExtractor`, `Chunker`, workers |
+| `search` | Hybrid retrieval with permission filtering, ranking, reranking | `permissions`, `documents`, `indexing`, `identity`, `shared`, `platform` | **M4:** `SearchService` (keyword + vector, RRF, reranker, late checks, snippets, preview, suggestions, facets), search API |
+| `graph` | Knowledge graph and Expert Finder: entities, relationships, evidence; extraction worker; graph and expert APIs | `documents`, `documents::graph`, `identity`, `permissions`, `search`, `shared`, `platform` | **M5:** rule-based `Extractor`, `GraphProcessing` (worker, retries, reprocess), `KnowledgeGraph` (entity search/detail, related projects, chat context), `ExpertFinder`; every read checks the evidence's documents ([knowledge-graph.md](knowledge-graph.md)) |
+| `answers` | Grounded answer generation with citations | `search`, `graph`, `permissions`, `shared`, `platform` | **M4:** `AnswerService`, model providers, prompt fences, injection guard, citation validation, conversations, feedback, answer API (incl. SSE) |
 | `people` | People and expertise search from authorized signals | `permissions`, `identity`, `documents`, `shared`, `platform` | Declared, empty |
 | `agents` | Approved action catalogue, execution as the requesting user, approval flow | `permissions`, `identity`, `shared`, `platform` | Declared, empty |
 | `audit` | Append-only record of queries, results, answers, and actions | `identity`, `permissions`, `shared` | **M3:** `AuditLog` (`audit_event`): identity links, user status, revocations, cross-tenant attempts, admin actions |
-| `admin` | Admin-facing APIs: connector config, policies, sync health | `connectors`, `connectors::spi`, `documents`, `permissions`, `audit`, `identity`, `shared`, `platform` | **M1–M3:** connector + identity + permission-debugging + audit admin API (Keycloak `teambrain-admin`), OAuth callback, webhook endpoint; `seed`/`ingest` tasks |
+| `admin` | Admin-facing APIs: connector config, policies, sync health | `connectors`, `connectors::spi`, `documents`, `permissions`, `audit`, `identity`, `indexing`, `graph`, `shared`, `platform` | **M1–M4:** connector + identity + permission-debugging + audit + indexing admin API (Keycloak `teambrain-admin`), OAuth callback, webhook endpoint; `seed`/`ingest` tasks |
 
 "Declared, empty" means the package exists with a `package-info.java` declaring the
 module and its allowed dependencies, but has no classes yet. `documents` gained

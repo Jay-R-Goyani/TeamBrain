@@ -1,0 +1,210 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { ApiError, stream } from "@/api/client";
+import { useConversation, useMe } from "@/api/hooks";
+import type { components } from "@/api/schema";
+import { Answer as AnswerSchema, type Answer, type Citation, type Message } from "@/api/schemas";
+import { useAuth } from "@/auth/context";
+import { AssistantMessage, UserMessage, type Turn } from "@/components/chat/AssistantMessage";
+import { Composer } from "@/components/chat/Composer";
+import type { SourceRef } from "@/components/people/ExpertCard";
+import { PreviewPanel } from "@/components/PreviewPanel";
+import { EmptyState, ErrorState } from "@/components/States";
+import { Sheet } from "@/components/ui/sheet";
+import { UUID_RE } from "@/lib/utils";
+
+type Ask = components["schemas"]["Ask"];
+
+// Questions about the kinds of things companies keep in their tools; they don't promise an answer
+const SUGGESTIONS = [
+  "What are our current product priorities?",
+  "What was decided about the mobile app launch?",
+  "Which Jira issues are blocking the mobile release?",
+  "What is our leave policy?",
+];
+
+export function ChatPage() {
+  const { conversationId } = useParams();
+  const location = useLocation();
+  const id = conversationId && UUID_RE.test(conversationId) ? conversationId : undefined;
+  // Every visit to the home screen is a fresh chat (location.key is new each time). A chat started
+  // there keeps its component when its URL becomes /c/<id>, so the answer on screen isn't re-mounted.
+  const key = (location.state as { started?: string } | null)?.started ?? id ?? location.key;
+  return <Conversation key={key} instance={key} conversationId={id} />;
+}
+
+function Conversation({ conversationId, instance }: { conversationId?: string; instance: string }) {
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const sub = user?.profile.sub ?? "";
+  const me = useMe(!!user);
+  const qc = useQueryClient();
+  const history = useConversation(conversationId, sub);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<SourceRef | null>(null);
+  const cite = (c: Citation) => setPreview({ documentId: c.documentId, passage: c.passage, title: c.title ?? "Source" });
+  const abort = useRef<AbortController | null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const started = useRef(false);
+  // the id of a chat created here, before the URL (and the prop) catch up
+  const created = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "end" });
+  }, [turns, history.data]);
+
+  // leaving the chat stops the answer being written (the server stops generating it too)
+  useEffect(() => () => abort.current?.abort(), []);
+
+  const ask = async (question: string) => {
+    const text = question.trim();
+    if (!text || busy) return;
+    setInput("");
+    setBusy(true);
+    const index = turns.length;
+    setTurns((t) => [...t, { question: text, draft: "", stage: "retrieving" }]);
+    const patch = (p: Partial<Turn>) => setTurns((t) => t.map((x, i) => (i === index ? { ...x, ...p } : x)));
+    abort.current = new AbortController();
+    try {
+      await stream(
+        "/api/v1/answers/stream",
+        { question: text, conversationId: conversationId ?? created.current } satisfies Ask,
+        (e) => {
+          if (e.type === "stage") patch({ stage: e.stage });
+          else if (e.type === "delta") setTurns((t) => t.map((x, i) => (i === index ? { ...x, draft: x.draft + e.text } : x)));
+          else if (e.type === "answer") {
+            const answer = AnswerSchema.parse(e.data);
+            patch({ answer, stage: undefined, draft: "" });
+            qc.invalidateQueries({ queryKey: [sub, "conversations"] });
+            if (!conversationId && !created.current) {
+              created.current = answer.conversationId;
+              navigate(`/c/${answer.conversationId}`, { replace: true, state: { started: instance } });
+            }
+          } else if (e.type === "error") patch({ error: new ApiError(e.status, e.detail), stage: undefined });
+        },
+        abort.current.signal,
+      );
+      if (abort.current.signal.aborted) patch({ stage: undefined, stopped: true });
+    } catch (e) {
+      patch({ error: e, stage: undefined });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // arriving with ?q= (from search, or a link): ask straight away
+  useEffect(() => {
+    const q = params.get("q");
+    if (q && !started.current) {
+      started.current = true;
+      setParams({}, { replace: true });
+      ask(q);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // what's stored plus what was asked here; a local turn goes once the server's copy arrives
+  const stored = conversationId && history.data ? pair(history.data.messages) : [];
+  const storedIds = new Set(stored.map((t) => t.answer?.messageId));
+  const shown = [...stored, ...turns.filter((t) => !t.answer || !storedIds.has(t.answer.messageId))];
+  const workspace = me.data?.workspaceName || "your company";
+  const loading = !!conversationId && history.isPending && turns.length === 0;
+
+  if (history.error && turns.length === 0) {
+    if (history.error instanceof ApiError && history.error.status === 404) {
+      return (
+        <EmptyState title="This chat isn't available">
+          It may have been deleted, or it belongs to someone else. <Link to="/" className="text-accent underline underline-offset-2">Start a new chat</Link>
+        </EmptyState>
+      );
+    }
+    return <ErrorState error={history.error} />;
+  }
+
+  return (
+    <>
+      {shown.length === 0 && !loading ? (
+        <div className="flex flex-1 flex-col items-center justify-center px-4 pb-[12vh]">
+          <h1 className="mb-8 text-center text-[28px] font-semibold tracking-tight">What would you like to know about {workspace}?</h1>
+          <div className="w-full max-w-3xl">
+            <Composer value={input} onChange={setInput} onSend={ask} busy={busy} placeholder={`Ask anything about ${workspace}…`} autoFocus />
+            <ul className="mt-4 flex flex-wrap justify-center gap-2" aria-label="Suggested questions">
+              {SUGGESTIONS.map((s) => (
+                <li key={s}>
+                  <button onClick={() => ask(s)} className="rounded-full border border-border px-4 py-2 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-content">
+                    {s}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-6 text-center text-xs text-muted">
+              Answers come only from {workspace}'s connected sources that you're allowed to see, with links to each source.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex-1 overflow-y-auto" aria-live="polite" aria-busy={busy}>
+            <div className="mx-auto w-full max-w-3xl space-y-8 px-4 pb-8 pt-4">
+              {loading && <p className="text-sm text-muted">Loading the conversation…</p>}
+              {shown.map((t, i) => (
+                <article key={t.answer?.messageId ?? `local-${i}`} className="space-y-6">
+                  <UserMessage text={t.question} />
+                  <AssistantMessage
+                    turn={t}
+                    onCite={cite}
+                    onOpenSource={setPreview}
+                    onRetry={() => ask(t.question)}
+                    last={i === shown.length - 1 && !busy}
+                  />
+                </article>
+              ))}
+              <div ref={bottom} />
+            </div>
+          </div>
+          <div className="mx-auto w-full max-w-3xl px-4 pb-3">
+            <Composer
+              value={input}
+              onChange={setInput}
+              onSend={ask}
+              onStop={() => abort.current?.abort()}
+              busy={busy}
+              placeholder="Ask a follow-up…"
+              autoFocus
+            />
+            <p className="mt-2 text-center text-xs text-muted">TeamBrain can be wrong. Check the sources for anything important.</p>
+          </div>
+        </>
+      )}
+
+      <Sheet open={!!preview} onOpenChange={(o) => !o && setPreview(null)} title={preview?.title ?? "Source"}>
+        {preview && <PreviewPanel documentId={preview.documentId} passage={preview.passage} />}
+      </Sheet>
+    </>
+  );
+}
+
+function pair(messages: Message[]): Turn[] {
+  const out: Turn[] = [];
+  for (const m of messages) {
+    if (m.role === "user") out.push({ question: m.content, draft: "" });
+    else if (out.length) {
+      out[out.length - 1].answer = {
+        conversationId: "",
+        messageId: m.id,
+        status: (m.status?.toUpperCase() ?? "ANSWERED") as Answer["status"],
+        text: m.content,
+        citations: m.citations,
+        model: m.model ?? "",
+        latencyMs: m.latencyMs ?? 0,
+        // people suggestions belong to the live answer; stored messages keep the text and citations
+        experts: [],
+      };
+    }
+  }
+  return out;
+}

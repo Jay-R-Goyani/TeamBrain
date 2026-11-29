@@ -34,7 +34,7 @@ class SourceIdentitiesTests {
     @BeforeEach
     void setUp() {
         tenant = tenants.upsert("si-" + UUID.randomUUID().toString().substring(0, 8), "T");
-        priya = jdbc.sql("INSERT INTO app_user (tenant_id, email, display_name) VALUES (?, 'priya@acme.in', 'Priya') RETURNING id")
+        priya = jdbc.sql("INSERT INTO app_user (tenant_id, email, display_name) VALUES (?, 'priya@kayzen.tech', 'Priya') RETURNING id")
                 .param(tenant.id()).query(UUID.class).single();
     }
 
@@ -58,14 +58,14 @@ class SourceIdentitiesTests {
 
     @Test
     void verifiedEmailMapsUnverifiedDoesNot() {
-        apply(user("U1", "Priya@acme.in", true), user("U2", "priya@acme.in", false));
+        apply(user("U1", "Priya@kayzen.tech", true), user("U2", "priya@kayzen.tech", false));
         assertThat(mappedUser("U1")).isEqualTo(priya);
         assertThat(mappedUser("U2")).isNull();
     }
 
     @Test
     void unverifiedEmailAloneNeverMaps() {
-        apply(user("U5", "priya@acme.in", false));
+        apply(user("U5", "priya@kayzen.tech", false));
         assertThat(mappedUser("U5")).isNull();
     }
 
@@ -77,17 +77,17 @@ class SourceIdentitiesTests {
 
     @Test
     void twoAccountsWithTheSameVerifiedEmailAreBothLeftForAnAdmin() {
-        apply(user("U1", "priya@acme.in", true));
+        apply(user("U1", "priya@kayzen.tech", true));
         assertThat(mappedUser("U1")).isEqualTo(priya);
-        apply(user("U2", "priya@acme.in", true));
+        apply(user("U2", "priya@kayzen.tech", true));
         assertThat(mappedUser("U1")).isNull();
         assertThat(mappedUser("U2")).isNull();
     }
 
     @Test
     void emailChangeRemovesAnAutomaticMapping() {
-        apply(user("U1", "priya@acme.in", true));
-        apply(user("U1", "someone.else@acme.in", true));
+        apply(user("U1", "priya@kayzen.tech", true));
+        apply(user("U1", "someone.else@kayzen.tech", true));
         assertThat(mappedUser("U1")).isNull();
     }
 
@@ -95,17 +95,17 @@ class SourceIdentitiesTests {
     void exactSourceIdBeatsEmail() {
         UUID other = jdbc.sql("""
                 INSERT INTO app_user (tenant_id, email, display_name, attributes)
-                VALUES (?, 'raj@acme.in', 'Raj', '{"source_ids": {"slack": "U7"}}') RETURNING id""")
+                VALUES (?, 'raj@kayzen.tech', 'Raj', '{"source_ids": {"slack": "U7"}}') RETURNING id""")
                 .param(tenant.id()).query(UUID.class).single();
-        apply(user("U7", "priya@acme.in", true));
+        apply(user("U7", "priya@kayzen.tech", true));
         assertThat(mappedUser("U7")).isEqualTo(other);
     }
 
     @Test
     void manualMappingSurvivesResyncAndCanBeUnlocked() {
-        apply(user("U1", "nobody@acme.in", true));
+        apply(user("U1", "nobody@kayzen.tech", true));
         identities.setMapping(identityId("U1"), priya);
-        apply(user("U1", "nobody@acme.in", true));
+        apply(user("U1", "nobody@kayzen.tech", true));
         assertThat(mappedUser("U1")).isEqualTo(priya);
 
         identities.unlock(identityId("U1"));
@@ -114,7 +114,7 @@ class SourceIdentitiesTests {
 
     @Test
     void manualMappingCantStealAnotherLockedMapping() {
-        apply(user("U1", "x@acme.in", true), user("U2", "y@acme.in", true));
+        apply(user("U1", "x@kayzen.tech", true), user("U2", "y@kayzen.tech", true));
         identities.setMapping(identityId("U1"), priya);
         assertThatThrownBy(() -> identities.setMapping(identityId("U2"), priya))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("unmap it first");

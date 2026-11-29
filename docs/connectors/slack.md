@@ -26,7 +26,7 @@ A Slack workspace where you can install apps.
 
 ```json
 {
-  "tenant": "acme", "type": "slack", "name": "Slack",
+  "tenant": "kayzen", "type": "slack", "name": "Slack",
   "config": { "clientId": "1234.5678", "includePrivateChannels": false },
   "secrets": { "clientSecret": "<client secret>", "signingSecret": "<signing secret>" }
 }

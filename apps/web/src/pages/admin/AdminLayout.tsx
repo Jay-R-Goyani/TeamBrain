@@ -1,0 +1,82 @@
+import { ArrowLeft, LayoutDashboard, PlugZap, Users } from "lucide-react";
+import type { ReactNode } from "react";
+import { Link, NavLink, Outlet } from "react-router";
+import { useMe } from "@/api/hooks";
+import { useAuth } from "@/auth/context";
+import { Logo } from "@/components/chat/Logo";
+import { EmptyState } from "@/components/States";
+import { DemoBadge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+
+const NAV = [
+  { to: "/admin", label: "Overview", icon: LayoutDashboard, end: true },
+  { to: "/admin/connections", label: "Connections", icon: PlugZap, end: false },
+  { to: "/admin/users", label: "Users & groups", icon: Users, end: false },
+];
+
+/** Workspace administration, kept apart from the employee chat. */
+export function AdminLayout() {
+  const { user } = useAuth();
+  const me = useMe(!!user);
+
+  if (me.data && !me.data.admin) {
+    return (
+      <EmptyState title="Workspace admins only">
+        Ask an admin of your workspace for access.{" "}
+        <Link to="/" className="text-accent underline underline-offset-2">
+          Back to TeamBrain
+        </Link>
+      </EmptyState>
+    );
+  }
+
+  return (
+    <div className="flex min-h-dvh flex-col md:flex-row">
+      <aside className="border-b border-border bg-sidebar md:w-60 md:shrink-0 md:border-b-0 md:border-r">
+        <div className="flex h-14 items-center gap-2 px-5 font-semibold">
+          <Logo className="size-6" /> TeamBrain <span className="font-normal text-muted">Admin</span>
+        </div>
+        <div className="px-5 pb-3">
+          <p className="truncate text-sm font-medium">{me.data?.workspaceName || me.data?.tenant}</p>
+          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
+            Workspace {me.data?.demo && <DemoBadge className="px-1.5 py-0 text-[10px]" />}
+          </p>
+        </div>
+        <nav aria-label="Admin" className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col">
+          {NAV.map(({ to, label, icon: Icon, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              className={({ isActive }) =>
+                cn("flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-sm hover:bg-surface-3", isActive && "bg-surface-3 font-medium")
+              }
+            >
+              <Icon className="size-4" /> {label}
+            </NavLink>
+          ))}
+          <Link to="/" className="flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-muted hover:bg-surface-3 md:mt-4">
+            <ArrowLeft className="size-4" /> Back to chat
+          </Link>
+        </nav>
+      </aside>
+      <main id="main" className="min-w-0 flex-1">
+        <div className="mx-auto max-w-5xl px-5 py-8 md:px-10">
+          <Outlet />
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export function PageTitle({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
+  return (
+    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        {description && <p className="mt-1 text-muted">{description}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}

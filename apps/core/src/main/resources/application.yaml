@@ -14,6 +14,10 @@ spring:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_HOST_PORT:15432}/${POSTGRES_DB:teambrain}
     username: ${POSTGRES_USER:teambrain}
     password: ${POSTGRES_PASSWORD:}
+    hikari:
+      # when the database is down, fail a request after 5 s instead of the default 30 s, so
+      # request threads aren't all stuck waiting and health checks answer
+      connection-timeout: 5000
   flyway:
     locations: classpath:db/migration
 
@@ -40,6 +44,12 @@ spring:
           # admin API tokens come from Keycloak (realm role teambrain-admin)
           issuer-uri: ${KEYCLOAK_ISSUER:http://localhost:${KEYCLOAK_HOST_PORT:18080}/realms/teambrain}
 
+  task:
+    scheduling:
+      # connector syncs, indexing, embedding, cache retries and purges each get a thread
+      pool:
+        size: 4
+
   modulith:
     events:
       jdbc:
@@ -51,7 +61,7 @@ spring:
 
 server:
   port: ${SERVER_PORT:8080}
-  # no auth yet, so don't listen on anything but localhost
+  # local development default; a deployment sets SERVER_ADDRESS behind its proxy
   address: ${SERVER_ADDRESS:127.0.0.1}
   error:
     include-stacktrace: never
@@ -60,6 +70,14 @@ server:
     include-exception: false
     whitelabel:
       enabled: false
+
+springdoc:
+  # the employee API contract; admin, webhook and OAuth endpoints are documented in docs/ only
+  paths-to-exclude: /api/v1/admin/**,/api/v1/webhooks/**,/api/v1/oauth/**
+  api-docs:
+    enabled: ${TEAMBRAIN_API_DOCS:true}
+  swagger-ui:
+    enabled: ${TEAMBRAIN_API_DOCS:true}
 
 management:
   health:
@@ -116,6 +134,10 @@ teambrain:
       slack-token: https://slack.com/api/oauth.v2.access
       slack-api: https://slack.com/api
       oauth-redirect-uri: ${TEAMBRAIN_OAUTH_REDIRECT_URI:http://localhost:8080/api/v1/oauth/callback}
+  auth:
+    # Keycloak clients whose user tokens may call the employee API (azp claim). Locally .env adds
+    # teambrain-dev, the password-grant client `make seed` creates for scripts and tests.
+    user-clients: ${TEAMBRAIN_USER_CLIENTS:teambrain-web}
   permissions:
     cache-enabled: ${TEAMBRAIN_PERMISSION_CACHE:true}
     cache-ttl: PT5M
@@ -126,9 +148,103 @@ teambrain:
     source-check-timeout: PT0.2S
     max-concurrent-source-checks: 32
     max-visible-results: 200
+  indexing:
+    worker-enabled: ${TEAMBRAIN_INDEXING_WORKER:true}
+    poll-interval: PT5S
+    batch-size: 20
+    max-attempts: 5
+    retry-backoff: PT30S
+    lock-timeout: PT5M
+    max-document-bytes: 25000000
+    max-text-chars: 2000000
+    extraction-timeout: PT60S
+    chunk-target-chars: 1200
+    chunk-max-chars: 2000
+    chunk-overlap-chars: 200
+    chunk-min-chars: 300
+  graph:
+    # background extraction of entities and relationships from indexed documents
+    worker-enabled: ${TEAMBRAIN_GRAPH_WORKER:${TEAMBRAIN_INDEXING_WORKER:true}}
+    poll-interval: PT5S
+    batch-size: 50
+    max-attempts: 5
+    retry-backoff: PT30S
+    directory-refresh: PT10M
+    max-results: 10
+    max-evidence-documents: 200
+    requests-per-minute: 120
+    # Expert Finder: points per piece of evidence (see docs/architecture/knowledge-graph.md)
+    weights:
+      owner: 5.0
+      assigned: 4.0
+      authored: 3.0
+      decided: 2.5
+      reported: 1.5
+      participated: 1.5
+      described: 1.0
+      mentioned: 0.0
+    document-cap: 6.0
+    half-life: P365D
+    diversity-bonus: 0.5
+    diversity-cap: 2.0
+    indirect-factor: 0.3
+    strong-score: 8.0
+    good-score: 3.5
+  embeddings:
+    # ollama (local, default) | openai (any OpenAI-compatible endpoint) | hashing (tests only) | none
+    provider: ${TEAMBRAIN_EMBEDDINGS_PROVIDER:ollama}
+    model: ${TEAMBRAIN_EMBEDDINGS_MODEL:nomic-embed-text}
+    dimensions: 768
+    base-url: ${TEAMBRAIN_EMBEDDINGS_URL:http://localhost:11434}
+    api-key: ${TEAMBRAIN_EMBEDDINGS_API_KEY:}
+    document-prefix: "search_document: "
+    query-prefix: "search_query: "
+    batch-size: 16
+    timeout: PT60S
+    max-retries: 3
+    requests-per-second: 20
+  search:
+    candidates: 50
+    rrf-k: 60
+    keyword-weight: 1.0
+    semantic-weight: 1.0
+    # nomic-embed-text cosine similarity; unrelated passages typically score below this
+    semantic-min-score: 0.5
+    # none | lexical
+    reranker: lexical
+    rerank-top: 30
+    max-page-size: 25
+    requests-per-minute: 120
+    synonyms:
+      pto: [leave, "paid time off", vacation]
+      vacation: [leave]
+      wfh: ["work from home", remote]
+      remote: ["work from home"]
+      salary: [compensation, pay]
+      onboarding: ["new joiner", induction]
+      expense: [reimbursement]
+      laptop: [device, hardware]
+  answers:
+    # ollama (local model) | openai (OpenAI-compatible endpoint) | extractive (no model, deterministic)
+    provider: ${TEAMBRAIN_LLM_PROVIDER:ollama}
+    model: ${TEAMBRAIN_LLM_MODEL:qwen3-coder:30b}
+    base-url: ${TEAMBRAIN_LLM_URL:http://localhost:11434}
+    api-key: ${TEAMBRAIN_LLM_API_KEY:}
+    timeout: PT120S
+    max-retries: 1
+    temperature: 0.0
+    max-evidence: 8
+    per-document: 2
+    context-chars: 12000
+    history-turns: 3
+    retention: P90D
+    requests-per-minute: 20
   # set by `make seed` / `make ingest`; the app runs the task and exits
   task: ${TEAMBRAIN_TASK:}
-  acme:
-    data-dir: ${ACME_DATA_DIR:../../acme/generated/acme-retail}
+  web:
+    # where the web app runs; OAuth callbacks send the admin's browser back there
+    base-url: ${TEAMBRAIN_WEB_URL:http://localhost:5173}
+  kayzen:
+    data-dir: ${KAYZEN_DATA_DIR:../../kayzen/generated/kayzen-technology}
   handbook:
     repo-path: ${HANDBOOK_REPO_PATH:../../.data/gitlab-handbook}

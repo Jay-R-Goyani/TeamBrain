@@ -77,7 +77,7 @@ the permissions releases it (a `PERMISSIONS` change).
 
 Nothing is ever made tenant-wide by default. Tenant-wide happens only for: discoverable Drive
 sharing to a domain listed in `tenantDomains` or to the public web; Jira "anyone" grants; Jira
-application roles when `applicationRoleAccess: tenant`; the synthetic Acme "company" ACL; the public
+application roles when `applicationRoleAccess: tenant`; the synthetic Kayzen "company" ACL; the public
 GitLab handbook.
 
 ## Permission changes

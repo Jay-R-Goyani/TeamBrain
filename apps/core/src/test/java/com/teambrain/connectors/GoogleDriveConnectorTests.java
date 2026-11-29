@@ -53,7 +53,7 @@ class GoogleDriveConnectorTests {
         drive.install(FakeSources.API);
         tenant = ConnectorTestSupport.newTenant(tenants);
         connector = connectors.create(new CreateConnector(tenant.slug(), "gdrive", "Drive",
-                Map.of("clientId", "client-1", "tenantDomains", List.of("acme.test"), "pageSize", 2,
+                Map.of("clientId", "client-1", "tenantDomains", List.of("kayzen.test"), "pageSize", 2,
                         "maxFileBytes", 50),
                 Map.of("clientSecret", "client-secret-value"), true, null));
     }
@@ -70,19 +70,19 @@ class GoogleDriveConnectorTests {
     void standardFiles() {
         var shared = drive.file("f-shared", "Team plan");
         shared.content = "plan text";
-        shared.permissions.addAll(List.of(user("u-alice", "alice@acme.test"), group("g-eng", "eng@acme.test")));
+        shared.permissions.addAll(List.of(user("u-alice", "alice@kayzen.test"), group("g-eng", "eng@kayzen.test")));
         var company = drive.file("f-company", "Handbook");
         company.content = "for everyone";
-        company.permissions.add(domain("acme.test", true));
+        company.permissions.add(domain("kayzen.test", true));
         var link = drive.file("f-link", "Link only");
         link.content = "secret-ish";
-        link.permissions.addAll(List.of(user("u-bob", "bob@acme.test"), anyone(false), domain("other.test", true)));
+        link.permissions.addAll(List.of(user("u-bob", "bob@kayzen.test"), anyone(false), domain("other.test", true)));
         var hidden = drive.file("f-hidden", "Can't see sharing");
         hidden.content = "x";
         hidden.permissionsForbidden = true;
         var image = drive.file("f-image", "photo.png");
         image.mimeType = "image/png";
-        image.permissions.add(user("u-alice", "alice@acme.test"));
+        image.permissions.add(user("u-alice", "alice@kayzen.test"));
     }
 
     @Test
@@ -132,7 +132,7 @@ class GoogleDriveConnectorTests {
     @Test
     void sourceIdentitiesAreStoredAndMappedByVerifiedEmail() {
         standardFiles();
-        jdbc.sql("INSERT INTO app_user (tenant_id, email, display_name) VALUES (?, 'alice@acme.test', 'Alice')")
+        jdbc.sql("INSERT INTO app_user (tenant_id, email, display_name) VALUES (?, 'alice@kayzen.test', 'Alice')")
                 .param(tenant.id()).update();
         authorize();
         connectors.syncNow(connector.id());
@@ -143,7 +143,7 @@ class GoogleDriveConnectorTests {
                 WHERE si.tenant_id = ? AND si.source = 'gdrive' AND si.source_id = 'u-alice'""")
                 .param(tenant.id()).query().singleRow();
         assertThat(alice.get("mapping_method")).isEqualTo("verified_email");
-        assertThat(alice.get("mapped")).isEqualTo("alice@acme.test");
+        assertThat(alice.get("mapped")).isEqualTo("alice@kayzen.test");
         long bobMapped = jdbc.sql("SELECT count(*) FROM source_identity WHERE tenant_id = ? AND source_id = 'u-bob' AND user_id IS NOT NULL")
                 .param(tenant.id()).query(Long.class).single();
         assertThat(bobMapped).isZero();
@@ -163,7 +163,7 @@ class GoogleDriveConnectorTests {
         var company = drive.files.get("f-company");
         company.version = 2;
         company.permissions.clear();
-        company.permissions.add(user("u-carol", "carol@acme.test"));
+        company.permissions.add(user("u-carol", "carol@kayzen.test"));
         drive.changed("f-company");
         drive.files.get("f-link").trashed = true;
         drive.files.get("f-link").version = 3;
@@ -188,7 +188,7 @@ class GoogleDriveConnectorTests {
         connectors.syncNow(connector.id());
         var hidden = drive.files.get("f-hidden");
         hidden.permissionsForbidden = false;
-        hidden.permissions.add(user("u-alice", "alice@acme.test"));
+        hidden.permissions.add(user("u-alice", "alice@kayzen.test"));
         hidden.version = 2;
         drive.changed("f-hidden");
 
@@ -237,7 +237,7 @@ class GoogleDriveConnectorTests {
     @Test
     void failedPageResumesFromSavedCursor() {
         for (int i = 0; i < 6; i++) {
-            drive.file("f" + i, "File " + i).permissions.add(user("u-alice", "alice@acme.test"));
+            drive.file("f" + i, "File " + i).permissions.add(user("u-alice", "alice@kayzen.test"));
         }
         authorize();
         // first page works; every later listing fails, past the retries
@@ -309,6 +309,6 @@ class GoogleDriveConnectorTests {
         authorize();
         var test = connectors.testConnection(connector.id());
         assertThat(test.ok()).isTrue();
-        assertThat(test.detail()).contains("svc@acme.test");
+        assertThat(test.detail()).contains("svc@kayzen.test");
     }
 }

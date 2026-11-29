@@ -167,6 +167,11 @@ public class ConnectorService {
 
     // --- OAuth ----------------------------------------------------------------------------
 
+    /** Syncs of the tenant's connectors that failed since {@code since}. */
+    public int failedRunsSince(String tenantSlug, Instant since) {
+        return tenants.findBySlug(tenantSlug).map(t -> repository.failedRunsSince(t.id(), since)).orElse(0);
+    }
+
     public String authorizationUrl(UUID id) {
         Row row = row(id);
         var spec = factory(row.definition().type()).oauth(row.definition());

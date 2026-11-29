@@ -1,0 +1,45 @@
+package com.teambrain.graph;
+
+import static com.teambrain.graph.EntityType.DECISION;
+import static com.teambrain.graph.EntityType.PERSON;
+import static com.teambrain.graph.EntityType.PROJECT;
+import static com.teambrain.graph.EntityType.SERVICE;
+import static com.teambrain.graph.EntityType.TEAM;
+import static com.teambrain.graph.EntityType.TECHNOLOGY;
+import static com.teambrain.graph.EntityType.TOPIC;
+
+import java.util.Set;
+
+/** The relationships the graph may hold, each between fixed kinds of entity. Nothing else is stored. */
+public enum Relation {
+    MEMBER_OF(Set.of(PERSON), Set.of(TEAM)),
+    WORKED_ON(Set.of(PERSON), Set.of(PROJECT, SERVICE)),
+    OWNS(Set.of(PERSON), Set.of(PROJECT, SERVICE)),
+    // a person mentioned in a project's documents: never counts as having worked on it
+    MENTIONED(Set.of(PERSON), Set.of(PROJECT, SERVICE)),
+    WORKED_WITH(Set.of(PERSON), Set.of(TECHNOLOGY, TOPIC)),
+    DISCUSSED(Set.of(PERSON), Set.of(TECHNOLOGY, TOPIC)),
+    MADE(Set.of(PERSON), Set.of(DECISION)),
+    USES(Set.of(PROJECT, SERVICE), Set.of(TECHNOLOGY)),
+    INVOLVES(Set.of(PROJECT, SERVICE), Set.of(TOPIC)),
+    OWNED_BY(Set.of(PROJECT, SERVICE), Set.of(TEAM)),
+    AFFECTS(Set.of(DECISION), Set.of(PROJECT, SERVICE));
+
+    private final Set<EntityType> from;
+    private final Set<EntityType> to;
+
+    Relation(Set<EntityType> from, Set<EntityType> to) {
+        this.from = from;
+        this.to = to;
+    }
+
+    public boolean allows(EntityType source, EntityType target) {
+        return from.contains(source) && to.contains(target);
+    }
+
+    public void check(EntityType source, EntityType target) {
+        if (!allows(source, target)) {
+            throw new IllegalArgumentException(this + " can't connect " + source + " to " + target);
+        }
+    }
+}

@@ -20,7 +20,7 @@ This permanently deletes all local TeamBrain data:
   teambrain-seaweedfs-data
   teambrain-keycloak-data
 
-Generated files (acme/generated) and the handbook clone (.data) are not touched.
+Generated files (kayzen/generated) and the handbook clone (.data) are not touched.
 
 EOF
 

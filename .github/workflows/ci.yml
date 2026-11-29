@@ -32,22 +32,33 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: acme/requirements.txt
-      # truth.json from the generator is the ground truth for AcmeTruthOracleTests
-      - name: Generate the Acme dataset
-        working-directory: acme
+          cache-dependency-path: kayzen/requirements.txt
+      # truth.json from the generator is the ground truth for KayzenTruthOracleTests
+      - name: Generate the Kayzen dataset
+        working-directory: kayzen
         run: |
           pip install -r requirements.txt
-          python -m acme_gen generate --seed 42 --out generated/acme-retail --overwrite
+          python -m kayzen_gen generate --seed 42 --out generated/kayzen-technology --overwrite
       # -Werror build plus every test: Modulith boundaries, migrations, Testcontainers integration tests
       # (Postgres/pgvector, Kafka, SeaweedFS, Redis), the Drive/Confluence/Jira/Slack connectors against
-      # local fake APIs, and the permission suites: targeted tests, the Acme truth oracle, and the jqwik
+      # local fake APIs, and the permission suites: targeted tests, the Kayzen truth oracle, and the jqwik
       # leak suite (fails the build on any leak or on fewer than 10,000 checks). Live tests (tag "live")
       # need real accounts and never run here.
       - name: Build and test
         run: ./gradlew build --no-daemon
         env:
-          TB_REQUIRE_ACME_DATA: "true"
+          TB_REQUIRE_KAYZEN_DATA: "true"
+      # deterministic models (hashing embedder, extractive answers): fails on any security failure
+      # (unauthorized retrieval/context/citation, cross-tenant leak, prompt injection) or on quality
+      # below the recorded floors
+      - name: Search and answer evaluation
+        run: ./gradlew evaluation --no-daemon
+      - name: Upload evaluation report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evaluation-report
+          path: evals/results
       # report only: shared runners are too noisy to enforce latency targets
       - name: Permission performance (report)
         run: ./gradlew performanceTest --no-daemon
@@ -62,6 +73,9 @@ jobs:
             cat build/reports/permission-leak-summary.txt build/reports/revocation-freshness.txt \
                 build/reports/permission-performance.txt 2>/dev/null || echo "no reports"
             echo '```'
+            echo "### Evaluation"
+            run="$(cat ../../evals/results/latest.txt 2>/dev/null || true)"
+            if [ -n "$run" ]; then sed -n '1,40p' "../../evals/results/$run/report.md"; else echo "no evaluation report"; fi
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload test reports
         if: failure()
@@ -70,20 +84,42 @@ jobs:
           name: core-test-reports
           path: apps/core/build/reports
 
-  acme:
-    name: Acme generator (lint + tests)
+  web:
+    name: Web app (types, lint, unit tests, build)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: acme
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - name: Generated API types match docs/api/openapi.json
+        run: npm run gen:api && git diff --exit-code src/api/schema.d.ts
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  kayzen:
+    name: Kayzen generator (lint + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: kayzen
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: acme/requirements-dev.txt
+          cache-dependency-path: kayzen/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
       - run: ruff format --check .

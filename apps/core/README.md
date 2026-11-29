@@ -3,13 +3,15 @@
 The TeamBrain backend: a Spring Boot **modular monolith** with module boundaries enforced by
 Spring Modulith ([ADR 0001](../../docs/adr/0001-modular-monolith.md)).
 
-> **Status: end of Milestone 3 (v0.3).** Flyway schema; identity import and source identities;
+> **Status: end of Milestone 4 (v0.4).** Adds the indexing pipeline (Tika extraction, chunking,
+> embeddings), permission-aware hybrid search, grounded answers with citations, conversations,
+> feedback, the employee API and an evaluation runner. M3 status: Flyway schema; identity import and source identities;
 > connector framework (incremental + reconcile, permission sync with quarantine, S3 content, Kafka
-> events via outbox, scheduler, OAuth, webhooks); connectors for Acme, GitLab handbook, Google
+> events via outbox, scheduler, OAuth, webhooks); connectors for Kayzen, GitLab handbook, Google
 > Drive, Confluence, Jira and Slack; **permission enforcement**: `principalsOf` (nested groups,
 > source accounts and groups, Redis cache with event invalidation), `visibleDocuments` (ACL filter
 > in SQL), `canRead` (late check with source re-verification); audit log; admin API behind
-> Keycloak (`teambrain-admin`). **Not implemented yet:** search, answers (M4+).
+> Keycloak (`teambrain-admin`).
 
 ## Versions
 
@@ -53,8 +55,8 @@ From the repository root:
 | `make connectors-test` | Connector tests only (fake source APIs) |
 | `make permissions-test` / `permissions-leak-test` / `permissions-performance-test` | Permission suites ([guide](../../docs/testing/security-testing.md)) |
 | `make test-live-connectors` | Opt-in tests against real accounts |
-| `make seed` | Generate Acme data, import users/groups (runs migrations), sync Keycloak, verify |
-| `make ingest` | Register + sync the Acme and handbook connectors once, then exit |
+| `make seed` | Generate Kayzen data, import users/groups (runs migrations), sync Keycloak, verify |
+| `make ingest` | Register + sync the Kayzen and handbook connectors once, then exit |
 
 `seed`/`ingest` start the app without its web server or scheduler (`--teambrain.task=...`), run
 the task and exit, so they work while `make app-run` is running.
@@ -79,10 +81,15 @@ Tests ignore `.env` (`TEAMBRAIN_ENV_FILE=none`) and use Testcontainers instead.
 | `teambrain.connectors.scheduler.max-concurrent-syncs` | 4 | per instance; each sync holds a DB connection |
 | `spring.data.redis.*` ← `REDIS_HOST`, `REDIS_HOST_PORT`, `REDIS_PASSWORD` | localhost:16379 | principal cache; 200 ms timeout |
 | `teambrain.permissions.cache-enabled` ← `TEAMBRAIN_PERMISSION_CACHE` | true | |
+| `teambrain.embeddings.provider/model/base-url/api-key` ← `TEAMBRAIN_EMBEDDINGS_*` | ollama / nomic-embed-text / localhost:11434 | `hashing` in tests, `none` = keyword only |
+| `teambrain.answers.provider/model/base-url/api-key` ← `TEAMBRAIN_LLM_*` | ollama / qwen3-coder:30b / localhost:11434 | `extractive` = no model |
+| `teambrain.indexing.worker-enabled` ← `TEAMBRAIN_INDEXING_WORKER` | true | background indexing/embedding |
+| `teambrain.search.*` | see application.yaml | candidates, RRF k, weights, reranker, synonyms, rate limit |
+| `teambrain.auth.user-clients` ← `TEAMBRAIN_USER_CLIENTS` | teambrain-web,teambrain-dev | clients whose tokens may call the employee API |
 | `teambrain.permissions.cache-ttl` / `redis-retry-after` | PT5M / PT5S | |
 | `teambrain.permissions.max-staleness` | PT10M | older permissions are re-checked at the source |
 | `teambrain.permissions.source-check-timeout` / `max-concurrent-source-checks` | PT0.2S / 32 | |
-| `teambrain.acme.data-dir` ← `ACME_DATA_DIR` | `../../acme/generated/acme-retail` | used by `ingest` |
+| `teambrain.kayzen.data-dir` ← `KAYZEN_DATA_DIR` | `../../kayzen/generated/kayzen-technology` | used by `ingest` |
 | `teambrain.handbook.repo-path` ← `HANDBOOK_REPO_PATH` | `../../.data/gitlab-handbook` | used by `ingest` |
 | `spring.security.oauth2.resourceserver.jwt.issuer-uri` ← `KEYCLOAK_ISSUER` | `http://localhost:18080/realms/teambrain` | admin API tokens |
 | `teambrain.connectors.endpoints.*` | real Google/Atlassian/Slack URLs | tests point these at fakes |
@@ -97,8 +104,12 @@ Tests ignore `.env` (`TEAMBRAIN_ENV_FILE=none`) and use Testcontainers instead.
 | `GET /actuator/health`, `/liveness`, `/readiness` | Status only, no details |
 | `/api/v1/admin/connectors/**` | Connector admin (create, patch, secrets, test, authorize, sync, reconcile, runs, delete); needs a token with role `teambrain-admin` |
 | `/api/v1/admin/identities/**` | Source identities and manual mapping (same role) |
+| `/api/v1/workspace/**` | A company's own administration: overview, integrations catalog, connect/sync/authorize/disconnect sources, people and groups ([docs/api](../../docs/api/README.md#workspace-administration)). Role `teambrain-workspace-admin` + an active user; the workspace is always the token's tenant |
+| `/api/v1/me`, `/api/v1/search/**`, `/api/v1/documents/{id}`, `/api/v1/answers/**`, `/api/v1/conversations/**` | Employee API ([docs/api](../../docs/api/README.md)); tenant and user from the token (`tenant` claim, `sub`, `azp` ∈ `teambrain.auth.user-clients`) |
+| `/v3/api-docs`, `/swagger-ui.html` | OpenAPI contract (employee API only; `TEAMBRAIN_API_DOCS=false` turns it off) |
+| `/api/v1/admin/indexing/{status,reindex,retry}` | Indexing status and control (role `teambrain-admin`) |
 | `/api/v1/admin/permissions/**` | Principals + cache state, visible documents, decisions, document ACL metadata, source refresh, group members, freshness status (same role; never content) |
-| `PUT /api/v1/admin/users/{id}/status`, `GET /api/v1/admin/audit` | Disable/enable a user; audit log (same role) |
+| `PUT /api/v1/admin/users/{id}/status?tenant=`, `GET /api/v1/admin/audit?tenant=` | Disable/enable a user; audit log (same role) |
 | `GET /api/v1/oauth/callback` | OAuth redirect target (verified by single-use state) |
 | `POST /api/v1/webhooks/{connectorId}` | Slack / Jira / Confluence webhooks (verified by signature) |
 
@@ -115,24 +126,27 @@ contract: [docs/architecture/connectors.md](../../docs/architecture/connectors.m
 Every direct sub-package of `com.teambrain` is a Spring Modulith module with declared
 `allowedDependencies` ([modules.md](../../docs/architecture/modules.md)):
 
-| Module | In M1 |
+| Module | Contents |
 |--------|-------|
 | `platform` | API base path, ping, error handling |
-| `shared` | `Clock` bean |
+| `shared` | `Clock` bean, `ModelHttp` (model provider HTTP with retries), `RateLimiter` (Redis) |
 | `identity` | `Tenants`, `IdentityImport` (idempotent users/groups/memberships import) |
 | `permissions` | `Principal`, `Acl`, `AccessPrincipals` (+ Redis cache), `AccessPolicy` |
-| `documents` | `Documents` (version-guarded writes), `DocumentAccess` (the only reads), `ObjectStore` (S3), `DocumentChanged` |
-| `connectors` | SPI, `SyncEngine`, `ConnectorService`, scheduler, advisory locks, secret encryption; `acme` and `handbook` implementations |
-| `admin` | Connector admin API; `seed`/`ingest` dev tasks |
+| `documents` | `Documents` (version-guarded writes), `DocumentAccess`, `DocumentSearch` (the only permission-filtered reads), `ObjectStore` (S3), `DocumentChanged`; `documents::indexing` (`ChunkStore`, `IndexingSource`) |
+| `connectors` | SPI, `SyncEngine`, `ConnectorService`, scheduler, advisory locks, secret encryption; Kayzen, handbook, Google Drive, Confluence, Jira and Slack connectors, OAuth, webhooks |
+| `admin` | Connector, identity, permission-debugging, audit and indexing admin API; `seed`/`ingest` dev tasks |
 | `audit` | `AuditLog` (security-relevant changes) |
-| `search`, `answers`, `people`, `agents`, `indexing` | declared, empty |
+| `indexing` | queue, Tika extraction, chunker, embeddings, workers |
+| `search` | hybrid search, reranking, snippets, preview, suggestions, search API |
+| `answers` | grounded answers, citations, conversations, feedback, answer API |
+| `people`, `agents` | declared, empty |
 
 Design details: [database](../../docs/architecture/database.md),
 [connectors](../../docs/architecture/connectors.md).
 
 ## Tests
 
-`make app-test` runs 261 tests: unit tests plus integration tests against real Postgres
+`make app-test` runs 332 tests: unit tests plus integration tests against real Postgres
 (pgvector image), Kafka and SeaweedFS started by Testcontainers (`TestInfrastructure`). Use `@IntegrationTest` for a full context.
 
 | Test | Covers |
@@ -143,12 +157,12 @@ Design details: [database](../../docs/architecture/database.md),
 | `SyncEngineTests` | Paging, cursor save/resume, retries (limited), non-retryable failure, rejected docs, no-op runs, secrets masked in errors, one-sync-at-a-time, scheduler |
 | `ConnectorLocksTests` | Advisory lock refuses a second holder, including another DB session |
 | `ConnectorAdminApiTests` | HTTP contract: 201/400/404/409/202, no secret values in responses |
-| `AcmeConnectorTests` / `HandbookConnectorTests` | Real connectors against fixture data / temporary git repos |
+| `KayzenConnectorTests` / `HandbookConnectorTests` | Real connectors against fixture data / temporary git repos |
 | `IdentityImportTests` | Idempotent import, membership removal, atomic failure, cross-tenant id |
 | `AclTests`, `SecretCipherTests` | Units |
 | `permissions.*` (`PrincipalTests`, `AccessPolicyTests`, `PrincipalResolutionTests`, `IdentityAccessTests`, `PrincipalCacheTests`, `DocumentAccessTests`, `PermissionArchitectureTests`) | Principals, rules, nested groups and cycles, identity mapping, cache and invalidation, early filter vs late check, no read path around the gate |
 | `PermissionLeakPropertyTests` (jqwik) + `PermissionOracle` | Randomized worlds vs an independent oracle, ≥ 10,000 checks, 0 leaks required |
-| `AcmeTruthOracleTests` | Every Acme user × object vs the generator's `truth.json` (needs `make acme-generate`; required in CI) |
+| `KayzenTruthOracleTests` | Every Kayzen user × object vs the generator's `truth.json` (needs `make kayzen-generate`; required in CI) |
 | `SourcePermissionCheckTests`, `RevocationFreshnessTests` | Real Drive/Slack connectors' source checks; measured revocation latency |
 | `PermissionAdminApiTests` | Debug endpoints: admin only, tenant-scoped, no content |
 | `PrincipalPerformanceTests` (tag `performance`, `make permissions-performance-test`) | Latency report |

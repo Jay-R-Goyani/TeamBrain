@@ -92,7 +92,7 @@ docker-compose.override.yml
 crash.log
 
 # --- Generated data and outputs ---------------------------------------------
-acme/generated/
+kayzen/generated/
 evals/results/
 evals/reports/
 
@@ -102,3 +102,8 @@ logs/
 
 # jqwik remembers failing samples here
 .jqwik-database
+
+# web app test output
+apps/web/test-results/
+apps/web/playwright-report/
+apps/web/.env.local

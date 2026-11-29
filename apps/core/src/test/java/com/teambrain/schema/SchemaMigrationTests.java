@@ -25,12 +25,12 @@ class SchemaMigrationTests {
     void allMigrationsAppliedInOrder() {
         var applied = flyway.info().applied();
         assertThat(applied).extracting(m -> m.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
         assertThat(applied).allSatisfy(m -> assertThat(m.getState().isApplied()).isTrue());
         assertThat(flyway.info().pending()).isEmpty();
         assertThat(applied).extracting(MigrationInfo::getDescription)
                 .containsExactly("extensions", "identity", "event publication", "connectors", "documents",
-                        "document connector same tenant", "source identities permissions runs", "permissions");
+                        "document connector same tenant", "source identities permissions runs", "permissions", "indexing search answers", "answer evidence", "embedding rejections", "knowledge graph");
     }
 
     @Test
@@ -42,12 +42,26 @@ class SchemaMigrationTests {
     }
 
     @Test
-    void chunkTableIsEmptyAndHasVectorColumn() {
-        assertThat(jdbc.sql("SELECT count(*) FROM chunk").query(Long.class).single()).isZero();
-        String type = jdbc.sql("""
-                SELECT udt_name FROM information_schema.columns WHERE table_name = 'chunk' AND column_name = 'embedding'
-                """).query(String.class).single();
-        assertThat(type).isEqualTo("vector");
+    void chunkHas768DimensionVectorsWithAnHnswIndexAndNoAclCopy() {
+        int dims = jdbc.sql("SELECT atttypmod FROM pg_attribute WHERE attrelid = 'chunk'::regclass AND attname = 'embedding'")
+                .query(Integer.class).single();
+        assertThat(dims).isEqualTo(768);
+        var indexes = jdbc.sql("SELECT indexdef FROM pg_indexes WHERE tablename = 'chunk'").query(String.class).list();
+        assertThat(indexes).anySatisfy(d -> assertThat(d).contains("hnsw").contains("vector_cosine_ops"));
+        assertThat(indexes).anySatisfy(d -> assertThat(d).contains("gin (search_tsv)"));
+        // the ACL is read from the document at query time; a copy could drift
+        var columns = jdbc.sql("SELECT column_name FROM information_schema.columns WHERE table_name = 'chunk'")
+                .query(String.class).list();
+        assertThat(columns).doesNotContain("acl");
+    }
+
+    @Test
+    void conversationsCantPointAtAnotherTenantsUser() {
+        UUID a = tenant();
+        UUID b = tenant();
+        UUID userB = user(b, "x@b.test");
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO conversation (tenant_id, user_id, title) VALUES (?, ?, 't')")
+                .params(a, userB).update()).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
@@ -62,14 +76,14 @@ class SchemaMigrationTests {
     void emailIsUniquePerTenantNotGlobally() {
         UUID a = tenant();
         UUID b = tenant();
-        user(a, "priya@acme.in");
-        user(b, "priya@acme.in");
-        assertThatThrownBy(() -> user(a, "priya@acme.in")).isInstanceOf(DataIntegrityViolationException.class);
+        user(a, "priya@kayzen.tech");
+        user(b, "priya@kayzen.tech");
+        assertThatThrownBy(() -> user(a, "priya@kayzen.tech")).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
     void emailMustBeLowerCase() {
-        assertThatThrownBy(() -> user(tenant(), "Priya@acme.in")).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> user(tenant(), "Priya@kayzen.tech")).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
@@ -96,7 +110,7 @@ class SchemaMigrationTests {
         UUID t = tenant();
         UUID g = group(t, "eng", null);
         UUID sub = group(t, "eng-payments", g);
-        UUID u = user(t, "a@acme.in");
+        UUID u = user(t, "a@kayzen.tech");
         assertThatThrownBy(() -> jdbc.sql("INSERT INTO group_member (tenant_id, group_id) VALUES (?, ?)")
                 .params(t, g).update()).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.sql(
@@ -110,7 +124,7 @@ class SchemaMigrationTests {
     void connectorConfigRejectsCredentialKeys() {
         UUID t = tenant();
         assertThatThrownBy(() -> jdbc.sql(
-                "INSERT INTO connector (tenant_id, source_type, name, config) VALUES (?, 'acme', 'c', '{\"token\":\"x\"}'::jsonb)")
+                "INSERT INTO connector (tenant_id, source_type, name, config) VALUES (?, 'kayzen', 'c', '{\"token\":\"x\"}'::jsonb)")
                 .param(t).update()).isInstanceOf(DataIntegrityViolationException.class);
     }
 
@@ -118,10 +132,10 @@ class SchemaMigrationTests {
     void documentIdentityIsUniquePerTenantSourceExternalId() {
         UUID a = tenant();
         UUID b = tenant();
-        document(a, "acme", "doc-1");
-        document(b, "acme", "doc-1");
+        document(a, "kayzen", "doc-1");
+        document(b, "kayzen", "doc-1");
         document(a, "handbook", "doc-1");
-        assertThatThrownBy(() -> document(a, "acme", "doc-1")).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> document(a, "kayzen", "doc-1")).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
@@ -168,7 +182,7 @@ class SchemaMigrationTests {
     @Test
     void oneSourceAccountPerUser() {
         UUID t = tenant();
-        UUID u = user(t, "a@acme.in");
+        UUID u = user(t, "a@kayzen.tech");
         jdbc.sql("INSERT INTO source_identity (tenant_id, source, kind, source_id, user_id) VALUES (?, 'slack', 'user', 'U1', ?)")
                 .params(t, u).update();
         assertThatThrownBy(() -> jdbc.sql(
@@ -183,7 +197,7 @@ class SchemaMigrationTests {
     void identityCannotMapToAnotherTenantsUser() {
         UUID a = tenant();
         UUID b = tenant();
-        UUID userInB = user(b, "b@acme.in");
+        UUID userInB = user(b, "b@kayzen.tech");
         assertThatThrownBy(() -> jdbc.sql(
                 "INSERT INTO source_identity (tenant_id, source, kind, source_id, user_id) VALUES (?, 'slack', 'user', 'U1', ?)")
                 .params(a, userInB).update()).isInstanceOf(DataIntegrityViolationException.class);

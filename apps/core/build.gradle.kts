@@ -22,6 +22,8 @@ repositories {
 // Keep in step with the Boot version (Modulith 2.1.x is built against Boot 4.1.x).
 val springModulithVersion = "2.1.3"
 val awsSdkVersion = "2.59.11"
+// 3.x line: plain Java 11+ API, every common office/PDF/HTML parser in one package
+val tikaVersion = "3.2.3"
 
 dependencies {
     implementation(platform(SpringBootPlugin.BOM_COORDINATES))
@@ -49,6 +51,12 @@ dependencies {
     }
     implementation("software.amazon.awssdk:url-connection-client")
 
+    implementation("org.apache.tika:tika-core:$tikaVersion")
+    implementation("org.apache.tika:tika-parsers-standard-package:$tikaVersion")
+    implementation("com.pgvector:pgvector:0.1.6")
+    // 3.1.x is the line built against Boot 4.1 (3.2 needs Boot 4.2)
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.1.1")
+
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
     testImplementation("org.springframework.boot:spring-boot-starter-security-test")
@@ -72,11 +80,26 @@ tasks.withType<JavaCompile>().configureEach {
 tasks.test {
     // live tests talk to real Google/Atlassian/Slack accounts: only via the liveTest task;
     // performance tests run on their own (performanceTest)
-    useJUnitPlatform { excludeTags("live", "performance") }
+    useJUnitPlatform { excludeTags("live", "performance", "evaluation") }
     // tests get their infrastructure from Testcontainers, not the developer's .env
     environment("TEAMBRAIN_ENV_FILE", "none")
     testLogging {
         events("failed")
+        exceptionFormat = TestExceptionFormat.FULL
+    }
+}
+
+tasks.register<Test>("evaluation") {
+    description = "Search/answer evaluation on evals/datasets (report in evals/results). TB_EVAL_* switch models."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("evaluation") }
+    environment("TEAMBRAIN_ENV_FILE", "none")
+    outputs.upToDateWhen { false }
+    testLogging {
+        events("passed", "failed")
+        showStandardStreams = true
         exceptionFormat = TestExceptionFormat.FULL
     }
 }

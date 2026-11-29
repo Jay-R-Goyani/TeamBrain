@@ -5,11 +5,16 @@ import com.teambrain.connectors.ConnectorService;
 import com.teambrain.connectors.Webhooks;
 import com.teambrain.platform.ApiPaths;
 import jakarta.servlet.http.HttpServletRequest;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -19,6 +24,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -29,23 +35,49 @@ class CallbackControllers {
     private final ConnectorService connectors;
     private final Webhooks webhooks;
 
-    CallbackControllers(ConnectorService connectors, Webhooks webhooks) {
+    private final String webUrl;
+
+    CallbackControllers(ConnectorService connectors, Webhooks webhooks,
+            @Value("${teambrain.web.base-url}") String webUrl) {
         this.connectors = connectors;
         this.webhooks = webhooks;
+        this.webUrl = webUrl.endsWith("/") ? webUrl.substring(0, webUrl.length() - 1) : webUrl;
     }
 
+    /**
+     * The provider sends the admin's browser here. Browsers go back to the web app's connections
+     * page with the outcome; other clients (scripts, tests) get JSON.
+     */
     @GetMapping(ApiPaths.V1 + "/oauth/callback")
-    Map<String, Object> oauthCallback(@RequestParam(required = false) String state,
-            @RequestParam(required = false) String code, @RequestParam(required = false) String error) {
-        if (error != null) {
-            throw new ConnectorErrors.Invalid("authorization was not granted: " + error);
+    ResponseEntity<?> oauthCallback(@RequestParam(required = false) String state,
+            @RequestParam(required = false) String code, @RequestParam(required = false) String error,
+            @RequestHeader(value = HttpHeaders.ACCEPT, required = false) String accept) {
+        boolean browser = accept != null && accept.contains(MediaType.TEXT_HTML_VALUE);
+        try {
+            if (error != null) {
+                throw new ConnectorErrors.Invalid("authorization was not granted: " + error);
+            }
+            if (state == null || code == null) {
+                throw new ConnectorErrors.Invalid("missing state or code");
+            }
+            var view = connectors.completeAuthorization(state, code);
+            if (browser) {
+                connectors.startSync(view.id(), false, "authorized");
+                return backToConnections("connected=" + view.id());
+            }
+            return ResponseEntity.ok(Map.of("connectorId", view.id(), "authState", view.authState(),
+                    "message", "Authorized. You can close this window."));
+        } catch (ConnectorErrors.Invalid e) {
+            if (!browser) {
+                throw e;
+            }
+            String message = e.getMessage().length() > 200 ? e.getMessage().substring(0, 200) : e.getMessage();
+            return backToConnections("error=" + URLEncoder.encode(message, StandardCharsets.UTF_8));
         }
-        if (state == null || code == null) {
-            throw new ConnectorErrors.Invalid("missing state or code");
-        }
-        var view = connectors.completeAuthorization(state, code);
-        return Map.of("connectorId", view.id(), "authState", view.authState(),
-                "message", "Authorized. You can close this window.");
+    }
+
+    private ResponseEntity<Void> backToConnections(String query) {
+        return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(webUrl + "/admin/connections?" + query)).build();
     }
 
     @PostMapping(path = ApiPaths.V1 + "/webhooks/{connectorId}", produces = MediaType.TEXT_PLAIN_VALUE)

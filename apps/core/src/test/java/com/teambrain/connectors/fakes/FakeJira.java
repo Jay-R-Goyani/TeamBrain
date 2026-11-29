@@ -43,7 +43,7 @@ public final class FakeJira {
     public final Map<String, List<String>> groups = new LinkedHashMap<>();
     public final Set<String> schemeForbidden = new TreeSet<>();
     public final AtomicInteger rateLimitNext = new AtomicInteger();
-    public String email = "bot@acme.test";
+    public String email = "bot@kayzen.test";
     public String token = "jira-token";
 
     public Issue issue(String id, String key, String project, String summary) {
@@ -142,7 +142,7 @@ public final class FakeJira {
                 "isLast", true)));
         api.on("GET", PREFIX + "/rest/api/3/group/member", r -> json(Map.of("values",
                 groups.getOrDefault(r.q("groupId"), List.of()).stream().map(u -> Map.of("accountId", u,
-                        "emailAddress", u + "@acme.test", "displayName", u, "active", true, "accountType", "atlassian")).toList(),
+                        "emailAddress", u + "@kayzen.test", "displayName", u, "active", true, "accountType", "atlassian")).toList(),
                 "isLast", true)));
         api.on("GET", PREFIX + "/rest/api/3/issue/*", r -> {
             Issue i = issues.get(r.wildcards().getFirst());

@@ -44,6 +44,19 @@
             "access.token.claim": "true",
             "userinfo.token.claim": "true"
           }
+        },
+        {
+          "name": "tenant",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "tenant",
+            "claim.name": "tenant",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
         }
       ]
     }
@@ -53,6 +66,10 @@
       {
         "name": "teambrain-admin",
         "description": "TeamBrain administrators"
+      },
+      {
+        "name": "teambrain-workspace-admin",
+        "description": "Administers their own TeamBrain workspace"
       }
     ]
   }

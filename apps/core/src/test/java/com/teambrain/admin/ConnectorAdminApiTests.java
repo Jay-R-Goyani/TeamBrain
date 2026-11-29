@@ -198,7 +198,7 @@ class ConnectorAdminApiTests {
 
     @Test
     void identitiesCanBeListedAndMappedByHand() {
-        var user = jdbc.sql("INSERT INTO app_user (tenant_id, email, display_name) VALUES (?, 'm@acme.in', 'M') RETURNING id")
+        var user = jdbc.sql("INSERT INTO app_user (tenant_id, email, display_name) VALUES (?, 'm@kayzen.tech', 'M') RETURNING id")
                 .param(tenant.id()).query(UUID.class).single();
         var identity = jdbc.sql("""
                 INSERT INTO source_identity (tenant_id, source, kind, source_id, email) VALUES (?, 'fake', 'user', 'X1', 'x@other.test')

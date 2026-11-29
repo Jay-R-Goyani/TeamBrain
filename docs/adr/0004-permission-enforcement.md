@@ -28,7 +28,7 @@ system (Redis, a source API) are unavailable or slow.
 5. **`documents` owns the read API** (`DocumentAccess`) because only it may read the document
    table; `permissions` owns the rules and principals; `connectors` implements the source check
    behind an interface in `documents` (no dependency cycle).
-6. **Proof by an independent oracle**: a jqwik property test over random worlds, plus the Acme
+6. **Proof by an independent oracle**: a jqwik property test over random worlds, plus the Kayzen
    generator's ground truth, plus mutation testing of the suites.
 
 ## Alternatives considered

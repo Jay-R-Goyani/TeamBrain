@@ -7,7 +7,7 @@ Operating the real connectors locally. Setup per source: [docs/connectors](../co
 ```sh
 make connectors-check                 # PASS/FAIL per connector of the running app
 TOKEN=$(make -s admin-token)
-curl -s -H "Authorization: Bearer $TOKEN" 'localhost:8080/api/v1/admin/connectors?tenant=acme' | jq
+curl -s -H "Authorization: Bearer $TOKEN" 'localhost:8080/api/v1/admin/connectors?tenant=kayzen' | jq
 curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/v1/admin/connectors/<id>/runs | jq
 ```
 
@@ -29,7 +29,7 @@ Micrometer metrics (expose with `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=healt
 | confluence | 2 min | 30 min |
 | jira | 2 min | 30 min |
 | slack | 2 min | 6 h |
-| acme, gitlab-handbook | 5 min | – |
+| kayzen, gitlab-handbook | 5 min | – |
 
 Per connector: `PATCH …/<id>` with `syncIntervalSeconds` (≥ 60) / `reconcileIntervalSeconds`
 (≥ 300). The scheduler ticks every minute; a connector with pending webhook events runs on the
@@ -70,7 +70,7 @@ Fix the account's access at the source (or the scopes), then `POST …/<id>/reco
 ## Identities
 
 ```sh
-curl -s -H "Authorization: Bearer $TOKEN" 'localhost:8080/api/v1/admin/identities?tenant=acme&unmapped=true' | jq
+curl -s -H "Authorization: Bearer $TOKEN" 'localhost:8080/api/v1/admin/identities?tenant=kayzen&unmapped=true' | jq
 curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"userId":"<app_user id>"}' localhost:8080/api/v1/admin/identities/<identity id>/mapping
 ```

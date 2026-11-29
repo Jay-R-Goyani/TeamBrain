@@ -6,7 +6,7 @@ set -u
 
 here="$(cd "$(dirname "$0")" && pwd)"
 url="${APP_URL:-http://127.0.0.1:${SERVER_PORT:-8080}}"
-tenant="${TENANT:-acme}"
+tenant="${TENANT:-kayzen}"
 
 token="$("$here/admin-token.sh")" || exit 1
 body="$(curl -s -m 10 -w '\n%{http_code}' -H "Authorization: Bearer $token" "$url/api/v1/admin/connectors?tenant=$tenant")"

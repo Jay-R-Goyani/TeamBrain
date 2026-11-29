@@ -55,11 +55,11 @@ class SlackConnectorTests {
         tenant = ConnectorTestSupport.newTenant(tenants);
         connector = create(false);
 
-        slack.user("U1", "ana@acme.test");
-        slack.user("U2", "raj@acme.test");
+        slack.user("U1", "ana@kayzen.test");
+        slack.user("U2", "raj@kayzen.test");
         slack.user("U3", "guest@partner.test").guest = true;
         slack.user("UB", null).bot = true;
-        slack.user("UX", "gone@acme.test").deleted = true;
+        slack.user("UX", "gone@kayzen.test").deleted = true;
 
         long base = Instant.now().minus(Duration.ofDays(1)).getEpochSecond();
         var general = slack.channel("C1", "general", false, "U1", "U2", "U3");
@@ -102,7 +102,7 @@ class SlackConnectorTests {
         assertThat(row(threadId()).get("acl")).isEqualTo("[\"s:" + t() + ":slack:C1\"]");
         String content = new String(objects.get((String) row(threadId()).get("object_key")), StandardCharsets.UTF_8);
         assertThat(content).contains("Deploy at 5?").contains("Yes, after QA");
-        assertThat((String) row(threadId()).get("url")).startsWith("https://acme-test.slack.com/archives/C1/p");
+        assertThat((String) row(threadId()).get("url")).startsWith("https://kayzen-test.slack.com/archives/C1/p");
     }
 
     @Test

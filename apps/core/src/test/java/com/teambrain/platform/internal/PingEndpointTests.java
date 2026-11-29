@@ -44,12 +44,12 @@ class PingEndpointTests {
     @Test
     void anonymousRequestsToOtherPathsAreRejected() {
         assertThat(mvc.get().uri("/api/v1/does-not-exist")).hasStatus(HttpStatus.UNAUTHORIZED);
-        assertThat(mvc.get().uri("/api/v1/admin/connectors?tenant=acme")).hasStatus(HttpStatus.UNAUTHORIZED);
+        assertThat(mvc.get().uri("/api/v1/admin/connectors?tenant=kayzen")).hasStatus(HttpStatus.UNAUTHORIZED);
     }
 
     @Test
     void adminApiNeedsTheAdminRole() {
-        assertThat(mvc.get().uri("/api/v1/admin/connectors?tenant=acme").with(AdminTokens.user()))
+        assertThat(mvc.get().uri("/api/v1/admin/connectors?tenant=kayzen").with(AdminTokens.user()))
                 .hasStatus(HttpStatus.FORBIDDEN);
     }
 

@@ -4,10 +4,10 @@
 
 | Command | What runs | Time |
 |---------|-----------|------|
-| `make permissions-test` | every permission test: unit, targeted integration, cache, connectors' source checks, Acme oracle, leak suite | ~1–2 min |
+| `make permissions-test` | every permission test: unit, targeted integration, cache, connectors' source checks, Kayzen oracle, leak suite | ~1–2 min |
 | `make permissions-leak-test` | only the randomized leak suite (`PermissionLeakPropertyTests`) | ~40 s |
 | `make permissions-performance-test` | `principalsOf` latency (tag `performance`, not part of `make test`) | ~1 min |
-| `make app-test` / `make test` | everything (includes the leak suite and the Acme oracle) | |
+| `make app-test` / `make test` | everything (includes the leak suite and the Kayzen oracle) | |
 
 All of them need Docker (Testcontainers: PostgreSQL, Kafka, SeaweedFS, Redis). None need source
 credentials.
@@ -24,7 +24,7 @@ credentials.
 | `DocumentAccessTests` | early filter vs late check, deleted, quarantined, title filter escaping, ACL update/revocation, corrupt ACL, disabled/unknown users, cross-tenant (audited), source check: fresh, confirmed, revoked, wider answer, deleted, incomplete, timeout, failure, unsupported, disabled connector |
 | `SourcePermissionCheckTests` | the real Drive and Slack connectors' `currentPermissions` against the fake APIs; private channel membership |
 | `RevocationFreshnessTests` | measured revocation latency (Drive share removal, Slack channel removal, stale late check) |
-| `AcmeTruthOracleTests` | every Acme user × every Acme document vs the generator's `truth.json` |
+| `KayzenTruthOracleTests` | every Kayzen user × every Kayzen document vs the generator's `truth.json` |
 | `PermissionLeakPropertyTests` | randomized worlds vs `PermissionOracle` |
 | `PermissionAdminApiTests` | debug endpoints need the admin role, never return content |
 
@@ -37,7 +37,7 @@ case, no aliases, first account wins, admin mappings are final), and matches ACL
 doesn't use SQL, the cache, `Principal`, `AccessPolicy` or any production class, so a bug in
 production logic can't be mirrored in the oracle.
 
-`AcmeTruthOracleTests` uses a second, independent oracle: `truth.json`, written by the Python
+`KayzenTruthOracleTests` uses a second, independent oracle: `truth.json`, written by the Python
 generator, which lists the readers of every object.
 
 ## The randomized leak suite

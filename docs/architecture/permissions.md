@@ -25,8 +25,8 @@ collides.
 | Principal | Who | Comes from |
 |-----------|-----|-----------|
 | `t:<tenant>:all` | every active user of the tenant | sources that shared with everyone (see below) |
-| `g:<tenant>:<group key>` | members of a TeamBrain group, incl. nested groups and subgroups | Acme / identity import |
-| `u:<tenant>:<email>` | one TeamBrain user | Acme / identity import |
+| `g:<tenant>:<group key>` | members of a TeamBrain group, incl. nested groups and subgroups | Kayzen / identity import |
+| `u:<tenant>:<email>` | one TeamBrain user | Kayzen / identity import |
 | `i:<tenant>:<source>:<id>` | one account at a source (Slack user, Atlassian account, Google account) | connectors |
 | `s:<tenant>:<source>:<id>` | a source group: Google/Confluence/Jira group, Slack channel members, the Slack workspace, or an opaque principal (`role:…`, `domain:…`, `anyone-with-link`, `application-role:…`) that nobody resolves to | connectors |
 
@@ -65,7 +65,7 @@ foreign keys keep membership edges inside a tenant.
 **Why every active user gets `t:<tenant>:all`.** The tenant principal means "everyone in the
 tenant", and only appears on documents a source really shared that widely: discoverable Drive
 sharing to a tenant domain or the public web, Jira "anyone" grants, Jira application roles only
-when `applicationRoleAccess: tenant` is set, Acme's "company" documents, the public handbook.
+when `applicationRoleAccess: tenant` is set, Kayzen's "company" documents, the public handbook.
 Uncertain permissions never become `t:…:all`; they're quarantined (empty ACL).
 
 ## Document ACLs
@@ -129,14 +129,14 @@ A document's permissions are "confirmed as of" the later of:
 | Source | Incremental run confirms permissions? |
 |--------|---------------------------------------|
 | Slack | yes: a document's ACL is only its channel (`s:…:slack:<channel>`), and the channel's members (which include the `workspace` group while the channel is public) are re-read every run, so privacy changes and membership changes are both membership changes |
-| Acme, GitLab handbook | yes: the whole dataset is compared every run |
+| Kayzen, GitLab handbook | yes: the whole dataset is compared every run |
 | Google Drive | **no**: changes to inherited sharing (a parent folder, shared-drive membership) aren't guaranteed to appear per file in the change feed; only files the run re-read, and a reconcile, are confirmed |
 | Confluence | no: restriction changes don't change the page version; only reconcile (30 min) or webhooks |
 | Jira | no: permission scheme changes don't touch issues; only reconcile (30 min) |
 
 A run vouches for permissions only if it **succeeded and rejected no document** (a rejected
 document keeps its old ACL), and only as of the time the pass **first started** (a reconcile
-resumed after a failure doesn't move the date forward). With default intervals, Slack/Acme stay
+resumed after a failure doesn't move the date forward). With default intervals, Slack/Kayzen stay
 fresh while their syncs succeed; Drive, Confluence and Jira documents not re-read recently are
 checked at the source on read.
 
@@ -157,7 +157,7 @@ checks run at once; more are denied, not queued.
 | Confluence | page + ancestors + space permissions + restrictions, same code as sync | several requests: often slower than 200 ms → denied |
 | Jira | issue + permission scheme + security level, same code as sync | several requests |
 | Slack | `conversations.info` (bot still in channel, privacy) + thread exists | channel *membership* comes from the last sync |
-| Acme, handbook | not supported | stale → `STALE_UNVERIFIABLE` (denied) |
+| Kayzen, handbook | not supported | stale → `STALE_UNVERIFIABLE` (denied) |
 
 Outcomes: current ACL → stored (a `PERMISSIONS` change event if different) and used for the
 decision; gone → tombstoned; incomplete → quarantined; timeout, error, disabled or unauthorized

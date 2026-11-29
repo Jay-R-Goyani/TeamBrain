@@ -1,12 +1,14 @@
 # Architecture Overview
 
-> **Implementation status (end of M2):** the ingestion write path below is implemented for six
-> sources (Acme Retail, GitLab handbook, Google Drive, Confluence, Jira, Slack), including source
-> permissions, identities, deletions, webhooks and reconciliation. Keycloak holds the Acme users
-> and issues admin API tokens. Not implemented: parsing/embedding workers, the query path and
-> permission enforcement on reads (M3+). The document describes the target architecture. Each section is labelled **Planned** or
-> **Implemented**; as milestones land, labels are updated and the
-> [project progress tracker](../project-progress.md) records what was verified.
+> **Implementation status (end of M4):** ingestion from six sources (Kayzen Technology, GitLab
+> handbook, Google Drive, Confluence, Jira, Slack) with source permissions, identities, deletions,
+> webhooks and reconciliation (M2); permission enforcement on every read (M3); and the query path
+> (M4): indexing (Tika extraction, chunking, embeddings) inside the core app, permission-aware
+> hybrid search, grounded answers with citations, and a React web app with Keycloak sign-in
+> ([search-and-answers.md](search-and-answers.md)). Not implemented: the Python workers (parsing
+> and embedding run in the core app instead, [ADR 0005](../adr/0005-indexing-search-answers.md)),
+> people search, agents, the admin UI, Slack bot and MCP server. Diagrams below show the target
+> architecture; the [progress tracker](../project-progress.md) records what was verified.
 
 ## Goals that drive the architecture
 
@@ -25,18 +27,18 @@
 
 | Component | Technology | Responsibility | Status |
 |-----------|------------|----------------|--------|
-| `apps/core` | Java 25, Spring Boot 4, Spring Modulith, Spring AI | System of record: connectors, permissions, search, answers, people, agents, audit, APIs | **M1:** schema, identity import, connector framework + Acme/handbook connectors, admin API (no auth). Spring AI not added yet |
-| `apps/web` | React + TypeScript | End-user search, Q&A, people search | Planned |
+| `apps/core` | Java 25, Spring Boot 4, Spring Modulith | System of record: connectors, permissions, indexing, search, answers, people, agents, audit, APIs | **M1–M4:** everything except `people` and `agents`; model calls through small HTTP clients (no Spring AI, ADR 0005) |
+| `apps/web` | React + TypeScript | End-user search, Q&A, people search | **M4:** sign-in, search, answers with citations, preview, feedback (people search planned) |
 | `apps/admin` | React + TypeScript | Connector setup, sync status, policy, audit views | Planned |
 | `apps/slack-bot` | TBD | Slack front end; calls core APIs as the requesting user | Planned |
 | `apps/mcp-server` | TBD | MCP front end; calls core APIs as the requesting user | Planned |
-| `workers/` | Python | Parsing, embedding, reranking, sensitive-data detection, evaluation | Planned |
-| PostgreSQL 17+ | pgvector + full-text search | Documents, chunks, ACLs, vectors, lexical index, audit | **Used (M1):** tenants, users, groups, connectors, documents + ACLs, outbox; pgvector enabled, `chunk` table empty |
-| Redis | — | Caching, rate limiting, short-lived state | Local container running (M1-B); not yet used by any application |
+| `workers/` | Python | Parsing, embedding, reranking, sensitive-data detection, evaluation | Deferred: parsing and embedding run in `apps/core` (ADR 0005) |
+| PostgreSQL 17+ | pgvector + full-text search | Documents, chunks, ACLs, vectors, lexical index, audit | **Used:** tenants, users, groups, connectors, documents + ACLs, outbox, chunks with vectors (HNSW) and full-text index, conversations, audit |
+| Redis | — | Caching, rate limiting, short-lived state | **Used (M3–M4):** permission cache, per-user rate limits (both fail safe without Redis) |
 | Kafka 4 | — | Asynchronous pipeline between core and workers | **Used (M1):** `connector.changes` topic receives `DocumentChanged` |
-| Keycloak | OIDC | User authentication, identities, groups | **Running (M1):** realm `teambrain`, Acme users/groups; app login not wired yet (M2) |
+| Keycloak | OIDC | User authentication, identities, groups | **Used:** realm `teambrain`; web sign-in (PKCE), the `tenant` claim, admin API tokens |
 | SeaweedFS | S3-compatible | Raw and parsed document objects | **Used (M1):** raw content, bucket `teambrain-documents` |
-| Ollama | — | Local embedding / generation models for experimentation | Planned |
+| Ollama | — | Local embedding / generation models | **Used (M4):** `nomic-embed-text`, a chat model (default `qwen3-coder:30b`); any OpenAI-compatible API works too |
 
 ## Planned data flow
 
@@ -59,15 +61,15 @@ flowchart LR
     W -- parsed object --> O
     W -- chunks + embeddings --> K
     K --> C
-    C -- chunks inherit document ACL --> P
+    C -- chunks join the live document ACL --> P
 ```
 
 Key rules (planned):
 
 - A connector must fetch **permissions together with content**. A document without
   resolved permissions is stored as not visible to anyone.
-- Derived data (chunks, embeddings, summaries) **inherits** the source document's ACL.
-  Workers never decide visibility.
+- Derived data (chunks, embeddings, summaries) is only ever read through its document's
+  current ACL (chunks have no copy of it). Workers never decide visibility.
 - Permission changes at the source are synced independently of content changes, and
   sync freshness is tracked.
 
@@ -80,7 +82,7 @@ flowchart LR
     Core[core: search / answers]
     P[(PostgreSQL)]
     R[workers: rerank]
-    L[LLM via Spring AI]
+    L[LLM: Ollama or OpenAI-compatible]
 
     U -- authenticated request --> Core
     Core -- resolve identity & groups --> KC

@@ -13,7 +13,7 @@ Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
 
 | # | Milestone | Scope (summary) | Status |
 |---|-----------|-----------------|--------|
-| M1 | Foundation | Repository, infrastructure, core app, schema, Acme data, Keycloak, connectors, CI | DONE (with warnings) |
+| M1 | Foundation | Repository, infrastructure, core app, schema, Kayzen data, Keycloak, connectors, CI | DONE (with warnings) |
 | M2 | Real connectors | Google Drive, Confluence, Jira, Slack; source identities, permission sync, webhooks, reconciliation, OAuth, admin auth | DONE (with warnings) |
 | M3 | Permissions you can prove (v0.3) | Principals, nested groups, principalsOf + Redis cache + invalidation, early filter, late check with source re-verification, audit, oracle + property leak tests | DONE (with warnings) |
 | M4 | Indexing and permission-aware search | Python parsing/embedding workers, pgvector + full-text hybrid search, people search | NOT STARTED |
@@ -30,10 +30,10 @@ Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
 | M1-B | Local infrastructure with Docker Compose: PostgreSQL/pgvector, Redis, Kafka, SeaweedFS | DONE |
 | M1-C | Spring Boot core foundation and Spring Modulith module boundaries | DONE |
 | M1-D | Database schema and Flyway migrations | DONE |
-| M1-E | Acme Retail deterministic data generator | DONE |
+| M1-E | Kayzen Technology deterministic data generator | DONE |
 | M1-F | Keycloak realm and identity seed (`make seed`) | DONE |
 | M1-G | Connector framework: SPI, sync engine, version guard, S3, events, scheduler, locks, admin API | DONE |
-| M1-H | Acme connector | DONE |
+| M1-H | Kayzen connector | DONE |
 | M1-I | GitLab handbook connector | DONE |
 | M1-J | CI, integration tests, docs, audit | DONE |
 
@@ -41,7 +41,7 @@ Status values: `NOT STARTED` · `IN PROGRESS` · `DONE` · `BLOCKED`
 
 ### Completed work
 
-- Repository layout with placeholder READMEs: `apps/`, `workers/`, `acme/`, `infra/`,
+- Repository layout with placeholder READMEs: `apps/`, `workers/`, `kayzen/`, `infra/`,
   `evals/`, `docs/runbooks/`.
 - `README.md` with goals, architecture, stack, structure, prerequisites, status,
   security principles, and commands.
@@ -211,9 +211,9 @@ targets 3.10+, CI uses 3.12).
   `connector`, encrypted `connector_secret`, `sync_cursor`; `document` (identity, version,
   ACL, object key, tombstone); empty `chunk` with `vector` + tsvector. Composite same-tenant
   FKs everywhere ([database.md](architecture/database.md)).
-- **E:** `acme/acme_gen` (Python, Faker 40.63.0 pinned, `en_IN`): 200 employees, 12 nested
+- **E:** `kayzen/kayzen_gen` (Python, Faker 40.63.0 pinned, `en_IN`): 200 employees, 12 nested
   teams + 2 groups, 2,000 objects (900 documents, 660 tickets, 440 chats, 5 deleted at source),
-  planted cases, `truth.json`; deterministic CLI with safe overwrite ([acme/README.md](../acme/README.md)).
+  planted cases, `truth.json`; deterministic CLI with safe overwrite ([kayzen/README.md](../kayzen/README.md)).
 - **F:** Keycloak 26.8.2 in Compose (realm file, `teambrain-web` PKCE client with groups claim);
   `make seed` loads Postgres (Java task) and Keycloak (partial import, same user ids), then
   cross-verifies ([infra/keycloak/README.md](../infra/keycloak/README.md)).
@@ -222,7 +222,7 @@ targets 3.10+, CI uses 3.12).
   `connector.changes` via the Modulith outbox, scheduler (5 min default) with Postgres advisory
   locks, AES-256-GCM connector secrets, admin API ([connectors.md](architecture/connectors.md),
   [ADR 0002](adr/0002-connector-sync-model.md)).
-- **H:** Acme connector (JSONL, fingerprint + offset cursor, ACL mapping, deletions).
+- **H:** Kayzen connector (JSONL, fingerprint + offset cursor, ACL mapping, deletions).
 - **I:** GitLab handbook connector (local partial/sparse clone of
   gitlab.com/gitlab-com/content-sites/handbook, git-diff cursor, tenant-wide ACL, CC BY-SA 4.0
   attribution in metadata); `make handbook-clone` / `handbook-update`.
@@ -239,17 +239,17 @@ targets 3.10+, CI uses 3.12).
 | `SchemaMigrationTests`: order, tables, constraints, tenant isolation, chunk empty | PASS (15) |
 | Version guard: newer/same/older, out-of-order, unchanged-bump, ACL-only, delete/tombstone/restore, cross-tenant ACL | PASS (10) |
 | Generator: determinism (byte-identical), counts, nesting, ACL truth, planted cases, fake-id rules, safe overwrite | PASS (19 pytest, ruff clean) |
-| `make seed`: 200 users / 14 groups / 222 memberships in Postgres **and** Keycloak; `acme-verify` agrees on ids, nesting, every membership | PASS |
+| `make seed`: 200 users / 14 groups / 222 memberships in Postgres **and** Keycloak; `kayzen-verify` agrees on ids, nesting, every membership | PASS |
 | `make seed` again: 0 added / 0 removed, Keycloak 210 overwritten, same counts | PASS (idempotent) |
 | Sync engine: paging, cursor resume, retries + limit, non-retryable failure, rejected docs, secrets masked | PASS (11) |
 | Advisory lock: second holder refused, incl. another DB session; two live app instances never synced the same connector concurrently | PASS |
 | Kafka: events on `connector.changes`, key = tenant:source:externalId, same partition, outbox completed | PASS |
 | Admin API over HTTP: 201/400/404/409/202, no secret values in responses | PASS (6 tests + live curl) |
-| Acme connector tests (first sync, no-op, update, ACL change, delete, stale, resume, missing data) | PASS (6) |
+| Kayzen connector tests (first sync, no-op, update, ACL change, delete, stale, resume, missing data) | PASS (6) |
 | Handbook connector tests on temporary git repos (no network) | PASS (7) |
-| `make ingest` (real data): Acme 1,995 created + 5 tombstones; handbook 4,206 created; 6,201 Kafka messages, 0 unsent | PASS |
+| `make ingest` (real data): Kayzen 1,995 created + 5 tombstones; handbook 4,206 created; 6,201 Kafka messages, 0 unsent | PASS |
 | `make ingest` again: both connectors `pages=1`, all counters 0, no new Kafka messages | PASS |
-| Every live document has a non-empty ACL and an object in SeaweedFS; HR doc ACL `["g:acme:hr"]`; handbook ACL `["t:acme:all"]` | PASS |
+| Every live document has a non-empty ACL and an object in SeaweedFS; HR doc ACL `["g:kayzen:hr"]`; handbook ACL `["t:kayzen:all"]` | PASS |
 | `make test`: 100 Java tests + 19 Python tests | PASS |
 | `make infra-check` (now incl. Keycloak realm + admin login) | PASS; negative test with wrong password FAILs as expected |
 | `actionlint` on the workflow; CI `config` job simulated locally | PASS |
@@ -325,7 +325,7 @@ real connectors plus the identity and permission sync they need, so the tracker 
 | Live sync against real Drive/Confluence/Jira/Slack accounts (`make test-live-connectors`) | NOT TESTED: no credentials; 4 tests report SKIPPED |
 | Deletion latency measured (fakes): webhook → tombstone 31 ms; incremental Drive sync applying a deletion 7 ms | PASS (measured) |
 | 5-minute deletion target | Drive: ≤ ~3 min by polling (2 min interval + 1 min tick + sync). Slack/Jira/Confluence: seconds **with webhooks**; without webhooks only at reconcile (Jira/Confluence 30 min, Slack 6 h) — **not met without webhooks** |
-| Acme + handbook re-ingest under M2 code; `make seed` idempotent; `infra-check` 29/29 | PASS |
+| Kayzen + handbook re-ingest under M2 code; `make seed` idempotent; `infra-check` 29/29 | PASS |
 | actionlint; compose config; 111 doc links | PASS |
 
 ### Audit findings
@@ -365,13 +365,13 @@ Built on the M2 identities and ACLs; nothing was duplicated (the existing `Princ
 | G Cache | Redis, 5 min TTL, per tenant+user, generation counters (no stale write-back), fallback to PostgreSQL, retry of failed invalidations; `TenantStatusChanged`, `UserStatusChanged` |
 | H Early filter | `DocumentAccess.visibleDocuments`: ACL test in SQL, tenant-scoped, no deleted/quarantined |
 | I Late check | `DocumentAccess.canRead` + `AccessPolicy`: freshness (10 min), source check (200 ms, 32 concurrent), source answer can only narrow; Drive/Confluence/Jira/Slack `currentPermissions` |
-| J Oracle | `PermissionOracle` (independent) and the Acme `truth.json` |
+| J Oracle | `PermissionOracle` (independent) and the Kayzen `truth.json` |
 | K Targeted tests | principals, policy, resolution, identity, cache, document access, source checks, admin API, architecture |
 | L Property tests | jqwik leak suite, fixed seed + random seed |
 | M Freshness / performance | `RevocationFreshnessTests`, `PrincipalPerformanceTests` |
 | N Observability | `teambrain.permissions.*` metrics, `teambrain.security` log, `audit_event` |
 | O Admin | `/api/v1/admin/permissions/**`, `/users/{id}/status`, `/tenants/{slug}/status`, `/audit` |
-| P CI + docs | Acme data generated in CI, leak suite gates the build, perf report; docs below |
+| P CI + docs | Kayzen data generated in CI, leak suite gates the build, perf report; docs below |
 | Q–R Audit + fixes | below |
 
 Also fixed while testing: the scheduler started every due connector at once and could exhaust the
@@ -387,7 +387,7 @@ PostgreSQL 17 + Redis 8, fake source APIs. **No live Google/Atlassian/Slack acco
 |-------|--------|
 | `make test`: 266 Java tests + 19 Python | PASS |
 | Leak suite (jqwik): 115 worlds (≈60 with group cycles), ≈335 random changes, ≈19,200 user×document checks (≈2,400 grants), plus cross-tenant user refs | **0 leaks, 0 wrong denials**; fixed seed `20261128` + one random seed per run (printed) |
-| Acme truth oracle: 200 users × 2,000 objects (early filter, 400,000 pairs) + 10,000 sampled late checks | **0 mismatches** |
+| Kayzen truth oracle: 200 users × 2,000 objects (early filter, 400,000 pairs) + 10,000 sampled late checks | **0 mismatches** |
 | Targeted suites (nested groups, cycles, identity, ACLs, cache, private channels, late check, admin API, architecture) | PASS |
 | Revocation, 20 runs each: Drive share removed → incremental sync | p50 8–10 ms, p95 9–13 ms, max ≤ 14 ms; 20/20 |
 | … Drive share removed, stale document → late check asks Drive | p50 3–5 ms, p95 5–6 ms; 20/20 |
@@ -397,7 +397,7 @@ PostgreSQL 17 + Redis 8, fake source APIs. **No live Google/Atlassian/Slack acco
 | Revocation end to end with real scheduling | **not measured**: add the polling delay (Slack/Drive file changes ≤ 2 min interval + 1 min tick; Confluence/Jira reconcile 30 min unless webhooks or the late check catch it). 5-minute target: met for TeamBrain-side changes and for Slack/Drive via sync or the late check; **not verified against live sources** |
 | principalsOf, 2,000 users / 400 groups / 3 sources / 20,000 docs, 1,000 users each | cached p95 **0.48–0.69 ms** (target < 5), uncached p95 **2.51–5.02 ms** (target < 50), DB-only p95 1.25–1.62 ms (two runs, before and after the audit fixes) |
 | visibleDocuments (same data, limit 50) | p95 1.6–2.1 ms (no filter), 1.4–1.8 ms (title filter) |
-| End to end on the local stack (app on 18081, real Keycloak/Postgres/Redis, Acme data) | 401 without token; nested group principals; grants/denials match ACLs; Redis stopped → same decisions from PostgreSQL; disable → `USER_DISABLED` and audited; no token in logs; smoke checks PASS |
+| End to end on the local stack (app on 18081, real Keycloak/Postgres/Redis, Kayzen data) | 401 without token; nested group principals; grants/denials match ACLs; Redis stopped → same decisions from PostgreSQL; disable → `USER_DISABLED` and audited; no token in logs; smoke checks PASS |
 | Mutation testing: 12 permission bugs injected into production code (skip nested TeamBrain / source groups, keep disabled users, count inactive accounts, show deleted docs, drop the tenant filter, ignore deletion, ignore staleness, no cache invalidation, map unverified emails, prefix ACL match, accept another user's cache entry) | **12/12 caught** by the permission suites on the final code (the leak suite alone: 11; the forged cache entry needs the targeted test) |
 | Live permission checks (`make test-live-connectors`) | NOT TESTED: no credentials |
 
@@ -439,7 +439,117 @@ multi-instance cache behaviour.
   documents fresh.
 - Drive group members aren't synced (since M2): group-shared Drive files are readable by nobody.
 
-## M4–M8
+## M4 — Search, AI answers, evaluation & MVP (v0.4)
 
-Not started. Completed work, pending work, and verification results will be added
-when each milestone begins.
+Built on M3's read gate: every new read goes through `documents` and the same principals, ACL
+filter and late check. Decisions: [ADR 0005](adr/0005-indexing-search-answers.md). Architecture:
+[search-and-answers.md](architecture/search-and-answers.md), [frontend.md](architecture/frontend.md),
+[evaluation.md](architecture/evaluation.md).
+
+### Completed work
+
+| Area | Result |
+|------|--------|
+| Indexing | `document_index` queue fed by `DocumentChanged`; states pending → processing → indexed / failed (dead letter after 5 attempts, backoff); deletes remove chunks; version guard and row lock; catch-up on start; admin status / reindex / retry |
+| Extraction | Tika 3.2: text, Markdown, HTML, PDF, DOCX, XLSX, CSV, JSON; headings kept as Markdown; 25 MB / 2M-char / 60 s limits, 2 parser threads; images, media, archives title-only |
+| Chunking | heading-aware, 1,200-char target, 200 overlap, stable keys, heading path; linear-time |
+| Embeddings | provider interface: Ollama (nomic-embed-text, 768), OpenAI-compatible, hashing (tests only), none; batched, throttled, dimension-checked; 2 s query deadline + circuit breaker |
+| Storage | V9: `chunk` with `vector(768)` HNSW + weighted `search_tsv` GIN; no ACL copy (joined live) |
+| Search | keyword (OR terms, ts_rank_cd) + vector (HNSW-first, exact fallback) in parallel, RRF, document grouping, lexical reranker, late check per result, highlighted snippets, filters, facets, suggestions, preview; keyword-only when embeddings are down |
+| Answers | grounded on ≤ 8 readable passages, random-boundary prompt, injection guard + output scrub, citation validation, honest insufficient-evidence reply, conversations (follow-ups), feedback, SSE streaming of checked sentences, revocation hides old answers (V10 evidence ids), 90-day retention |
+| API | `/api/v1/me`, search, suggest, filters, documents, answers (+stream), conversations, citations, feedback; OpenAPI contract in `docs/api`; per-user rate limits |
+| Identity | tenant from the token's `tenant` claim (Keycloak user-profile attribute, admin-only), user from `sub`, client from `azp` |
+| Web | React 19 / Vite / TanStack Query / Tailwind / Zod; Keycloak PKCE sign-in, search, ask, citations, preview, feedback, profile; accessible, light/dark |
+| Evaluation | 39-question dataset across 2 tenants with permission, isolation and injection cases; retrieval, answer and security metrics; deterministic CI gate + live run |
+| Ops | metrics (`teambrain.search`, `teambrain.answers`, `teambrain.indexing.*`, `teambrain.embeddings.*`), runbook, Makefile targets, CI web job and evaluation gate |
+
+### M4 measured results
+
+Measured on 2026-11-28, macOS (Apple Silicon, 16 CPUs), local Docker, Ollama local models.
+
+| Check | Result |
+|-------|--------|
+| `./gradlew test` (Java, Testcontainers) | **324 tests, 0 failed** |
+| Kayzen Python tests | 19 passed |
+| Web: typecheck, lint, Vitest (4), production build | PASS |
+| Playwright E2E on the real stack (Keycloak, Postgres, Ollama qwen3-coder:30b): sign in → search → preview → ask → open citation → feedback → sign out; HR-only content invisible to engineering and visible to HR; unreadable document URL | **3/3 passed** |
+| Deterministic evaluation (CI gate) | hybrid Recall@10 1.0, MRR 0.939; abstention 1.0; citation precision 0.913; **security metrics all 0** |
+| Live evaluation (nomic-embed-text + qwen3-coder:30b) | hybrid Recall@10 1.0, MRR 0.957, nDCG 0.96; correctness 30/30; citation precision 0.829; groundedness 0.792; abstention 9/9; **security metrics all 0**; search p50/p95 88/157 ms; answer 1.6/3.6 s |
+| Indexing the local Kayzen + handbook corpus (6,201 docs) | 61,576 chunks in 69 s (~90 docs/s); embeddings ~141 chunks/s |
+| Live API search (61,576 chunks, real embeddings) | p50/p95 298/399–438 ms (from 555/702 before the HNSW-first query) |
+| Search performance test (20k docs / 40k chunks) | hybrid page p50/p95 127/172 ms; keyword 82/90; vector 89/96 ([m4-performance.md](reports/m4-performance.md)) |
+| actionlint, `make infra-check`, doc link check, secret scan | PASS |
+| Hosted models (OpenAI-compatible providers) | NOT TESTED |
+| Live Google/Atlassian/Slack | NOT TESTED (fakes) |
+
+### Independent audit and outcome
+
+Full table: [reports/m4-security.md](reports/m4-security.md). 1 High (chunker regex DoS), 7 Medium,
+7 Low, 4 Info. All High and Medium fixed (M2 mitigated: bounded parser threads), each with a
+regression test; all Low fixed or improved (L3 injection heuristic remains a heuristic).
+
+### Warnings / not done
+
+- Citation precision with the live model is 0.83: it sometimes over-cites (one question cited 8
+  passages). The validator removes invalid citations, not irrelevant valid ones.
+- Search on the full local corpus is ~300 ms p50 with 61k chunks, above the 200 ms the keyword path
+  alone achieves; most is the vector leg and fusion of 50+50 candidates.
+- `teambrain-dev` (password grant) is accepted by default for local tooling; production must set
+  `TEAMBRAIN_USER_CLIENTS=teambrain-web`.
+- No hosted-model or live-source verification; Python workers deferred (ADR 0005).
+
+## Quality pass (2026-11-28)
+
+Test → fix → retest across M1–M4 on the local stack, with a second live tenant (Globex). 20 defects
+fixed (1 P1, 13 P2, 6 P3), each with a test or a live re-check; 332 backend tests, 5/5 browser
+tests, live answer citation precision 0.83 → 1.0. Details: [reports/quality-pass-2026-11-28.md](reports/quality-pass-2026-11-28.md).
+
+## Product rework (2026-11-29)
+
+The M4 app worked but didn't feel like the product: no admin experience, a dashboard-like
+employee UI, and demo data that couldn't answer real questions. Corrected without starting M5:
+
+- **Employee app** rebuilt as a ChatGPT-style chat: collapsible sidebar with history (search,
+  rename, delete), centered composer (Enter/Shift+Enter, stop), Markdown answers with citation
+  chips and grouped source chips, previews, feedback. See [frontend.md](architecture/frontend.md).
+- **Workspace admin** (`/admin`, Keycloak role `teambrain-workspace-admin`, own tenant only):
+  overview from live data, connections (status, sync now, reconnect, pause, disconnect, connect
+  dialog with real OAuth hand-off; GitHub "coming soon"), users and groups.
+- **Demo content**: 16 curated, consistent Kayzen documents/tickets/threads (roadmap, mobile launch
+  decision and blockers, restricted pricing decision, leave policy, updates, runbooks), labelled
+  Demo everywhere; the GitLab handbook no longer mixes into Kayzen (opt-in `INCLUDE_HANDBOOK=true`).
+- Verified: 340 backend tests, 10 web unit tests, 8/8 Playwright journeys (employee chat, rename/
+  delete, stop, search paging, HR restriction, unreadable URL, second tenant, admin), evaluation
+  gate; the brief's questions answered from the right sources, the pricing decision withheld from
+  engineering and answered for sales.
+
+## M5 — Knowledge graph & expert finder (v0.5)
+
+Built on the M3 read gate and M4 indexing; storage decision in [ADR 0006](adr/0006-knowledge-graph-storage.md),
+design in [knowledge-graph.md](architecture/knowledge-graph.md).
+
+- **Graph** in PostgreSQL (V12): tenant-scoped entities (person, team, project, service, technology,
+  topic, decision), aliases, typed relationships and evidence (document, passage, snippet, kind,
+  weight, extractor version). Persons and teams come from the identity directory only.
+- **Extraction** (rules-v1, deterministic): owners, assignees, reporters, authors, decision sections,
+  chat speakers (sample-data and real Slack formats), technology vocabulary, "Project X" and service
+  names; first names shared by two people stay unresolved. A worker processes indexed documents
+  idempotently (replace a document's evidence, collect orphans), with retries and admin reprocess.
+- **Permissions**: a fact is only as visible as its evidence; every read joins evidence to the
+  user's readable documents, so revocation and deletion apply immediately; tenant from the token.
+- **Expert Finder** (`/api/v1/experts`, People page, chat): transparent weights, labels strong /
+  good / limited ("strong" needs direct evidence in two separate documents), honest "not enough
+  evidence"; the most specific thing in the question wins over broad topics.
+- **Chat**: people questions get expert cards plus an answer citing the experts' evidence; questions
+  naming a project, service or technology get graph evidence added to normal retrieval.
+- **Data**: 26 curated engineering items per demo company (Kafka, Atlas, payments, CDP, CRM, a
+  leadership-only Project Nimbus, an RCA, a decision, an outdated RabbitMQ note), ground truth in
+  `m5_truth.json`, `kayzen_gen export` and a real Slack / Google Drive guide
+  ([real-connectors-m5.md](testing/real-connectors-m5.md)).
+- Verified 2026-11-29: 378 backend tests (incl. graph truth tests against the generated company),
+  47 generator tests, 12 web unit tests, 15/15 browser journeys (7 for M5), evaluation security 0.
+  Measured: extraction ~627 docs/s; expert search p50 20 ms / p95 154 ms; entity detail p95 8 ms.
+
+## M6–M8
+
+Not started.

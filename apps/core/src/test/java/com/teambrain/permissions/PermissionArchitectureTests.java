@@ -3,6 +3,7 @@ package com.teambrain.permissions;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.teambrain.documents.DocumentAccess;
+import com.teambrain.documents.DocumentSearch;
 import com.teambrain.documents.Documents;
 import com.teambrain.documents.VisibleDocument;
 import com.teambrain.documents.WriteOutcome;
@@ -40,6 +41,42 @@ class PermissionArchitectureTests {
     }
 
     @Test
+    void everyRetrievalMethodTakesTheUserFirst() {
+        var methods = Arrays.stream(DocumentSearch.class.getDeclaredMethods())
+                .filter(m -> Modifier.isPublic(m.getModifiers())).toList();
+        assertThat(methods).isNotEmpty().allSatisfy(m ->
+                assertThat(m.getParameterTypes()[0]).as(m.getName()).isEqualTo(UserRef.class));
+    }
+
+    @Test
+    void onlyIndexingUsesTheIndexingInterface() throws IOException {
+        try (Stream<Path> files = Files.walk(MAIN)) {
+            var users = files.filter(p -> p.toString().endsWith(".java")).filter(p -> {
+                try {
+                    return Files.readString(p).contains("import com.teambrain.documents.indexing.");
+                } catch (IOException e) {
+                    throw new IllegalStateException(e);
+                }
+            }).map(p -> MAIN.relativize(p).toString()).toList();
+            assertThat(users).isNotEmpty().allSatisfy(p -> assertThat(p).matches("(indexing|documents)/.*"));
+        }
+    }
+
+    @Test
+    void onlyTheGraphUsesTheGraphInterface() throws IOException {
+        try (Stream<Path> files = Files.walk(MAIN)) {
+            var users = files.filter(p -> p.toString().endsWith(".java")).filter(p -> {
+                try {
+                    return Files.readString(p).contains("import com.teambrain.documents.graph.");
+                } catch (IOException e) {
+                    throw new IllegalStateException(e);
+                }
+            }).map(p -> MAIN.relativize(p).toString()).toList();
+            assertThat(users).isNotEmpty().allSatisfy(p -> assertThat(p).matches("(graph|documents)/.*"));
+        }
+    }
+
+    @Test
     void onlyTheDocumentsModuleReadsDocumentRows() throws IOException {
         try (Stream<Path> files = Files.walk(MAIN)) {
             var readers = files.filter(p -> p.toString().endsWith(".java")).filter(p -> {
@@ -50,9 +87,14 @@ class PermissionArchitectureTests {
                     throw new IllegalStateException(e);
                 }
             }).map(p -> MAIN.relativize(p).toString()).sorted().toList();
-            // ConnectorRepository only counts rows for the admin status view
+            // ConnectorRepository only counts rows for the admin status view; documents/indexing serves the
+            // indexing module only (a Modulith named interface nobody else may use)
+            // IndexStateRepository reads ids and versions only (to queue documents never indexed); documents/graph
+            // serves the graph module only, the same way
             assertThat(readers).containsExactly("connectors/internal/ConnectorRepository.java",
-                    "documents/internal/DocumentReads.java", "documents/internal/DocumentRepository.java");
+                    "documents/DocumentSearch.java", "documents/graph/GraphSource.java", "documents/indexing/ChunkStore.java",
+                    "documents/indexing/IndexingSource.java", "documents/internal/DocumentReads.java",
+                    "documents/internal/DocumentRepository.java", "indexing/internal/IndexStateRepository.java");
         }
     }
 }

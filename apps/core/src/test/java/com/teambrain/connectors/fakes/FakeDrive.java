@@ -85,7 +85,7 @@ public final class FakeDrive {
         m.put("createdTime", "2026-01-01T09:00:00Z");
         m.put("trashed", f.trashed);
         m.put("parents", List.of("root"));
-        m.put("owners", List.of(Map.of("emailAddress", "owner@acme.test", "permissionId", "p-owner")));
+        m.put("owners", List.of(Map.of("emailAddress", "owner@kayzen.test", "permissionId", "p-owner")));
         m.put("webViewLink", "https://docs.google.com/d/" + f.id);
         if (f.size >= 0) {
             m.put("size", String.valueOf(f.size));
@@ -106,7 +106,7 @@ public final class FakeDrive {
             return json(Map.of("access_token", accessToken, "refresh_token", refreshToken, "expires_in", expiresIn,
                     "token_type", "Bearer"));
         });
-        api.on("GET", "/google/drive/v3/about", r -> guarded(r, () -> json(Map.of("user", Map.of("emailAddress", "svc@acme.test", "displayName", "Svc")))));
+        api.on("GET", "/google/drive/v3/about", r -> guarded(r, () -> json(Map.of("user", Map.of("emailAddress", "svc@kayzen.test", "displayName", "Svc")))));
         api.on("GET", "/google/drive/v3/changes/startPageToken", r -> guarded(r, () -> json(Map.of("startPageToken", String.valueOf(changes.size())))));
         api.on("GET", "/google/drive/v3/files", r -> {
             var g = guard(r);

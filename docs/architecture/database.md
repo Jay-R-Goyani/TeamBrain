@@ -14,8 +14,12 @@ and run automatically when the core app starts (including `make seed` / `make in
 | V4 | `V4__connectors.sql` | `connector`, `connector_secret`, `sync_cursor` |
 | V5 | `V5__documents.sql` | `document`, `chunk` (empty in M1) |
 | V6 | `V6__document_connector_same_tenant.sql` | Makes `document.connector_id` a same-tenant reference (fix found in the M1 audit) |
-| V8 | `V8__permissions.sql` | M3: `sync_cursor.permissions_synced_at`; ACL GIN indexes switched to `jsonb_ops` (needed for `?|`), partial on live readable documents; title index; source membership / identity reverse indexes; `audit_event` |
 | V7 | `V7__source_identities_permissions_runs.sql` | M2: `source_identity`, `source_membership`, document `permission_state` / `acl_observed_at` / `last_seen_run`, connector `auth_state` / reconcile interval, reconcile cursor, `sync_run`, `webhook_event`, `oauth_state` |
+| V8 | `V8__permissions.sql` | M3: `sync_cursor.permissions_synced_at`; ACL GIN indexes switched to `jsonb_ops` (needed for `?|`), partial on live readable documents; title index; source membership / identity reverse indexes; `audit_event` |
+| V9 | `V9__indexing_search_answers.sql` | M4: `chunk` rebuilt (no ACL copy, `vector(768)` + HNSW, weighted `search_tsv`, stable `chunk_key`), `document_index` (pipeline state), `conversation`, `conversation_message`, `answer_feedback`, `search_feedback`; idempotent `connector_one_per_type` |
+| V10 | `V10__answer_evidence.sql` | `conversation_message.evidence_document_ids`: every document shown to the model for an answer, re-checked when the answer is shown again |
+| V12 | `V12__knowledge_graph.sql` | M5: `graph_entity` (tenant, type, normalized key; people linked to `app_user`), `graph_alias`, `graph_edge` (closed set of types), `graph_evidence` (document, passage, kind, snippet, weight, date, extractor version; cascades with the document), `graph_document_state` (processing per document); `conversation_message.experts` |
+| V11 | `V11__embedding_rejections.sql` | `chunk.embedding_rejected_by`: the model that refused to embed a chunk; the embedder skips it until the model changes, so one bad chunk can't block the rest |
 
 Rules:
 
@@ -42,7 +46,7 @@ document id can exist in two tenants.
 (`active`/`suspended`).
 
 ### `app_user`
-`id`, `tenant_id`, `idp_subject` (the user's id at the identity provider; for Acme users this
+`id`, `tenant_id`, `idp_subject` (the user's id at the identity provider; for Kayzen users this
 equals the Keycloak user id, which equals `app_user.id`), `email` (lower-case, unique **per
 tenant**, not globally), `display_name`, `status`, `attributes` (jsonb profile data).
 
@@ -132,11 +136,19 @@ See [identity-and-permissions.md](identity-and-permissions.md) for how they're u
 - `sync_cursor.permissions_synced_at`: when the connector last finished a run that would have seen
   every permission change (see [permissions.md](permissions.md#freshness)).
 
-### `chunk`
-Prepared for the indexing milestone and **empty in M1**: `document_id` (same tenant),
-`ordinal`, `content`, `metadata`, `acl` (copied from the document so retrieval can filter
-without a join), `embedding vector` (dimension fixed once a model is chosen; vector index
-added then), and a generated `content_tsv` with a GIN index for full-text search.
+### `chunk` (M4)
+One row per chunk: `tenant_id`, `document_id` (same tenant), `document_version`, `ordinal`,
+`chunk_key` (sha-256, unique), `heading`, `content`, character span, `token_estimate`,
+`embedding vector(768)` + `embedding_model`, `search_tsv` (title A, heading B, text). Indexes:
+GIN on `search_tsv`, HNSW (cosine) on `embedding`. **No ACL column**: retrieval joins the document's
+live ACL. Details: [search-and-answers.md](search-and-answers.md).
+
+### `document_index`, conversations, feedback (M4)
+`document_index`: status (`pending`, `processing`, `indexed`, `failed`, `deleted`), target and indexed
+version, attempts, next attempt, lock expiry, last error (≤ 500 chars, never content), chunk count.
+`conversation` / `conversation_message` (role, content, status, citations jsonb, evidence ids, model,
+latency): composite foreign keys keep them in the owner's tenant. `answer_feedback` (one per user and
+answer), `search_feedback` (keyed query hash, never the query).
 
 ## ACL representation
 
@@ -177,10 +189,10 @@ docker compose exec postgres psql -U teambrain -d teambrain
 ```sql
 SELECT version, description, success FROM flyway_schema_history ORDER BY installed_rank;
 SELECT slug, name FROM tenant;
-SELECT count(*) FROM app_user WHERE tenant_id = (SELECT id FROM tenant WHERE slug = 'acme');
+SELECT count(*) FROM app_user WHERE tenant_id = (SELECT id FROM tenant WHERE slug = 'kayzen');
 SELECT g.group_key, p.group_key AS parent FROM user_group g LEFT JOIN user_group p ON p.id = g.parent_group_id;
 SELECT source, count(*) FILTER (WHERE deleted_at IS NULL) AS live, count(*) FILTER (WHERE deleted_at IS NOT NULL) AS deleted
   FROM document GROUP BY source;
-SELECT external_id, title, acl FROM document WHERE acl @> '["g:acme:hr"]';
+SELECT external_id, title, acl FROM document WHERE acl @> '["g:kayzen:hr"]';
 SELECT c.name, s.status, s.last_success_at, s.last_run_stats FROM sync_cursor s JOIN connector c ON c.id = s.connector_id;
 ```

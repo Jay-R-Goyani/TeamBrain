@@ -5,13 +5,13 @@ Each idea: what it is, why TeamBrain needs it, where it lives, and a small examp
 ## Principal
 
 **What.** A name for someone, or a set of people, that a permission can be given to. In TeamBrain
-it's a string like `g:acme:eng` (group `eng` in tenant `acme`).
+it's a string like `g:kayzen:eng` (group `eng` in tenant `kayzen`).
 **Why.** Sources speak different languages (Drive accounts, Slack channels, Jira roles). Turning all
 of them into one kind of string lets one check work everywhere.
 **Where.** `permissions/Principal.java`.
-**Example.** `u:acme:priya@acme.in`, `s:acme:slack:C0123` (members of a Slack channel),
-`t:acme:all` (everyone at Acme). `Principal.normalize(" u:acme:Priya@Acme.in")` gives
-`u:acme:priya@acme.in`.
+**Example.** `u:kayzen:priya@kayzen.tech`, `s:kayzen:slack:C0123` (members of a Slack channel),
+`t:kayzen:all` (everyone at Kayzen). `Principal.normalize(" u:kayzen:Priya@Kayzen.tech")` gives
+`u:kayzen:priya@kayzen.tech`.
 
 ## ACL (access control list)
 
@@ -19,7 +19,7 @@ of them into one kind of string lets one check work everywhere.
 match is enough; an empty list means nobody.
 **Why.** It's stored with each document, so deciding access is a lookup, not a call to the source.
 **Where.** `document.acl`; `permissions/Acl.java`.
-**Example.** `["g:acme:hr", "u:acme:ceo@acme.in"]`: HR and the CEO. Confluence's "space AND page
+**Example.** `["g:kayzen:hr", "u:kayzen:ceo@kayzen.tech"]`: HR and the CEO. Confluence's "space AND page
 restriction" is turned into a plain list at sync time (the intersection), never into something wider.
 
 ## Identity mapping
@@ -28,9 +28,9 @@ restriction" is turned into a plain list at sync time (the intersection), never 
 **Why.** Documents name source accounts; people log in as TeamBrain users. A wrong link shows one
 person's documents to another.
 **Where.** `identity/SourceIdentities.java`.
-**Example.** Slack says U123's verified email is `priya@acme.in` and exactly one TeamBrain user has
+**Example.** Slack says U123's verified email is `priya@kayzen.tech` and exactly one TeamBrain user has
 it → mapped. Same display name "Priya S." → never mapped. Two Slack accounts both verified as
-`priya@acme.in` → neither is mapped; an admin chooses.
+`priya@kayzen.tech` → neither is mapped; an admin chooses.
 
 ## Nested groups
 
@@ -38,7 +38,7 @@ it → mapped. Same display name "Priya S." → never mapped. Two Slack accounts
 `eng-payments`.
 **Why.** Real organisations share with the big group; members sit in small ones.
 **Where.** `group_member.member_group_id`, `user_group.parent_group_id`, `source_membership`.
-**Example.** Ravi is in `eng-payments`. A document shared with `g:acme:eng` must be readable by him.
+**Example.** Ravi is in `eng-payments`. A document shared with `g:kayzen:eng` must be readable by him.
 
 ## Recursive SQL
 
@@ -59,7 +59,7 @@ With A ⊂ B ⊂ A: round 1 finds A, round 2 B, round 3 A again (dropped), done.
 
 ## PostgreSQL array overlap and GIN indexes
 
-**What.** `acl ?| ARRAY['g:acme:eng','t:acme:all']` asks "does the JSON array contain any of these?".
+**What.** `acl ?| ARRAY['g:kayzen:eng','t:kayzen:all']` asks "does the JSON array contain any of these?".
 A GIN index stores, for every principal, which rows contain it, like the index at the back of a book.
 **Why.** Filtering must happen in the database (we never fetch everything and filter in Java), and it
 must be fast for thousands of documents.
@@ -72,7 +72,7 @@ must be fast for thousands of documents.
 **What.** Removing documents the user can't see *inside the query* that finds candidates.
 **Why.** Anything that never leaves the database can't leak. It's also how search (M4) will work.
 **Where.** `DocumentAccess.visibleDocuments`.
-**Example.** Priya searches "travel"; the SQL already contains `tenant_id = acme AND acl ?| her
+**Example.** Priya searches "travel"; the SQL already contains `tenant_id = kayzen AND acl ?| her
 principals AND deleted_at IS NULL`.
 
 ## Late checking
@@ -137,8 +137,8 @@ and printed a two-group world showing it.
 **Why.** Asserting against hand-written expectations only tests what you thought of. If the oracle
 reuses production code, it repeats production's bugs, so it must be independent.
 **Where.** `PermissionOracle` (loops over in-memory sets, no SQL, no cache) and `truth.json` from the
-Python generator (`AcmeTruthOracleTests`).
-**Example.** 200 Acme users × 2,000 objects: production's visibility equals the generator's reader
+Python generator (`KayzenTruthOracleTests`).
+**Example.** 200 Kayzen users × 2,000 objects: production's visibility equals the generator's reader
 lists for all 400,000 pairs.
 
 ## Tenant isolation
@@ -147,8 +147,8 @@ lists for all 400,000 pairs.
 **Why.** TeamBrain is multi-tenant; a cross-tenant leak is the worst kind.
 **Where.** `tenant_id` in every query; the tenant inside every principal; tenant + user in cache keys
 and entries; composite foreign keys (`(id, tenant_id)`).
-**Example.** Tenants `acme` and `globex` both have a group `eng` and a user `sam@x.test`. Their
-principals are `g:acme:eng` vs `g:globex:eng`, so even a document row wrongly naming acme's group in
+**Example.** Tenants `kayzen` and `globex` both have a group `eng` and a user `sam@x.test`. Their
+principals are `g:kayzen:eng` vs `g:globex:eng`, so even a document row wrongly naming kayzen's group in
 globex's tenant is invisible to both (tested).
 
 ## Mutation testing (how we know the tests work)

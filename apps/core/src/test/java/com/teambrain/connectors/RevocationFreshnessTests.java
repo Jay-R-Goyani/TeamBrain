@@ -88,7 +88,7 @@ class RevocationFreshnessTests {
 
     void importAlice(List<IdentitySnapshot.Group> groups, List<IdentitySnapshot.Membership> memberships) {
         identityImport.importSnapshot(tenant.slug(), tenant.name(), new IdentitySnapshot(
-                List.of(new IdentitySnapshot.User(alice, "alice@acme.test", "Alice", null, Map.of())), groups, memberships));
+                List.of(new IdentitySnapshot.User(alice, "alice@kayzen.test", "Alice", null, Map.of())), groups, memberships));
     }
 
     UserRef alice() {
@@ -143,7 +143,7 @@ class RevocationFreshnessTests {
         for (int i = 0; i < RUNS; i++) {
             var f = drive.file("f-" + i, "File " + i);
             f.content = "x";
-            f.permissions.add(user("p-alice", "alice@acme.test"));
+            f.permissions.add(user("p-alice", "alice@kayzen.test"));
         }
         return drive;
     }
@@ -197,7 +197,7 @@ class RevocationFreshnessTests {
     void slackPrivateChannelMemberRemovedThenSync() throws IOException {
         var slack = new FakeSlack();
         slack.install(FakeSources.API);
-        slack.user("U1", "alice@acme.test");
+        slack.user("U1", "alice@kayzen.test");
         long ts = Instant.now().minusSeconds(3600).getEpochSecond();
         for (int i = 0; i < RUNS; i++) {
             slack.channel("G" + i, "private-" + i, true, "U1").messages.add(message(ts + ".0001" + (10 + i), "U1", "m"));
@@ -225,7 +225,7 @@ class RevocationFreshnessTests {
         var c = connectors.create(new CreateConnector(tenant.slug(), "fake", "fake", Map.of(), Map.of(), true, null));
         for (int i = 0; i < RUNS; i++) {
             groups.add(new IdentitySnapshot.Group(UUID.randomUUID(), "team-" + i, "Team " + i, null, null));
-            memberships.add(IdentitySnapshot.Membership.user("team-" + i, "alice@acme.test"));
+            memberships.add(IdentitySnapshot.Membership.user("team-" + i, "alice@kayzen.test"));
         }
         importAlice(groups, memberships);
         var page = new ArrayList<SourceDocument>();

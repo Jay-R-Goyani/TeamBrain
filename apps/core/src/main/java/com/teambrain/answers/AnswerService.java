@@ -1,0 +1,418 @@
+package com.teambrain.answers;
+
+import com.teambrain.answers.ChatProvider.Source;
+import com.teambrain.answers.internal.CitationValidator;
+import com.teambrain.answers.internal.ConversationRepository.Message;
+import com.teambrain.answers.internal.ConversationRepository;
+import com.teambrain.answers.internal.DraftFilter;
+import com.teambrain.answers.internal.InjectionGuard;
+import com.teambrain.answers.internal.PromptBuilder;
+import com.teambrain.graph.ExpertFinder.Expert;
+import com.teambrain.graph.ExpertFinder;
+import com.teambrain.graph.KnowledgeGraph;
+import com.teambrain.permissions.CurrentUsers.CurrentUser;
+import com.teambrain.search.SearchService.Evidence;
+import com.teambrain.search.SearchService.PassageAddress;
+import com.teambrain.search.SearchService;
+import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PreDestroy;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+/**
+ * Question → permission-aware retrieval → prompt → model → citation validation → stored answer.
+ *
+ * <p>The model only ever sees passages that passed both permission checks for this user, and
+ * only the user's own earlier questions (never earlier answers, which may cite documents the user
+ * has since lost access to). Nothing is shown as an answer unless it cites at least one of the
+ * passages it was given.
+ */
+@Service
+public class AnswerService {
+
+    private static final Logger log = LoggerFactory.getLogger(AnswerService.class);
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC);
+    public static final String NOT_ENOUGH = "I couldn't find enough information in the sources you have access to "
+            + "to answer that. Try rephrasing, or search for the document directly.";
+    public static final String UNAVAILABLE = "The answer service is unavailable right now. Search still works; "
+            + "please try again shortly.";
+    public static final String HIDDEN = "This answer is hidden because one or more of its sources is no longer "
+            + "available to you.";
+
+    // "who knows Kafka?", "who worked on Atlas?", "who can help with…", "our Kubernetes expert"
+    private static final Pattern PEOPLE = Pattern.compile("(?i)\\bwho(?:m)?\\b[^?]*\\b(?:knows?|worked|works|working|"
+            + "can help|could help|owns?|owned|leads?|led|built|maintains?|understands?|has experience|is responsible|"
+            + "should i (?:ask|contact|talk to)|can i ask|to ask|to contact)\\b|\\b(?:experts?|best person|go-to person|"
+            + "point of contact|people who)\\b");
+    private static final int EXPERT_EVIDENCE = 6;
+
+    private final SearchService search;
+    private final ExpertFinder experts;
+    private final KnowledgeGraph graph;
+    private final ChatProvider provider;
+    private final ConversationRepository conversations;
+    private final AnswerProperties props;
+    private final MeterRegistry meters;
+    private final Clock clock;
+    private final ExecutorService models = Executors.newVirtualThreadPerTaskExecutor();
+
+    @PreDestroy
+    void close() {
+        models.shutdownNow();
+    }
+
+    public AnswerService(SearchService search, ExpertFinder experts, KnowledgeGraph graph, ChatProvider provider,
+            ConversationRepository conversations, AnswerProperties props, MeterRegistry meters, Clock clock) {
+        this.search = search;
+        this.experts = experts;
+        this.graph = graph;
+        this.provider = provider;
+        this.conversations = conversations;
+        this.props = props;
+        this.meters = meters;
+        this.clock = clock;
+    }
+
+    public enum Status {
+        ANSWERED, INSUFFICIENT_EVIDENCE, ERROR
+    }
+
+    /** {@code experts}: people the answer is about, for questions like "who knows Kafka?" (empty otherwise). */
+    public record Answer(UUID conversationId, UUID messageId, Status status, String text, List<Citation> citations,
+            String model, long latencyMs, List<Expert> experts) {
+    }
+
+    /** Streaming callbacks: progress, then raw text pieces as the model writes them. */
+    public interface Listener {
+        Listener NONE = new Listener() {
+        };
+
+        default void stage(String stage) {
+        }
+
+        default void delta(String text) {
+        }
+    }
+
+    public static class NotFound extends RuntimeException {
+        public NotFound(String what) {
+            super(what + " not found");
+        }
+    }
+
+    public static class InvalidQuestion extends RuntimeException {
+        InvalidQuestion() {
+            super("question must be 1-2000 characters");
+        }
+    }
+
+    public Answer ask(CurrentUser user, String question, UUID conversationId, Listener listener) {
+        long started = System.nanoTime();
+        String q = question == null ? "" : question.strip();
+        if (q.isEmpty() || q.length() > 2000) {
+            throw new InvalidQuestion();
+        }
+        var tenantId = user.ref().tenantId();
+        var userId = user.ref().userId();
+        // a new conversation is only created once there is an answer to put in it
+        UUID conversation = conversationId == null ? null
+                : conversations.find(tenantId, userId, conversationId).map(c -> c.id())
+                        .orElseThrow(() -> new NotFound("conversation"));
+        var earlier = conversation == null ? List.<String>of() : earlierQuestions(tenantId, userId, conversation);
+        Instant askedAt = clock.instant();
+
+        listener.stage("retrieving");
+        String retrieval = retrievalQuery(q, earlier);
+        // the graph adds evidence: for people questions the passages that rank the experts, for other
+        // questions what it knows about the projects and technologies named; search fills the rest
+        var people = asksForPeople(q) ? experts.find(user.ref(), retrieval, 5) : null;
+        var found = new ArrayList<Evidence>();
+        if (people != null) {
+            found.addAll(search.evidenceAt(user.ref(), evidenceOf(people.experts())));
+        } else {
+            found.addAll(search.evidenceAt(user.ref(), graph.contextFor(user.ref(), retrieval, 3)));
+        }
+        found.addAll(search.evidence(user.ref(), retrieval, props.maxEvidence(), props.perDocument()));
+        var evidence = budget(distinct(found));
+        var sources = new ArrayList<Source>();
+        var byId = new LinkedHashMap<String, Evidence>();
+        for (int i = 0; i < evidence.size(); i++) {
+            var e = evidence.get(i);
+            String id = "S" + (i + 1);
+            byId.put(id, e);
+            sources.add(new Source(id, e.title(), e.section(), e.updatedAt() == null ? null : DAY.format(e.updatedAt()),
+                    e.text()));
+        }
+
+        Status status;
+        String text;
+        var citations = new ArrayList<Citation>();
+        String model = provider.model();
+        if (sources.isEmpty()) {
+            status = Status.INSUFFICIENT_EVIDENCE;
+            text = NOT_ENOUGH;
+        } else {
+            listener.stage("generating");
+            var flagged = new ArrayList<String>();
+            evidence.forEach(e -> flagged.addAll(InjectionGuard.flagged(e.text())));
+            var draft = new DraftFilter(flagged, listener::delta);
+            Future<String> generation = models.submit(() -> {
+                var grounding = PromptBuilder.build(user.tenantSlug(), q, earlier, sources, notes(people, byId));
+                String generated = provider.stream(grounding, draft::accept);
+                draft.finish();
+                return generated;
+            });
+            try {
+                // the whole generation has a deadline: a stalled stream can't hold the request forever
+                String raw = generation.get(props.timeout().toMillis(), TimeUnit.MILLISECONDS);
+                // drop any restated injected instruction before validating what's left
+                String scrubbed = InjectionGuard.scrub(raw == null ? "" : raw, flagged);
+                if (!scrubbed.equals(raw)) {
+                    meters.counter("teambrain.answers.injection_scrubbed").increment();
+                }
+                var shown = new LinkedHashMap<String, String>();
+                byId.forEach((id, e) -> shown.put(id, Objects.toString(e.title(), "") + "\n" + Objects.toString(e.section(), "") + "\n" + e.text()));
+                var validated = CitationValidator.validate(scrubbed, shown);
+                if (validated.droppedMarkers() > 0) {
+                    meters.counter("teambrain.answers.invalid_citations").increment(validated.droppedMarkers());
+                }
+                if (validated.correctedCitations() > 0) {
+                    meters.counter("teambrain.answers.corrected_citations").increment(validated.correctedCitations());
+                }
+                if (validated.insufficient()) {
+                    status = Status.INSUFFICIENT_EVIDENCE;
+                    text = NOT_ENOUGH;
+                } else {
+                    status = Status.ANSWERED;
+                    text = renumber(validated.text(), validated.citedIds(), byId, citations);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                generation.cancel(true);
+                status = Status.ERROR;
+                text = UNAVAILABLE;
+            } catch (TimeoutException | ExecutionException | RuntimeException e) {
+                generation.cancel(true);
+                Throwable cause = e instanceof ExecutionException ee ? ee.getCause() : e;
+                log.warn("Answer generation failed ({}): {}", model, cause.getClass().getSimpleName());
+                meters.counter("teambrain.answers.errors", "model", model).increment();
+                status = Status.ERROR;
+                text = UNAVAILABLE;
+            }
+        }
+        long latency = (System.nanoTime() - started) / 1_000_000;
+        if (conversation == null) {
+            conversation = conversations.create(tenantId, userId, q);
+        }
+        conversations.addMessage(tenantId, conversation, "user", q, null, List.of(), List.of(), List.of(), null, null,
+                askedAt);
+        List<Expert> named = people == null || status == Status.ERROR ? List.of() : people.experts();
+        var shown = new LinkedHashSet<UUID>();
+        evidence.forEach(e -> shown.add(e.documentId()));
+        named.forEach(x -> x.reasons().forEach(r -> shown.add(r.documentId())));
+        UUID messageId = conversations.addMessage(tenantId, conversation, "assistant", text,
+                status.name().toLowerCase(), citations, List.copyOf(shown), named, model, (int) latency, clock.instant());
+        meters.timer("teambrain.answers", "status", status.name().toLowerCase())
+                .record(Duration.ofMillis(latency));
+        return new Answer(conversation, messageId, status, text, citations, model, latency, named);
+    }
+
+    public record ConversationView(UUID id, String title, Instant createdAt, Instant updatedAt, List<Message> messages) {
+    }
+
+    /**
+     * A conversation with every cited document re-checked now. An answer citing anything the user
+     * can no longer read is hidden entirely (its text may repeat what that document said).
+     */
+    public Optional<ConversationView> conversation(CurrentUser user, UUID id) {
+        var tenantId = user.ref().tenantId();
+        var userId = user.ref().userId();
+        return conversations.find(tenantId, userId, id).map(c -> {
+            var messages = conversations.messages(tenantId, userId, id);
+            // everything the model saw for each answer, cited or not, must still be readable
+            var used = new HashSet<UUID>();
+            messages.forEach(m -> {
+                m.citations().forEach(ci -> used.add(ci.documentId()));
+                used.addAll(m.evidence());
+            });
+            var readable = search.stillReadable(user.ref(), used);
+            var out = new ArrayList<Message>();
+            for (var m : messages) {
+                boolean revoked = m.citations().stream().anyMatch(ci -> !readable.contains(ci.documentId()))
+                        || m.evidence().stream().anyMatch(doc -> !readable.contains(doc));
+                out.add(revoked ? new Message(m.id(), m.role(), HIDDEN, m.status(), List.of(), m.model(), m.latencyMs(),
+                        m.createdAt(), List.of(), List.of()) : withoutEvidence(m));
+            }
+            return new ConversationView(c.id(), c.title(), c.createdAt(), c.updatedAt(), out);
+        });
+    }
+
+    // which documents were used is internal: the client gets the citations
+    private static Message withoutEvidence(Message m) {
+        return new Message(m.id(), m.role(), m.content(), m.status(), m.citations(), m.model(), m.latencyMs(),
+                m.createdAt(), List.of(), m.experts());
+    }
+
+    public List<ConversationRepository.Conversation> conversations(CurrentUser user, int limit) {
+        return conversations.list(user.ref().tenantId(), user.ref().userId(), Math.min(Math.max(limit, 1), 100));
+    }
+
+    public Optional<ConversationRepository.Conversation> rename(CurrentUser user, UUID id, String title) {
+        return conversations.rename(user.ref().tenantId(), user.ref().userId(), id, title.strip());
+    }
+
+    public boolean delete(CurrentUser user, UUID id) {
+        return conversations.delete(user.ref().tenantId(), user.ref().userId(), id);
+    }
+
+    /** One citation of one of the user's answers, if its document is still readable. */
+    public Optional<Citation> citation(CurrentUser user, UUID messageId, int n) {
+        return conversations.message(user.ref().tenantId(), user.ref().userId(), messageId)
+                .flatMap(m -> m.citations().stream().filter(c -> c.n() == n).findFirst())
+                .filter(c -> !search.stillReadable(user.ref(), List.of(c.documentId())).isEmpty());
+    }
+
+    public void feedback(CurrentUser user, UUID messageId, String rating, String reason, String comment) {
+        var message = conversations.message(user.ref().tenantId(), user.ref().userId(), messageId)
+                .filter(m -> m.role().equals("assistant"))
+                .orElseThrow(() -> new NotFound("answer"));
+        conversations.feedback(user.ref().tenantId(), user.ref().userId(), message.id(), rating, reason, comment);
+        meters.counter("teambrain.answers.feedback", "rating", rating).increment();
+    }
+
+    @Scheduled(cron = "${teambrain.answers.retention-cron:0 30 3 * * *}")
+    void purge() {
+        int n = conversations.purgeOlderThan(clock.instant().minus(props.retention()));
+        if (n > 0) {
+            log.info("Deleted {} conversations older than {}", n, props.retention());
+        }
+    }
+
+    private List<String> earlierQuestions(UUID tenantId, UUID userId, UUID conversation) {
+        var questions = conversations.messages(tenantId, userId, conversation).stream()
+                .filter(m -> m.role().equals("user")).map(Message::content).toList();
+        return questions.subList(Math.max(0, questions.size() - props.historyTurns()), questions.size());
+    }
+
+    // a short follow-up ("and for contractors?") is searched together with the previous question
+    static String retrievalQuery(String question, List<String> earlier) {
+        if (earlier.isEmpty() || question.split("\\s+").length > 8) {
+            return question;
+        }
+        return earlier.getLast() + " " + question;
+    }
+
+    /** "Who knows Kafka?", "who worked on Atlas?", "our Kubernetes expert": answered with the Expert Finder. */
+    public static boolean asksForPeople(String question) {
+        return PEOPLE.matcher(question).find();
+    }
+
+    // the passages behind the experts' strongest reasons, best expert first
+    private static List<PassageAddress> evidenceOf(List<Expert> experts) {
+        var out = new LinkedHashSet<PassageAddress>();
+        for (var x : experts) {
+            for (var r : x.reasons()) {
+                if (r.passage() != null && out.size() < EXPERT_EVIDENCE) {
+                    out.add(new PassageAddress(r.documentId(), r.passage()));
+                }
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    // the same passage can come from the graph and from search
+    private static List<Evidence> distinct(List<Evidence> evidence) {
+        var seen = new HashSet<UUID>();
+        return evidence.stream().filter(e -> seen.add(e.chunkId())).toList();
+    }
+
+    /** The ranked people, for the model to describe; each line points at the sources that back it. */
+    private static String notes(ExpertFinder.Result people, Map<String, Evidence> byId) {
+        if (people == null) {
+            return null;
+        }
+        if (people.experts().isEmpty()) {
+            return "TeamBrain found no one with evidence for this in the sources you were given. Don't name anyone.";
+        }
+        var out = new StringBuilder("People TeamBrain ranked for this question from the sources above (strongest "
+                + "evidence first). Describe them only as the sources show, cite the sources, not this list:\n");
+        int i = 0;
+        for (var x : people.experts()) {
+            var ids = new ArrayList<String>();
+            x.reasons().forEach(r -> byId.forEach((id, e) -> {
+                if (e.documentId().equals(r.documentId()) && !ids.contains(id)) {
+                    ids.add(id);
+                }
+            }));
+            out.append(++i).append(". ").append(x.name());
+            if (x.title() != null || x.team() != null) {
+                out.append(" (").append(String.join(", ", Stream.of(x.title(), x.team()).filter(Objects::nonNull)
+                        .toList())).append(')');
+            }
+            out.append(": ").append(x.strength().label()).append(" evidence. ")
+                    .append(String.join("; ", x.reasons().stream().map(ExpertFinder.Reason::text).toList()));
+            if (!ids.isEmpty()) {
+                out.append(" [sources ").append(String.join(", ", ids)).append(']');
+            }
+            out.append('\n');
+        }
+        if (people.insufficient()) {
+            out.append("None of them has strong or good evidence: say the evidence is limited rather than calling anyone an expert.\n");
+        }
+        return out.toString();
+    }
+
+    private List<Evidence> budget(List<Evidence> evidence) {
+        var out = new ArrayList<Evidence>();
+        int used = 0;
+        for (var e : evidence) {
+            if (used + e.text().length() > props.contextChars() && !out.isEmpty()) {
+                break;
+            }
+            out.add(e);
+            used += e.text().length();
+        }
+        return out;
+    }
+
+    // citations are renumbered 1..n in order of first use, so [S4][S1] becomes [1][2] for the reader
+    private static String renumber(String text, List<String> cited, LinkedHashMap<String, Evidence> byId,
+            List<Citation> out) {
+        String result = text;
+        int n = 0;
+        for (String id : cited) {
+            n++;
+            var e = byId.get(id);
+            String snippet = e.text().length() > 300 ? e.text().substring(0, 297) + "..." : e.text();
+            out.add(new Citation(n, e.documentId(), e.passage(), e.title(), e.url(), e.source(), e.section(), snippet,
+                    e.docType(), e.updatedAt()));
+            result = result.replace("[" + id + "]", "[#" + n + "]");
+        }
+        return result.replace("[#", "[");
+    }
+}

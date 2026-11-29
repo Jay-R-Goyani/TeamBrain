@@ -27,7 +27,7 @@ class IdentityImportTests {
 
     static IdentitySnapshot snapshot(String suffix, List<IdentitySnapshot.Membership> memberships) {
         return new IdentitySnapshot(
-                List.of(user("a" + suffix + "@acme.in"), user("b" + suffix + "@acme.in")),
+                List.of(user("a" + suffix + "@kayzen.tech"), user("b" + suffix + "@kayzen.tech")),
                 List.of(new IdentitySnapshot.Group(UUID.nameUUIDFromBytes(("eng" + suffix).getBytes()), "eng", "Eng",
                                 null, null),
                         new IdentitySnapshot.Group(UUID.nameUUIDFromBytes(("pay" + suffix).getBytes()), "eng-payments",
@@ -38,7 +38,7 @@ class IdentityImportTests {
     @Test
     void importIsIdempotentAndBuildsTheGroupTree() {
         String slug = "imp-" + UUID.randomUUID().toString().substring(0, 6);
-        var s = snapshot(slug, List.of(IdentitySnapshot.Membership.user("eng-payments", "a" + slug + "@acme.in")));
+        var s = snapshot(slug, List.of(IdentitySnapshot.Membership.user("eng-payments", "a" + slug + "@kayzen.tech")));
 
         var first = identityImport.importSnapshot(slug, "Imp", s);
         var second = identityImport.importSnapshot(slug, "Imp", s);
@@ -58,8 +58,8 @@ class IdentityImportTests {
     @Test
     void membershipsNoLongerInTheSnapshotAreRemoved() {
         String slug = "imp-" + UUID.randomUUID().toString().substring(0, 6);
-        String a = "a" + slug + "@acme.in";
-        String b = "b" + slug + "@acme.in";
+        String a = "a" + slug + "@kayzen.tech";
+        String b = "b" + slug + "@kayzen.tech";
         identityImport.importSnapshot(slug, "Imp", snapshot(slug, List.of(
                 IdentitySnapshot.Membership.user("eng", a), IdentitySnapshot.Membership.user("eng", b),
                 IdentitySnapshot.Membership.group("eng", "eng-payments"))));
@@ -75,7 +75,7 @@ class IdentityImportTests {
     void unknownMemberFailsTheWholeImport() {
         String slug = "imp-" + UUID.randomUUID().toString().substring(0, 6);
         assertThatThrownBy(() -> identityImport.importSnapshot(slug, "Imp", snapshot(slug,
-                List.of(IdentitySnapshot.Membership.user("eng", "ghost@acme.in")))))
+                List.of(IdentitySnapshot.Membership.user("eng", "ghost@kayzen.tech")))))
                 .isInstanceOf(IllegalArgumentException.class);
         // transactional: nothing from the failed import is left behind
         assertThat(count("SELECT count(*) FROM tenant WHERE slug = ?", slug)).isZero();

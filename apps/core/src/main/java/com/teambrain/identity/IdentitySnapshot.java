@@ -6,7 +6,7 @@ import java.util.UUID;
 
 /**
  * The full set of users, groups and memberships for one tenant, as provided by an identity
- * source (the Acme generator for now; an IdP or directory sync later).
+ * source (the Kayzen generator for now; an IdP or directory sync later).
  */
 public record IdentitySnapshot(List<User> users, List<Group> groups, List<Membership> memberships) {
 

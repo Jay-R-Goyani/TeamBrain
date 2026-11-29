@@ -28,10 +28,14 @@ class SecurityConfiguration {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/api/v1/ping").permitAll()
+                        // the API contract itself (no data)
+                        .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         // these check their own credentials: webhook signatures and single-use OAuth state
                         .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/oauth/callback").permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("teambrain-admin")
+                        // a company's own admins; the controller also requires an active user of the token's tenant
+                        .requestMatchers("/api/v1/workspace/**").hasRole("teambrain-workspace-admin")
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(keycloakRoles())));
         return http.build();

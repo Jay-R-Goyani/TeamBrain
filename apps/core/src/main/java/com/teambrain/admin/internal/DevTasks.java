@@ -29,19 +29,22 @@ class DevTasks implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(DevTasks.class);
 
     private final String task;
-    private final Path acmeDir;
+    private final Path kayzenDir;
     private final Path handbookRepo;
+    private final boolean includeHandbook;
     private final IdentityImport identityImport;
     private final ConnectorService connectors;
     private final JsonMapper json;
     private final ConfigurableApplicationContext context;
 
-    DevTasks(@Value("${teambrain.task}") String task, @Value("${teambrain.acme.data-dir}") Path acmeDir,
-            @Value("${teambrain.handbook.repo-path}") Path handbookRepo, IdentityImport identityImport,
+    DevTasks(@Value("${teambrain.task}") String task, @Value("${teambrain.kayzen.data-dir}") Path kayzenDir,
+            @Value("${teambrain.handbook.repo-path}") Path handbookRepo,
+            @Value("${teambrain.ingest.include-handbook:false}") boolean includeHandbook, IdentityImport identityImport,
             ConnectorService connectors, JsonMapper json, ConfigurableApplicationContext context) {
         this.task = task;
-        this.acmeDir = acmeDir.toAbsolutePath().normalize();
+        this.kayzenDir = kayzenDir.toAbsolutePath().normalize();
         this.handbookRepo = handbookRepo.toAbsolutePath().normalize();
+        this.includeHandbook = includeHandbook;
         this.identityImport = identityImport;
         this.connectors = connectors;
         this.json = json;
@@ -66,7 +69,7 @@ class DevTasks implements ApplicationRunner {
     }
 
     private void seed() {
-        var files = new AcmeIdentityFiles(acmeDir, json);
+        var files = new KayzenIdentityFiles(kayzenDir, json);
         var tenant = files.tenant();
         var result = identityImport.importSnapshot(tenant.slug(), tenant.name(), files.snapshot());
         log.info("Seeded tenant '{}' ({}): {} users, {} groups, {} memberships ({} added, {} removed)",
@@ -74,15 +77,23 @@ class DevTasks implements ApplicationRunner {
                 result.membershipsAdded(), result.membershipsRemoved());
     }
 
-    /** Registers the Acme (and, if cloned, handbook) connectors for the Acme tenant and syncs them once. */
+    /**
+     * Registers the Kayzen connector for the Kayzen tenant and syncs it once. The GitLab handbook is
+     * another company's content: it joins only when asked for (INCLUDE_HANDBOOK=true), otherwise
+     * Kayzen's answers would quote GitLab's policies as Kayzen's.
+     */
     private int ingest() {
-        String tenant = new AcmeIdentityFiles(acmeDir, json).tenant().slug();
+        var company = new KayzenIdentityFiles(kayzenDir, json).tenant();
+        String tenant = company.slug();
         int failures = 0;
-        var acme = connectors.ensure(new CreateConnector(tenant, "acme", "Acme Retail",
-                Map.of("path", acmeDir.toString()), Map.of(), true, null));
-        failures += report("Acme Retail", connectors.syncNow(acme.id()));
+        // named after the company the dataset was generated for (Kayzen Technology, or a second test company)
+        var sample = connectors.ensure(new CreateConnector(tenant, "kayzen", company.name(),
+                Map.of("path", kayzenDir.toString()), Map.of(), true, null));
+        failures += report(company.name(), connectors.syncNow(sample.id()));
 
-        if (Files.isDirectory(handbookRepo.resolve(".git"))) {
+        if (!includeHandbook) {
+            log.info("Not adding the GitLab handbook (make ingest INCLUDE_HANDBOOK=true to add it)");
+        } else if (Files.isDirectory(handbookRepo.resolve(".git"))) {
             var handbook = connectors.ensure(new CreateConnector(tenant, "gitlab-handbook", "GitLab Handbook",
                     Map.of("repoPath", handbookRepo.toString()), Map.of(), true, null));
             failures += report("GitLab Handbook", connectors.syncNow(handbook.id()));

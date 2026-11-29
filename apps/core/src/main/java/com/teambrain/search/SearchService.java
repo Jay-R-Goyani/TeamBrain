@@ -1,0 +1,432 @@
+package com.teambrain.search;
+
+import com.teambrain.documents.DocumentAccess;
+import com.teambrain.documents.DocumentSearch.ChunkHit;
+import com.teambrain.documents.DocumentSearch.DocumentInfo;
+import com.teambrain.documents.DocumentSearch.Passage;
+import com.teambrain.documents.DocumentSearch;
+import com.teambrain.documents.SearchFilters;
+import com.teambrain.indexing.Embeddings;
+import com.teambrain.permissions.PermissionsProperties;
+import com.teambrain.permissions.UserRef;
+import com.teambrain.search.Reranker.Candidate;
+import com.teambrain.search.internal.QueryUnderstanding;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import jakarta.annotation.PreDestroy;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/**
+ * Hybrid search over what the user may read.
+ *
+ * <ol>
+ *   <li>Both retrievers run through {@link DocumentSearch}, which filters by tenant and ACL inside
+ *       SQL: unauthorized chunks are never fetched.</li>
+ *   <li>Reciprocal rank fusion: each chunk scores Σ weight / (k + rank) over the rankings it's in.
+ *       Ranks, not raw scores, so text ranks and cosine similarities don't need calibrating.</li>
+ *   <li>Chunks are grouped by document (best chunk represents it), then the top documents are
+ *       reranked.</li>
+ *   <li>Every document on the returned page passes {@link DocumentAccess#canRead} (the late check)
+ *       before its title, link or snippet is built. Denied documents are dropped silently.</li>
+ * </ol>
+ */
+@Service
+public class SearchService {
+
+    private static final Pattern HIGHLIGHT = Pattern.compile("\\[\\[(.*?)]]", Pattern.DOTALL);
+
+    private final DocumentSearch retrieval;
+    private final DocumentAccess access;
+    private final Embeddings embeddings;
+    private final Reranker reranker;
+    private final SearchProperties props;
+    private final PermissionsProperties permissions;
+    private final QueryUnderstanding understanding;
+    private final MeterRegistry meters;
+    private final ExecutorService parallel = Executors.newVirtualThreadPerTaskExecutor();
+
+    @PreDestroy
+    void close() {
+        parallel.shutdownNow();
+    }
+    private static final Logger log = LoggerFactory.getLogger(SearchService.class);
+
+    SearchService(DocumentSearch retrieval, DocumentAccess access, Embeddings embeddings, Optional<Reranker> reranker,
+            SearchProperties props, PermissionsProperties permissions, MeterRegistry meters) {
+        this.permissions = permissions;
+        this.retrieval = retrieval;
+        this.access = access;
+        this.embeddings = embeddings;
+        this.reranker = reranker.orElse(null);
+        this.props = props;
+        this.understanding = new QueryUnderstanding(props.synonyms());
+        this.meters = meters;
+    }
+
+    /** {@code offset}: where in the ranking to continue (the previous page's {@code nextOffset}); null = page × size. */
+    public record SearchRequest(String query, SearchFilters filters, int page, int pageSize, Integer offset) {
+
+        public SearchRequest(String query, SearchFilters filters, int page, int pageSize) {
+            this(query, filters, page, pageSize, null);
+        }
+    }
+
+    /** Text with highlighted parts marked, so clients never have to render HTML from the server. */
+    public record Segment(String text, boolean match) {
+    }
+
+    public record Result(UUID documentId, String title, String source, String docType, String url, String author,
+            Instant updatedAt, String section, int passage, List<Segment> snippet, String matchedBy, double score) {
+    }
+
+    public record Response(String query, List<Result> results, int page, int pageSize, boolean hasMore,
+            int nextOffset, String mode, String reranker, long tookMs) {
+    }
+
+    public Response search(UserRef user, SearchRequest request) {
+        var sample = Timer.start(meters);
+        long started = System.nanoTime();
+        int size = Math.max(1, Math.min(request.pageSize(), props.maxPageSize()));
+        int page = Math.max(0, request.page());
+        var q = understanding.understand(request.query());
+        var filters = request.filters() == null ? SearchFilters.none() : request.filters();
+        if (q.text().isEmpty()) {
+            return new Response(q.text(), List.of(), page, size, false, 0, mode(false), rerankerName(), 0);
+        }
+
+        var fusion = fuse(user, q, filters);
+        var ranked = rankDocuments(user, q, fusion.chunks());
+        var results = new ArrayList<Result>();
+        // continuing from where the previous page stopped means a document the late check skipped
+        // never shifts the next page onto a result already shown
+        int index = request.offset() != null ? Math.max(0, request.offset()) : page * size;
+        var window = new ArrayList<DocCandidate>();
+        // walk the ranking from the page start, skipping anything the late check refuses
+        while (index < ranked.size() && window.size() < size) {
+            var c = ranked.get(index++);
+            if (access.canRead(user, c.documentId).allowed()) {
+                window.add(c);
+            }
+        }
+        var infos = retrieval.documents(user, window.stream().map(DocCandidate::documentId).toList());
+        var passages = retrieval.passages(user, window.stream().map(c -> c.best.hit.chunkId()).toList(), q.text());
+        for (var c : window) {
+            DocumentInfo info = infos.get(c.documentId);
+            Passage p = passages.get(c.best.hit.chunkId());
+            if (info == null || p == null) {
+                continue;  // changed between the checks: leave it out rather than guess
+            }
+            results.add(new Result(info.id(), info.title(), info.source(), info.docType(), safeUrl(info.url()), info.author(),
+                    info.updatedAt(), p.heading(), p.ordinal(), segments(p.highlight()), c.matchedBy(), c.score));
+        }
+        boolean hasMore = index < ranked.size();
+        long took = (System.nanoTime() - started) / 1_000_000;
+        sample.stop(meters.timer("teambrain.search", "mode", mode(fusion.semantic())));
+        meters.summary("teambrain.search.results").record(results.size());
+        return new Response(q.text(), results, page, size, hasMore, index, mode(fusion.semantic()), rerankerName(), took);
+    }
+
+    /** One retrieved passage for answering: authorized (early filter and late check) and complete. */
+    public record Evidence(UUID documentId, UUID chunkId, int passage, String title, String url, String source,
+            String docType, String section, String text, Instant updatedAt, double score) {
+    }
+
+    /** The best passages for a question, at most {@code perDocument} per document. */
+    public List<Evidence> evidence(UserRef user, String question, int max, int perDocument) {
+        var q = understanding.understand(question);
+        if (q.text().isEmpty()) {
+            return List.of();
+        }
+        var chunks = fuse(user, q, SearchFilters.none()).chunks();
+        var allowed = new HashMap<UUID, Boolean>();
+        var picked = new ArrayList<FusedChunk>();
+        var perDoc = new HashMap<UUID, Integer>();
+        for (var c : chunks) {
+            if (picked.size() >= max) {
+                break;
+            }
+            if (perDoc.getOrDefault(c.hit.documentId(), 0) >= perDocument) {
+                continue;
+            }
+            if (allowed.computeIfAbsent(c.hit.documentId(), d -> access.canRead(user, d).allowed())) {
+                picked.add(c);
+                perDoc.merge(c.hit.documentId(), 1, Integer::sum);
+            }
+        }
+        var infos = retrieval.documents(user, perDoc.keySet());
+        var passages = retrieval.passages(user, picked.stream().map(c -> c.hit.chunkId()).toList(), q.text());
+        var out = new ArrayList<Evidence>();
+        for (var c : picked) {
+            DocumentInfo info = infos.get(c.hit.documentId());
+            Passage p = passages.get(c.hit.chunkId());
+            if (info != null && p != null) {
+                out.add(new Evidence(info.id(), p.chunkId(), p.ordinal(), info.title(), safeUrl(info.url()), info.source(),
+                        info.docType(), p.heading(), p.content(), info.updatedAt(), c.score));
+            }
+        }
+        return out;
+    }
+
+    /** A passage by its document and position, as the knowledge graph records its evidence. */
+    public record PassageAddress(UUID documentId, int ordinal) {
+    }
+
+    /**
+     * Evidence for answers from known passages (the graph's), with the same two permission checks
+     * as {@link #evidence}: unreadable or missing ones are left out.
+     */
+    public List<Evidence> evidenceAt(UserRef user, List<PassageAddress> addresses) {
+        if (addresses.isEmpty()) {
+            return List.of();
+        }
+        var passages = retrieval.passagesAt(user, addresses.stream()
+                .map(a -> new DocumentSearch.PassageRef(a.documentId(), a.ordinal())).toList());
+        var docs = passages.keySet().stream().map(DocumentSearch.PassageRef::documentId).distinct().toList();
+        var infos = retrieval.documents(user, docs);
+        var allowed = new HashMap<UUID, Boolean>();
+        var out = new ArrayList<Evidence>();
+        for (var a : addresses) {
+            Passage p = passages.get(new DocumentSearch.PassageRef(a.documentId(), a.ordinal()));
+            DocumentInfo info = infos.get(a.documentId());
+            if (p != null && info != null
+                    && allowed.computeIfAbsent(a.documentId(), d -> access.canRead(user, d).allowed())) {
+                out.add(new Evidence(info.id(), p.chunkId(), p.ordinal(), info.title(), safeUrl(info.url()), info.source(),
+                        info.docType(), p.heading(), p.content(), info.updatedAt(), 0));
+            }
+        }
+        return out;
+    }
+
+    /** Which of these documents the user may still read right now (late check each). */
+    public Set<UUID> stillReadable(UserRef user, Collection<UUID> documentIds) {
+        var out = new HashSet<UUID>();
+        for (UUID id : new HashSet<>(documentIds)) {
+            if (access.canRead(user, id).allowed()) {
+                out.add(id);
+            }
+        }
+        return out;
+    }
+
+    /** Titles of readable documents; each passes the late check, like a search result. */
+    public List<String> suggest(UserRef user, String prefix, int limit) {
+        var q = understanding.understand(prefix);
+        if (q.text().length() < 2) {
+            return List.of();
+        }
+        int n = Math.max(1, Math.min(limit, 10));
+        return retrieval.titleSuggestions(user, q.text(), n * 2).stream()
+                .filter(s -> access.canRead(user, s.documentId()).allowed())
+                .map(DocumentSearch.Suggestion::title).limit(n).toList();
+    }
+
+    public DocumentSearch.Facets filters(UserRef user) {
+        return retrieval.facets(user, permissions.maxStaleness());
+    }
+
+    public record Preview(UUID documentId, String title, String source, String docType, String url, String author,
+            Instant updatedAt, List<PreviewPassage> passages, Integer focus) {
+    }
+
+    public record PreviewPassage(int passage, String section, String text, List<Segment> highlight) {
+    }
+
+    /**
+     * A readable document's metadata and text, checked from scratch on every call (never trusts an
+     * earlier search). Empty when the user can't read it, exactly as when it doesn't exist.
+     */
+    public Optional<Preview> preview(UserRef user, UUID documentId, Integer focus, String query) {
+        if (!access.canRead(user, documentId).allowed()) {
+            return Optional.empty();
+        }
+        DocumentInfo info = retrieval.documents(user, List.of(documentId)).get(documentId);
+        if (info == null) {
+            return Optional.empty();
+        }
+        var passages = retrieval.documentPassages(user, documentId, 200);
+        Map<UUID, Passage> highlighted = query == null || query.isBlank() ? Map.of()
+                : retrieval.passages(user, passages.stream().map(Passage::chunkId).toList(), query);
+        var out = new ArrayList<PreviewPassage>();
+        for (var p : passages) {
+            var h = highlighted.get(p.chunkId());
+            out.add(new PreviewPassage(p.ordinal(), p.heading(), p.content(),
+                    h == null || !h.highlight().contains("[[") ? List.of() : segments(h.highlight())));
+        }
+        return Optional.of(new Preview(info.id(), info.title(), info.source(), info.docType(), safeUrl(info.url()), info.author(),
+                info.updatedAt(), out, focus));
+    }
+
+    // --- ranking ---------------------------------------------------------------------------------
+
+    private static final class FusedChunk {
+        final ChunkHit hit;
+        double score;
+        boolean keyword;
+        boolean semantic;
+
+        FusedChunk(ChunkHit hit) {
+            this.hit = hit;
+        }
+    }
+
+    private static final class DocCandidate {
+        final UUID documentId;
+        final FusedChunk best;
+        double score;
+        int chunks;
+        boolean keyword;
+        boolean semantic;
+
+        DocCandidate(UUID documentId, FusedChunk best) {
+            this.documentId = documentId;
+            this.best = best;
+        }
+
+        UUID documentId() {
+            return documentId;
+        }
+
+        String matchedBy() {
+            return keyword && semantic ? "both" : keyword ? "keyword" : "semantic";
+        }
+    }
+
+    /** {@code semantic}: whether vector search actually ran (false when embeddings are off or failed). */
+    private record Fusion(List<FusedChunk> chunks, boolean semantic) {
+    }
+
+    private Fusion fuse(UserRef user, QueryUnderstanding.Query q, SearchFilters filters) {
+        // the two retrievers are independent: run the semantic side (embedding + vector search)
+        // while the keyword query runs
+        Future<Optional<List<ChunkHit>>> semantic = parallel.submit(() -> embeddings.embedQuery(q.text())
+                .map(v -> retrieval.semantic(user, v, embeddings.model(), filters, props.candidates())));
+        var keyword = retrieval.keyword(user, q.keywordQuery(), filters, props.candidates());
+        Optional<List<ChunkHit>> semanticHits;
+        try {
+            semanticHits = semantic.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            semanticHits = Optional.empty();
+        } catch (ExecutionException e) {
+            // keyword results still stand; the semantic side is an enhancement
+            log.warn("Semantic retrieval failed: {}", e.getCause().getClass().getSimpleName());
+            semanticHits = Optional.empty();
+        }
+        var fused = new LinkedHashMap<UUID, FusedChunk>();
+        int rank = 0;
+        for (ChunkHit h : keyword) {
+            var f = fused.computeIfAbsent(h.chunkId(), id -> new FusedChunk(h));
+            f.score += props.keywordWeight() / (props.rrfK() + ++rank);
+            f.keyword = true;
+        }
+        rank = 0;
+        for (ChunkHit h : semanticHits.orElse(List.of())) {
+            if (h.score() < props.semanticMinScore()) {
+                break;  // sorted by similarity: the rest are weaker still
+            }
+            var f = fused.computeIfAbsent(h.chunkId(), id -> new FusedChunk(h));
+            f.score += props.semanticWeight() / (props.rrfK() + ++rank);
+            f.semantic = true;
+        }
+        var list = new ArrayList<>(fused.values());
+        list.sort(Comparator.comparingDouble((FusedChunk f) -> f.score).reversed());
+        return new Fusion(list, semanticHits.isPresent());
+    }
+
+    private List<DocCandidate> rankDocuments(UserRef user, QueryUnderstanding.Query q, List<FusedChunk> fused) {
+        var byDoc = new LinkedHashMap<UUID, DocCandidate>();
+        for (var f : fused) {
+            var d = byDoc.get(f.hit.documentId());
+            if (d == null) {
+                d = new DocCandidate(f.hit.documentId(), f);
+                d.score = f.score;
+                byDoc.put(d.documentId, d);
+            } else if (d.chunks == 1) {
+                // a second matching passage helps a little; long documents don't win on volume
+                d.score += 0.3 * f.score;
+            }
+            d.chunks++;
+            d.keyword |= f.keyword;
+            d.semantic |= f.semantic;
+        }
+        var docs = new ArrayList<>(byDoc.values());
+        docs.sort(Comparator.comparingDouble((DocCandidate d) -> d.score).reversed());
+        if (reranker == null || docs.size() < 2) {
+            return docs;
+        }
+        int n = Math.min(docs.size(), props.rerankTop());
+        var top = docs.subList(0, n);
+        var infos = retrieval.documents(user, top.stream().map(DocCandidate::documentId).toList());
+        var passages = retrieval.passages(user, top.stream().map(d -> d.best.hit.chunkId()).toList(), null);
+        var candidates = new ArrayList<Candidate>();
+        for (var d : top) {
+            var info = infos.get(d.documentId);
+            var p = passages.get(d.best.hit.chunkId());
+            candidates.add(new Candidate(d, info == null ? null : info.title(), p == null ? null : p.heading(),
+                    p == null ? null : p.content(), d.score));
+        }
+        var reordered = new ArrayList<DocCandidate>();
+        for (var c : reranker.rerank(q.text(), q.terms(), candidates)) {
+            reordered.add((DocCandidate) c.key());
+        }
+        reordered.addAll(docs.subList(n, docs.size()));
+        return reordered;
+    }
+
+    // links to the original source are only ever http(s): no javascript:, data: or file: URLs reach a browser
+    static String safeUrl(String url) {
+        if (url == null) {
+            return null;
+        }
+        String lower = url.strip().toLowerCase(Locale.ROOT);
+        return lower.startsWith("https://") || lower.startsWith("http://") ? url.strip() : null;
+    }
+
+    static List<Segment> segments(String highlighted) {
+        var out = new ArrayList<Segment>();
+        if (highlighted == null) {
+            return out;
+        }
+        var m = HIGHLIGHT.matcher(highlighted);
+        int at = 0;
+        while (m.find()) {
+            if (m.start() > at) {
+                out.add(new Segment(highlighted.substring(at, m.start()), false));
+            }
+            out.add(new Segment(m.group(1), true));
+            at = m.end();
+        }
+        if (at < highlighted.length()) {
+            out.add(new Segment(highlighted.substring(at), false));
+        }
+        return out;
+    }
+
+    private static String mode(boolean semantic) {
+        return semantic ? "hybrid" : "keyword";
+    }
+
+    private String rerankerName() {
+        return reranker == null ? "none" : reranker.name();
+    }
+}

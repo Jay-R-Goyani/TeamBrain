@@ -10,24 +10,24 @@ class AclTests {
 
     @Test
     void principalsRoundTrip() {
-        assertThat(Principal.parse("t:acme:all")).isEqualTo(Principal.allOf("acme"));
-        assertThat(Principal.parse("g:acme:eng-payments")).isEqualTo(Principal.group("acme", "eng-payments"));
-        assertThat(Principal.user("acme", "Priya@Acme.in").toString()).isEqualTo("u:acme:priya@acme.in");
+        assertThat(Principal.parse("t:kayzen:all")).isEqualTo(Principal.allOf("kayzen"));
+        assertThat(Principal.parse("g:kayzen:eng-payments")).isEqualTo(Principal.group("kayzen", "eng-payments"));
+        assertThat(Principal.user("kayzen", "Priya@Kayzen.tech").toString()).isEqualTo("u:kayzen:priya@kayzen.tech");
     }
 
     @Test
     void malformedPrincipalsAreRejected() {
-        for (String bad : List.of("acme", "x:acme:all", "t:acme:everyone", "g:acme:Bad Key", "u:acme:not-an-email",
-                "u:acme:Upper@acme.in", "t:A:all")) {
+        for (String bad : List.of("kayzen", "x:kayzen:all", "t:kayzen:everyone", "g:kayzen:Bad Key", "u:kayzen:not-an-email",
+                "u:kayzen:Upper@kayzen.tech", "t:A:all")) {
             assertThatThrownBy(() -> Principal.parse(bad)).as(bad).isInstanceOf(IllegalArgumentException.class);
         }
     }
 
     @Test
     void aclIsSortedAndDeduplicated() {
-        var acl = new Acl(List.of("g:acme:hr", "t:acme:all", "g:acme:hr"));
-        assertThat(acl.principals()).containsExactly("g:acme:hr", "t:acme:all");
-        assertThat(acl).isEqualTo(new Acl(List.of("t:acme:all", "g:acme:hr")));
+        var acl = new Acl(List.of("g:kayzen:hr", "t:kayzen:all", "g:kayzen:hr"));
+        assertThat(acl.principals()).containsExactly("g:kayzen:hr", "t:kayzen:all");
+        assertThat(acl).isEqualTo(new Acl(List.of("t:kayzen:all", "g:kayzen:hr")));
     }
 
     @Test
@@ -37,8 +37,8 @@ class AclTests {
 
     @Test
     void requireTenantRejectsForeignPrincipals() {
-        assertThat(Acl.tenantWide("acme").requireTenant("acme")).isNotNull();
-        assertThatThrownBy(() -> new Acl(List.of("g:other:hr")).requireTenant("acme"))
+        assertThat(Acl.tenantWide("kayzen").requireTenant("kayzen")).isNotNull();
+        assertThatThrownBy(() -> new Acl(List.of("g:other:hr")).requireTenant("kayzen"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

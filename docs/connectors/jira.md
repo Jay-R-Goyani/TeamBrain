@@ -15,8 +15,8 @@ with scopes `read:jira-work`, `read:jira-user`, `manage:jira-configuration`, `of
 
 ```json
 {
-  "tenant": "acme", "type": "jira", "name": "Jira",
-  "config": { "siteUrl": "https://acme.atlassian.net", "email": "sync-bot@acme.com", "projects": ["ENG", "OPS"] },
+  "tenant": "kayzen", "type": "jira", "name": "Jira",
+  "config": { "siteUrl": "https://kayzen.atlassian.net", "email": "sync-bot@kayzen.com", "projects": ["ENG", "OPS"] },
   "secrets": { "apiToken": "<token>", "webhookSecret": "<random string>" }
 }
 ```

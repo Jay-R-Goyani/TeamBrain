@@ -27,12 +27,12 @@ only sees files the app created). The authorize URL asks for `access_type=offlin
 
 ```json
 {
-  "tenant": "acme",
+  "tenant": "kayzen",
   "type": "gdrive",
   "name": "Google Drive",
   "config": {
     "clientId": "1234-abc.apps.googleusercontent.com",
-    "tenantDomains": ["acme.com"],
+    "tenantDomains": ["kayzen.com"],
     "corpus": "user"
   },
   "secrets": { "clientSecret": "<from Google Cloud>" }

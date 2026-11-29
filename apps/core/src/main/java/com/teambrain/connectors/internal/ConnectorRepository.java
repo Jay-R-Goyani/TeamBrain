@@ -196,6 +196,11 @@ public class ConnectorRepository {
                 .update();
     }
 
+    public int failedRunsSince(UUID tenantId, Instant since) {
+        return jdbc.sql("SELECT count(*) FROM sync_run WHERE tenant_id = ? AND status = 'failed' AND started_at >= ?")
+                .params(tenantId, Timestamp.from(since)).query(Integer.class).single();
+    }
+
     public List<Map<String, Object>> runs(UUID connectorId, int limit) {
         return jdbc.sql("""
                 SELECT id, mode, trigger, status, started_at, finished_at,

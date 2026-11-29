@@ -1,7 +1,7 @@
 # Keycloak (local development)
 
 Keycloak 26.8 runs in the Compose stack as the identity provider TeamBrain will use from M2.
-In M1 it only holds the Acme users and groups; the core app doesn't authenticate against it yet.
+In M1 it only holds the Kayzen users and groups; the core app doesn't authenticate against it yet.
 
 | | |
 |-|-|
@@ -29,7 +29,7 @@ data) or apply the change in the console.
 
 ## Users and groups
 
-Not in the realm file: `make seed` pushes them from the generated Acme data with the admin
+Not in the realm file: `make seed` pushes them from the generated Kayzen data with the admin
 REST API's **partial import** (`ifResourceExists: OVERWRITE`), so it's idempotent.
 
 - Each Keycloak user has the **same id as the Postgres `app_user` row** (and that id is stored
@@ -37,7 +37,7 @@ REST API's **partial import** (`ifResourceExists: OVERWRITE`), so it's idempoten
 - Groups are nested exactly like Postgres: `/eng/eng-payments`, `/eng/security`, ...
   Group names are the group keys; the display name is in the `display_name` attribute.
 - Users get no passwords. To log in as one locally, set a temporary password in the admin console.
-- `make acme-verify` compares users, groups, nesting and every user's memberships across the
+- `make kayzen-verify` compares users, groups, nesting and every user's memberships across the
   generated data, Postgres and Keycloak.
 
 Users removed from the dataset are not deleted from Keycloak by the partial import.

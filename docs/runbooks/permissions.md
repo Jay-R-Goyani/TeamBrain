@@ -5,15 +5,15 @@ Everything below uses the admin API (`TOKEN=$(make -s admin-token)`) and SQL
 
 ```sh
 A="Authorization: Bearer $TOKEN"; API=localhost:8080/api/v1/admin
-curl -s -H "$A" "$API/permissions/users/<user id>?tenant=acme" | jq                 # principals + cache state
-curl -s -H "$A" "$API/permissions/users/<user id>/documents?tenant=acme&title=x" | jq   # what they can see
-curl -s -H "$A" "$API/permissions/users/<user id>/documents/<doc id>?tenant=acme" | jq  # decision + reason
-curl -s -H "$A" "$API/permissions/documents/<doc id>?tenant=acme" | jq                # ACL, state, freshness
-curl -s -X POST -H "$A" "$API/permissions/documents/<doc id>/refresh?tenant=acme" | jq   # ask the source now
-curl -s -H "$A" "$API/permissions/groups/<group key>/members?tenant=acme" | jq        # effective members
-curl -s -H "$A" "$API/permissions/status?tenant=acme" | jq                           # per-connector freshness
-curl -s -X DELETE -H "$A" "$API/permissions/users/<user id>/cache?tenant=acme"        # drop cached principals
-curl -s -H "$A" "$API/audit?tenant=acme&limit=50" | jq
+curl -s -H "$A" "$API/permissions/users/<user id>?tenant=kayzen" | jq                 # principals + cache state
+curl -s -H "$A" "$API/permissions/users/<user id>/documents?tenant=kayzen&title=x" | jq   # what they can see
+curl -s -H "$A" "$API/permissions/users/<user id>/documents/<doc id>?tenant=kayzen" | jq  # decision + reason
+curl -s -H "$A" "$API/permissions/documents/<doc id>?tenant=kayzen" | jq                # ACL, state, freshness
+curl -s -X POST -H "$A" "$API/permissions/documents/<doc id>/refresh?tenant=kayzen" | jq   # ask the source now
+curl -s -H "$A" "$API/permissions/groups/<group key>/members?tenant=kayzen" | jq        # effective members
+curl -s -H "$A" "$API/permissions/status?tenant=kayzen" | jq                           # per-connector freshness
+curl -s -X DELETE -H "$A" "$API/permissions/users/<user id>/cache?tenant=kayzen"        # drop cached principals
+curl -s -H "$A" "$API/audit?tenant=kayzen&limit=50" | jq
 ```
 
 Find a user id: `SELECT id, email, status FROM app_user WHERE email = '...';`
@@ -21,9 +21,9 @@ Find a user id: `SELECT id, email, status FROM app_user WHERE email = '...';`
 ## User sees no documents
 
 1. `GET …/permissions/users/<id>`: `status` must be `ACTIVE`. `UNKNOWN_USER` usually means the wrong
-   tenant; `USER_DISABLED` → `PUT /api/v1/admin/users/<id>/status {"status":"active"}` if intended.
+   tenant; `USER_DISABLED` → `PUT /api/v1/admin/users/<id>/status?tenant=<slug> {"status":"active"}` if intended.
 2. `principals` should include their groups and `i:` accounts. No `i:` for a source → the account
-   isn't mapped: `GET /api/v1/admin/identities?tenant=acme&unmapped=true`, then map it by hand
+   isn't mapped: `GET /api/v1/admin/identities?tenant=kayzen&unmapped=true`, then map it by hand
    (only after confirming it's the same person).
 3. Documents may be quarantined: `SELECT count(*) FROM document WHERE permission_state='incomplete'`.
 
@@ -81,7 +81,7 @@ look (`SELECT * FROM audit_event WHERE action='access.cross_tenant_denied'`).
 
 ## Suspending a tenant
 
-`curl -X PUT -H "$A" -H 'Content-Type: application/json' -d '{"status":"suspended"}' "$API/tenants/acme/status"`
+`curl -X PUT -H "$A" -H 'Content-Type: application/json' -d '{"status":"suspended"}' "$API/tenants/kayzen/status"`
 denies every user of the tenant at once (cache invalidated, audited). Don't do it with SQL: that
 skips the invalidation, and cached access lasts up to 5 minutes.
 

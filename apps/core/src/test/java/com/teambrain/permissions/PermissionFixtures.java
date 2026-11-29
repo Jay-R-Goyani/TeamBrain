@@ -25,7 +25,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * Builds small permission worlds through the production services (identity import, source
  * identity sync, document writes), so the same events and invalidations fire as in real use.
  */
-final class PermissionFixtures {
+public final class PermissionFixtures {
 
     private static final AtomicLong VERSIONS = new AtomicLong(1);
 
@@ -35,7 +35,7 @@ final class PermissionFixtures {
     final Users users;
     final Documents documents;
 
-    PermissionFixtures(JdbcClient jdbc, IdentityImport identityImport, SourceIdentities sourceIdentities, Users users,
+    public PermissionFixtures(JdbcClient jdbc, IdentityImport identityImport, SourceIdentities sourceIdentities, Users users,
             Documents documents) {
         this.jdbc = jdbc;
         this.identityImport = identityImport;
@@ -44,105 +44,108 @@ final class PermissionFixtures {
         this.documents = documents;
     }
 
-    TestTenant tenant(String prefix) {
+    public TestTenant tenant(String prefix) {
         var t = new TestTenant(prefix + "-" + UUID.randomUUID().toString().substring(0, 8));
         t.sync();
         return t;
     }
 
-    final class TestTenant {
-        final String slug;
-        UUID id;
-        final Map<String, IdentitySnapshot.User> userRows = new LinkedHashMap<>();
-        final Map<String, IdentitySnapshot.Group> groupRows = new LinkedHashMap<>();
-        final List<IdentitySnapshot.Membership> memberships = new ArrayList<>();
-        final Map<String, UUID> docs = new HashMap<>();
-        final Map<String, List<String>> acls = new HashMap<>();
+    public final class TestTenant {
+        public final String slug;
+        public UUID id;
+        public final Map<String, IdentitySnapshot.User> userRows = new LinkedHashMap<>();
+        public final Map<String, IdentitySnapshot.Group> groupRows = new LinkedHashMap<>();
+        public final List<IdentitySnapshot.Membership> memberships = new ArrayList<>();
+        public final Map<String, UUID> docs = new HashMap<>();
+        public final Map<String, List<String>> acls = new HashMap<>();
 
         TestTenant(String slug) {
             this.slug = slug;
         }
 
         /** Users are named; their email is {@code <name>@x.test} in every tenant (on purpose). */
-        UUID user(String name) {
-            var row = userRows.computeIfAbsent(name, n -> new IdentitySnapshot.User(UUID.randomUUID(), email(n), n,
-                    null, Map.of()));
+        public UUID user(String name) {
+            // like Kayzen: the identity provider's subject is the user's id
+            var row = userRows.computeIfAbsent(name, n -> {
+                UUID id = UUID.randomUUID();
+                return new IdentitySnapshot.User(id, email(n), n, id.toString(), Map.of());
+            });
             return row.id();
         }
 
-        String email(String name) {
+        public String email(String name) {
             return name + "@x.test";
         }
 
-        TestTenant group(String key, String parentKey) {
+        public TestTenant group(String key, String parentKey) {
             groupRows.put(key, new IdentitySnapshot.Group(UUID.randomUUID(), key, key, parentKey, null));
             return this;
         }
 
-        TestTenant group(String key) {
+        public TestTenant group(String key) {
             return group(key, null);
         }
 
-        TestTenant member(String group, String userName) {
+        public TestTenant member(String group, String userName) {
             user(userName);
             memberships.add(IdentitySnapshot.Membership.user(group, email(userName)));
             return this;
         }
 
-        TestTenant subgroup(String parent, String child) {
+        public TestTenant subgroup(String parent, String child) {
             memberships.add(IdentitySnapshot.Membership.group(parent, child));
             return this;
         }
 
-        TestTenant removeMember(String group, String userName) {
+        public TestTenant removeMember(String group, String userName) {
             memberships.remove(IdentitySnapshot.Membership.user(group, email(userName)));
             return this;
         }
 
-        TestTenant removeSubgroup(String parent, String child) {
+        public TestTenant removeSubgroup(String parent, String child) {
             memberships.remove(IdentitySnapshot.Membership.group(parent, child));
             return this;
         }
 
         /** Imports users, groups and memberships (the production import path). */
-        TestTenant sync() {
+        public TestTenant sync() {
             var result = identityImport.importSnapshot(slug, slug, new IdentitySnapshot(
                     List.copyOf(userRows.values()), List.copyOf(groupRows.values()), List.copyOf(memberships)));
             id = result.tenant().id();
             return this;
         }
 
-        UserRef ref(String name) {
+        public UserRef ref(String name) {
             return new UserRef(id, userRows.get(name).id());
         }
 
-        void disable(String name) {
+        public void disable(String name) {
             users.setStatus(id, userRows.get(name).id(), "disabled");
         }
 
-        void enable(String name) {
+        public void enable(String name) {
             users.setStatus(id, userRows.get(name).id(), "active");
         }
 
         /** Applies a batch of source users/groups/memberships, as a connector sync would. */
-        void source(String source, SourceIdentityBatch batch) {
+        public void source(String source, SourceIdentityBatch batch) {
             sourceIdentities.apply(id, source, batch, null);
         }
 
-        UUID sourceIdentityId(String source, String sourceId) {
+        public UUID sourceIdentityId(String source, String sourceId) {
             return jdbc.sql("SELECT id FROM source_identity WHERE tenant_id = ? AND source = ? AND kind = 'user' AND source_id = ?")
                     .params(id, source, sourceId).query(UUID.class).single();
         }
 
-        UUID doc(String externalId, String... principals) {
+        public UUID doc(String externalId, String... principals) {
             return write(externalId, true, principals);
         }
 
-        UUID quarantined(String externalId) {
+        public UUID quarantined(String externalId) {
             return write(externalId, false);
         }
 
-        UUID write(String externalId, boolean complete, String... principals) {
+        public UUID write(String externalId, boolean complete, String... principals) {
             var acl = new Acl(Arrays.asList(principals));
             documents.upsert(new DocumentWrite(id, slug, null, "test", externalId, VERSIONS.incrementAndGet(),
                     "Doc " + externalId, null, "doc", Instant.now(), Map.of(), acl,
@@ -155,33 +158,33 @@ final class PermissionFixtures {
             return docId;
         }
 
-        void delete(String externalId) {
+        public void delete(String externalId) {
             documents.delete(new DocumentDeletion(id, null, "test", externalId, VERSIONS.incrementAndGet()));
         }
 
         /** Makes a document's permissions look {@code age} old. */
-        void age(String externalId, Duration age) {
+        public void age(String externalId, Duration age) {
             jdbc.sql("UPDATE document SET acl_observed_at = now() - make_interval(secs => ?) WHERE id = ?")
                     .params((double) age.toSeconds(), docs.get(externalId)).update();
         }
 
-        String all() {
+        public String all() {
             return "t:" + slug + ":all";
         }
 
-        String g(String key) {
+        public String g(String key) {
             return "g:" + slug + ":" + key;
         }
 
-        String u(String name) {
+        public String u(String name) {
             return "u:" + slug + ":" + email(name);
         }
 
-        String i(String source, String id) {
+        public String i(String source, String id) {
             return "i:" + slug + ":" + source + ":" + id;
         }
 
-        String s(String source, String id) {
+        public String s(String source, String id) {
             return "s:" + slug + ":" + source + ":" + id;
         }
     }

@@ -55,7 +55,7 @@ class SourcePermissionCheckTests {
         users = Map.of("alice", UUID.randomUUID(), "bob", UUID.randomUUID(), "ana", UUID.randomUUID(),
                 "raj", UUID.randomUUID());
         var rows = users.entrySet().stream()
-                .map(e -> new IdentitySnapshot.User(e.getValue(), e.getKey() + "@acme.test", e.getKey(), null, Map.of()))
+                .map(e -> new IdentitySnapshot.User(e.getValue(), e.getKey() + "@kayzen.test", e.getKey(), null, Map.of()))
                 .toList();
         identityImport.importSnapshot(tenant.slug(), tenant.name(), new IdentitySnapshot(rows, List.of(), List.of()));
     }
@@ -86,7 +86,7 @@ class SourcePermissionCheckTests {
         drive.install(FakeSources.API);
         var f = drive.file("f-1", "Plan");
         f.content = "plan";
-        f.permissions.add(user("p-alice", "alice@acme.test"));
+        f.permissions.add(user("p-alice", "alice@kayzen.test"));
         gdrive = connectors.create(new CreateConnector(tenant.slug(), "gdrive", "Drive", Map.of("clientId", "c"),
                 Map.of("clientSecret", "s"), true, null));
         connectors.completeAuthorization(ConnectorFixtures.state(connectors.authorizationUrl(gdrive.id())), "good-code");
@@ -115,7 +115,7 @@ class SourcePermissionCheckTests {
 
         // alice removed from the share, bob added: the stored ACL follows, and bob still isn't let in by this check
         drive.files.get("f-1").permissions.clear();
-        drive.files.get("f-1").permissions.add(user("p-bob", "bob@acme.test"));
+        drive.files.get("f-1").permissions.add(user("p-bob", "bob@kayzen.test"));
         makeStale(gdrive.id());
         assertThat(access.canRead(ref("alice"), doc).reason()).isEqualTo(Reason.REVOKED_AT_SOURCE);
         assertThat(access.visibleDocuments(ref("alice"), null)).isEmpty();
@@ -167,8 +167,8 @@ class SourcePermissionCheckTests {
     void slackChannelMadePrivateStopsWorkspaceAccessToOldThreadsOnTheNextSync() {
         var slack = new FakeSlack();
         slack.install(FakeSources.API);
-        slack.user("U1", "ana@acme.test");
-        slack.user("U2", "raj@acme.test");
+        slack.user("U1", "ana@kayzen.test");
+        slack.user("U2", "raj@kayzen.test");
         // a thread far outside the re-read window: the sync will never fetch it again
         long old = Instant.now().minusSeconds(60L * 24 * 3600).getEpochSecond();
         slack.channel("C7", "plans", false, "U1").messages.add(message(old + ".000100", "U1", "old plan"));
@@ -190,8 +190,8 @@ class SourcePermissionCheckTests {
     void privateChannelMembersOnlyAndRemovalPropagatesThroughTheCache() {
         var slack = new FakeSlack();
         slack.install(FakeSources.API);
-        slack.user("U1", "ana@acme.test");
-        slack.user("U2", "raj@acme.test");
+        slack.user("U1", "ana@kayzen.test");
+        slack.user("U2", "raj@kayzen.test");
         long ts = Instant.now().minusSeconds(3600).getEpochSecond();
         slack.channel("G1", "exec", true, "U1").messages.add(message(ts + ".000100", "U1", "Board numbers"));
         slack.channel("C1", "general", false, "U1", "U2").messages.add(message(ts + ".000200", "U2", "hi"));

@@ -5,19 +5,21 @@ COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 GRADLE := cd apps/core && ./gradlew
 INFRA_WAIT_TIMEOUT ?= 180
 
-# Python 3.10+ for the Acme generator (Faker needs it). Override with PYTHON=...
+# Python 3.10+ for the Kayzen generator (Faker needs it). Override with PYTHON=...
 PYTHON ?= $(shell for p in python3.13 python3.12 python3.11 python3.10 python3.14 python3; do \
 	command -v $$p >/dev/null 2>&1 && $$p -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null \
 	&& { command -v $$p; break; }; done)
-ACME_VENV := acme/.venv
-ACME_PY := $(ACME_VENV)/bin/python
-ACME_DATA := acme/generated/acme-retail
-ACME_SEED ?= 42
+KAYZEN_VENV := kayzen/.venv
+KAYZEN_PY := $(KAYZEN_VENV)/bin/python
+KAYZEN_DATA := kayzen/generated/kayzen-technology
+KAYZEN_SEED ?= 42
 HANDBOOK_DIR := $(CURDIR)/.data/gitlab-handbook
+# the handbook is GitLab's content, not Kayzen's: only added to the Kayzen workspace when asked for
+INCLUDE_HANDBOOK ?= false
 HANDBOOK_URL := https://gitlab.com/gitlab-com/content-sites/handbook.git
 # one-off tasks run the app without the web server or scheduler, then exit
 APP_TASK = $(GRADLE) -q bootRun --args="--spring.main.web-application-type=none \
-	--teambrain.connectors.scheduler.enabled=false --teambrain.acme.data-dir=$(CURDIR)/$(ACME_DATA) $(1)"
+	--teambrain.connectors.scheduler.enabled=false --teambrain.kayzen.data-dir=$(CURDIR)/$(KAYZEN_DATA) $(1)"
 
 # Placeholder targets fail loudly instead of pretending to work.
 define not_implemented
@@ -25,9 +27,11 @@ define not_implemented
 	@exit 1
 endef
 
-.PHONY: help up down seed ingest test eval require-env acme-venv acme-generate acme-test acme-verify \
+.PHONY: help up down seed ingest test eval require-env kayzen-venv kayzen-generate kayzen-test kayzen-verify \
         handbook-clone handbook-update admin-token connectors-test connectors-check test-live-connectors \
         permissions-test permissions-leak-test permissions-performance-test \
+        indexing-test search-test answer-test evaluation evaluation-live web-install web-dev web-build web-test e2e \
+        search-performance-test reindex user-token \
         infra-up infra-down infra-ps infra-logs infra-check infra-config infra-reset \
         app-build app-test app-modules app-run app-check
 
@@ -80,29 +84,29 @@ app-run: ## Run apps/core on 127.0.0.1:8080
 app-check: ## Smoke-test a running apps/core
 	@./apps/core/scripts/check.sh
 
-# Acme Retail data
+# Kayzen Technology data
 
-$(ACME_PY): acme/requirements.txt acme/requirements-dev.txt
+$(KAYZEN_PY): kayzen/requirements.txt kayzen/requirements-dev.txt
 	@test -n "$(PYTHON)" || { echo "Need Python 3.10+ (set PYTHON=/path/to/python3)" >&2; exit 1; }
-	$(PYTHON) -m venv $(ACME_VENV)
-	$(ACME_PY) -m pip install -q -r acme/requirements-dev.txt
-	@touch $(ACME_PY)
+	$(PYTHON) -m venv $(KAYZEN_VENV)
+	$(KAYZEN_PY) -m pip install -q -r kayzen/requirements-dev.txt
+	@touch $(KAYZEN_PY)
 
-acme-venv: $(ACME_PY) ## Create the Python venv for the Acme generator
+kayzen-venv: $(KAYZEN_PY) ## Create the Python venv for the Kayzen generator
 
-acme-generate: $(ACME_PY) ## Generate the Acme dataset (deterministic, replaces previous output)
-	cd acme && .venv/bin/python -m acme_gen generate --seed $(ACME_SEED) --out generated/acme-retail --overwrite
+kayzen-generate: $(KAYZEN_PY) ## Generate the Kayzen dataset (deterministic, replaces previous output)
+	cd kayzen && .venv/bin/python -m kayzen_gen generate --seed $(KAYZEN_SEED) --out generated/kayzen-technology --overwrite
 
-acme-test: $(ACME_PY) ## Lint and test the Acme generator
-	cd acme && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -q
+kayzen-test: $(KAYZEN_PY) ## Lint and test the Kayzen generator
+	cd kayzen && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -q
 
-acme-verify: require-env $(ACME_PY) ## Check Postgres and Keycloak match the generated users/groups
-	cd acme && .venv/bin/python -m acme_gen verify --data generated/acme-retail
+kayzen-verify: require-env $(KAYZEN_PY) ## Check Postgres and Keycloak match the generated users/groups
+	cd kayzen && .venv/bin/python -m kayzen_gen verify --data generated/kayzen-technology
 
-seed: require-env acme-generate ## Generate Acme data, load users/groups into Postgres and Keycloak
+seed: require-env kayzen-generate ## Generate Kayzen data, load users/groups into Postgres and Keycloak
 	$(call APP_TASK,--teambrain.task=seed)
-	cd acme && .venv/bin/python -m acme_gen keycloak-sync --data generated/acme-retail
-	cd acme && .venv/bin/python -m acme_gen verify --data generated/acme-retail
+	cd kayzen && .venv/bin/python -m kayzen_gen keycloak-sync --data generated/kayzen-technology
+	cd kayzen && .venv/bin/python -m kayzen_gen verify --data generated/kayzen-technology
 
 # Documents
 
@@ -117,8 +121,8 @@ handbook-clone: ## Clone the public GitLab handbook into .data/ (~150 MB, pages 
 handbook-update: ## Pull the latest handbook changes into the local clone
 	git -C $(HANDBOOK_DIR) pull --ff-only
 
-ingest: require-env ## Register the Acme (+ handbook, if cloned) connectors and sync them once
-	$(call APP_TASK,--teambrain.task=ingest --teambrain.handbook.repo-path=$(HANDBOOK_DIR))
+ingest: require-env ## Register the Kayzen connector and sync it once (INCLUDE_HANDBOOK=true adds the cloned handbook)
+	$(call APP_TASK,--teambrain.task=ingest --teambrain.handbook.repo-path=$(HANDBOOK_DIR) --teambrain.ingest.include-handbook=$(INCLUDE_HANDBOOK))
 
 # Connectors
 
@@ -134,7 +138,7 @@ connectors-check: require-env ## Check every connector of the running app: autho
 test-live-connectors: ## Opt-in tests against real accounts (set TB_LIVE_* vars; see docs/connectors/README.md)
 	$(GRADLE) liveTest
 
-permissions-test: acme-generate ## Permission tests: principals, cache, filters, late checks, Acme truth oracle, leak suite
+permissions-test: kayzen-generate ## Permission tests: principals, cache, filters, late checks, Kayzen truth oracle, leak suite
 	$(GRADLE) test --tests 'com.teambrain.permissions.*' --tests '*SourcePermissionCheckTests' \
 		--tests '*RevocationFreshnessTests' --tests '*PermissionAdminApiTests'
 	@cat apps/core/build/reports/permission-leak-summary.txt apps/core/build/reports/revocation-freshness.txt 2>/dev/null || true
@@ -146,7 +150,50 @@ permissions-leak-test: ## Randomized permission leak suite only (jqwik, >= 10,00
 permissions-performance-test: ## Measure principalsOf / visibleDocuments latency (report: apps/core/build/reports)
 	$(GRADLE) performanceTest
 
-test: acme-generate app-test acme-test ## Run all tests (Java + Python; generates the Acme data the permission oracle needs)
+test: kayzen-generate app-test kayzen-test web-test ## Run all tests (Java, Python, web unit tests)
 
-eval: ## (not implemented) Run retrieval/answer/permission evals
-	$(call not_implemented,eval,a later milestone)
+eval: evaluation ## Alias for make evaluation
+
+# M4: indexing, search, answers, web app
+
+WEB := cd apps/web &&
+
+indexing-test: ## Extraction, chunking, embeddings and the indexing pipeline
+	$(GRADLE) test --tests 'com.teambrain.indexing.*'
+
+search-test: ## Permission-aware hybrid search: security, relevance, filters, previews, HTTP contract
+	$(GRADLE) test --tests 'com.teambrain.search.*'
+
+answer-test: ## Grounded answers: citations, prompt injection, conversations, revocation
+	$(GRADLE) test --tests 'com.teambrain.answers.*'
+
+evaluation: kayzen-generate ## Search/answer evaluation, deterministic models (report: evals/results/<run>/report.md)
+	$(GRADLE) evaluation
+
+evaluation-live: kayzen-generate ## Same with local models via Ollama (nomic-embed-text + TB_EVAL_LLM_MODEL)
+	cd apps/core && TB_EVAL_EMBEDDINGS=ollama TB_EVAL_LLM=ollama ./gradlew evaluation
+
+search-performance-test: ## Keyword/vector/hybrid/permission-filter latency (report: apps/core/build/reports)
+	$(GRADLE) performanceTest --tests '*SearchPerformanceTests'
+
+reindex: require-env ## Re-index every document of a tenant (TENANT=kayzen) in the running app
+	@curl -fsS -X POST -H "Authorization: Bearer $$(apps/core/scripts/admin-token.sh)" \
+		"http://127.0.0.1:$${SERVER_PORT:-8080}/api/v1/admin/indexing/reindex?tenant=$${TENANT:-kayzen}"; echo
+
+user-token: require-env ## Print an access token for an Kayzen user (USER_EMAIL=...; needs TEAMBRAIN_DEMO_PASSWORD)
+	@apps/core/scripts/user-token.sh "$${USER_EMAIL:?set USER_EMAIL=someone@kayzen.tech}"
+
+web-install: ## Install the web app's dependencies
+	$(WEB) npm ci
+
+web-dev: ## Run the web app on http://localhost:5173 (API proxied to TEAMBRAIN_API, default :8080)
+	$(WEB) npm run dev
+
+web-build: ## Type-check, lint and build the web app
+	$(WEB) npm run typecheck && npm run lint && npm run build
+
+web-test: ## Web unit tests (vitest)
+	$(WEB) npm test
+
+e2e: require-env ## Browser end-to-end tests against the running stack (make up, make app-run, make web-dev)
+	$(WEB) TB_E2E_PASSWORD="$$(grep -E '^TEAMBRAIN_DEMO_PASSWORD=' ../../.env | cut -d= -f2-)" npx playwright test

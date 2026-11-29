@@ -7,11 +7,11 @@ actions from one place: a web app, Slack, or any MCP-compatible client.
 
 It is similar in concept to Glean, Microsoft 365 Copilot, and Atlassian Rovo.
 
-> **Status: Milestone 3 complete with warnings — v0.3, permission-aware knowledge foundation.** Every document's
-> visibility is decided from synced identities, nested groups and ACLs, in PostgreSQL, with a
-> late check that re-verifies stale permissions at the source and fails closed. Proven against
-> two independent oracles (randomized leak suite, the Acme generator's ground truth). Live
-> Google/Atlassian/Slack accounts haven't been connected here; search/answers start in M4.
+> **Status: Milestone 4 complete — MVP (v0.4).** Sign in with Keycloak, search everything you're
+> allowed to read across connected sources (hybrid keyword + semantic search over PostgreSQL and
+> pgvector), and ask questions answered by an LLM from those sources with validated citations.
+> Permission-aware end to end, measured by an evaluation suite. Live Google/Atlassian/Slack
+> accounts and hosted models haven't been tested here; local models run through Ollama.
 > See [docs/project-progress.md](docs/project-progress.md).
 
 ---
@@ -80,13 +80,14 @@ deployed Python workers and, later, separate Slack and MCP applications.
                      SeaweedFS (raw / parsed objects)
 ```
 
-Implemented so far: core (identity, documents, connectors, admin modules) with six connectors,
-PostgreSQL, Kafka, SeaweedFS, and Keycloak (Acme users/groups; admin API tokens). Redis runs but
-is unused.
-Everything else in the diagram is planned. Details:
+Implemented so far (M1–M4): the core app (identity, documents, connectors, permissions,
+indexing, search, answers, audit, admin) with six connectors, the web app, PostgreSQL + pgvector,
+Redis (permission cache, rate limits), Kafka, SeaweedFS and Keycloak. Text extraction and
+embeddings run inside the core app for now (ADR 0005); the Python workers, `people` and `agents`
+are planned. Details:
 
 - [docs/architecture/overview.md](docs/architecture/overview.md) — components and data flow
-- [docs/architecture/modules.md](docs/architecture/modules.md) — planned core modules and boundaries
+- [docs/architecture/modules.md](docs/architecture/modules.md) — core modules and boundaries
 - [docs/architecture/database.md](docs/architecture/database.md) — schema, tenant model, ACLs, versions
 - [docs/architecture/connectors.md](docs/architecture/connectors.md) — connector SPI, sync, events, locking
 - [docs/adr/0001-modular-monolith.md](docs/adr/0001-modular-monolith.md) — why a modular monolith
@@ -95,13 +96,18 @@ Everything else in the diagram is planned. Details:
 - [docs/connectors/](docs/connectors/README.md) — setup guides for Google Drive, Confluence, Jira, Slack
 - [docs/architecture/permissions.md](docs/architecture/permissions.md) — how access is decided (principals, early filter, late check, cache)
 - [docs/development/permissions-guide.md](docs/development/permissions-guide.md) and [docs/testing/security-testing.md](docs/testing/security-testing.md) — using and testing it
+- [docs/development/local-development.md](docs/development/local-development.md) — run the whole MVP locally; [docs/demo.md](docs/demo.md) — demo script
+- [docs/architecture/search-and-answers.md](docs/architecture/search-and-answers.md) — indexing, search, answers, citations; [frontend.md](docs/architecture/frontend.md); [evaluation.md](docs/architecture/evaluation.md)
+- [docs/api/README.md](docs/api/README.md) — employee API (OpenAPI contract)
 
 ## Technology stack
 
 | Area                  | Technology                                             |
 |-----------------------|--------------------------------------------------------|
 | Core language/runtime | Java 25                                                |
-| Core framework        | Spring Boot 4, Spring Modulith, Spring AI              |
+| Core framework        | Spring Boot 4, Spring Modulith                         |
+| Models                | Ollama locally or any OpenAI-compatible API (small HTTP clients, ADR 0005) |
+| Web                   | React 19, TypeScript, Vite, TanStack Query, Tailwind   |
 | Database              | PostgreSQL 17+ with pgvector and built-in full-text search |
 | Cache                 | Redis                                                  |
 | Messaging             | Kafka 4                                                |
@@ -121,8 +127,9 @@ Items marked *(planned)* do not exist yet.
 teambrain/
 ├── apps/
 │   ├── core/                Spring Boot modular monolith (see apps/core/README.md)
-│   ├── web/, admin/, slack-bot/, mcp-server/   (planned)
-├── acme/                    Acme Retail synthetic data generator (Python, see acme/README.md)
+│   ├── web/                 Employee web app (React; see docs/architecture/frontend.md)
+│   ├── admin/, slack-bot/, mcp-server/   (planned)
+├── kayzen/                    Kayzen Technology synthetic data generator (Python, see kayzen/README.md)
 ├── workers/                 (planned) Python workers
 ├── infra/
 │   ├── docker-compose.yml   Postgres, Redis, Kafka, SeaweedFS, Keycloak
@@ -130,7 +137,7 @@ teambrain/
 │   ├── redis/               Redis configuration
 │   ├── scripts/             infra-check and infra-reset
 │   └── terraform/           (planned)
-├── evals/                   (planned) evaluations
+├── evals/                   Search and answer evaluation dataset and reports
 ├── docs/
 │   ├── adr/                 Architecture decision records
 │   ├── architecture/        Overview, modules, database, connectors
@@ -158,7 +165,7 @@ as milestones land.
 | Docker + Docker Compose v2 | now       | Local infrastructure (give Docker ≥ 4 GB memory) |
 | bash 3.2+ and curl 7.75+ | now         | Infrastructure scripts (preinstalled on macOS) |
 | JDK 25                   | now         | Build and run `apps/core` (Gradle itself comes via the wrapper) |
-| Python 3.10+             | now         | Acme generator (`make` picks a suitable interpreter; CI uses 3.12) |
+| Python 3.10+             | now         | Kayzen generator (`make` picks a suitable interpreter; CI uses 3.12) |
 | Node.js (LTS) + a package manager | frontend | `apps/web`, `apps/admin`          |
 | Ollama (optional)        | AI features | Local model experimentation (may also run in Docker) |
 
@@ -172,10 +179,10 @@ From a fresh clone (Docker running, JDK 25, Python 3.10+):
 cp .env.example .env      # local config; .env is git-ignored, values are dev placeholders
 make infra-up             # Postgres, Redis, Kafka, SeaweedFS, Keycloak; waits until healthy (~1 min first time)
 make infra-check          # PASS/FAIL check of every service
-make seed                 # generate Acme Retail, run DB migrations, load users/groups into Postgres + Keycloak, verify
+make seed                 # generate Kayzen Technology, run DB migrations, load users/groups into Postgres + Keycloak, verify
 make handbook-clone       # optional: local copy of the public GitLab handbook (~150 MB)
-make ingest               # register the Acme (+ handbook) connectors and sync them once
-make test                 # all Java + Python tests (Java tests start their own containers)
+make ingest               # register the Kayzen sample-data connector and sync it once
+make test                 # all Java, Python and web unit tests (Java tests start their own containers)
 make app-run              # optional: run the API on 127.0.0.1:8080; scheduler re-syncs connectors
 TOKEN=$(make -s admin-token)   # Keycloak token for the admin API (see docs/connectors/README.md)
 ```
@@ -189,7 +196,7 @@ Connecting Google Drive, Confluence, Jira or Slack needs your own account/app cr
 | Kafka 4 (KRaft) | `localhost:19092` | topic `connector.changes` |
 | SeaweedFS (S3 API) | `http://localhost:18333` | bucket `teambrain-documents` |
 | Keycloak 26.8 | `http://localhost:18080` | realm `teambrain`; admin from `.env` |
-| Redis 8 | `localhost:16379` | not used by the app yet |
+| Redis 8 | `localhost:16379` | permission cache, rate limits |
 
 All ports are bound to `127.0.0.1`; everything is development-only configuration. How to inspect
 each piece (Postgres rows, Kafka events, S3 objects, Keycloak users):
@@ -207,23 +214,28 @@ Run `make help` to list targets. Current state:
 | `make infra-ps`, `infra-logs [SERVICE=x]`, `infra-config` | Inspect |
 | `make infra-check` | PASS/FAIL checks of every service, incl. Keycloak |
 | `make infra-reset` | **Destructive:** delete all local infrastructure data (asks first) |
-| `make acme-generate` | Generate the Acme dataset (deterministic) |
+| `make kayzen-generate` | Generate the Kayzen dataset (deterministic) |
 | `make seed` | Generate + load users/groups into Postgres and Keycloak + verify (idempotent) |
-| `make acme-verify` | Check Postgres and Keycloak match the generated users/groups |
+| `make kayzen-verify` | Check Postgres and Keycloak match the generated users/groups |
 | `make handbook-clone`, `handbook-update` | Local GitLab handbook clone |
-| `make ingest` | Register and sync the Acme and handbook connectors once |
+| `make ingest` | Register and sync the Kayzen sample data once (`INCLUDE_HANDBOOK=true` adds the GitLab handbook) |
 | `make app-build`, `app-test`, `app-modules` | Build / test the core app |
 | `make app-run`, `app-check` | Run the core app / smoke-test it |
-| `make acme-test` | Generator lint + tests |
+| `make kayzen-test` | Generator lint + tests |
 | `make admin-token` | Print a Keycloak token for the admin API |
 | `make connectors-test` | Connector tests (fake Google/Atlassian/Slack APIs) |
 | `make connectors-check` | PASS/FAIL per connector of the running app |
 | `make test-live-connectors` | Opt-in tests against real accounts (`TB_LIVE_*` variables) |
-| `make permissions-test` | All permission tests (targeted, cache, source checks, Acme truth oracle, leak suite) |
+| `make permissions-test` | All permission tests (targeted, cache, source checks, Kayzen truth oracle, leak suite) |
 | `make permissions-leak-test` | Randomized leak suite only (≥ 10,000 checks vs an independent oracle) |
 | `make permissions-performance-test` | `principalsOf` / visibility latency report |
-| `make test` | All tests (Java + Python) |
-| `make eval` | Not implemented (fails with a message) |
+| `make web-install`, `make web-dev` | Web app on http://localhost:5173 |
+| `make web-build`, `make web-test`, `make e2e` | Web build, unit tests, browser end-to-end tests |
+| `make indexing-test`, `make search-test`, `make answer-test` | M4 areas |
+| `make evaluation`, `make evaluation-live` | Search/answer evaluation report (deterministic / local models) |
+| `make search-performance-test` | Search latency report |
+| `make test` | All tests (Java, Python, web unit tests) |
+| `make eval` | Same as `make evaluation` |
 
 Unimplemented targets exit with a non-zero status and an explanatory message; they
 never pretend to succeed.
@@ -247,10 +259,11 @@ commit, testing, and AI-assistant conventions.
 - **M1-A — Repository foundation:** done.
 - **M1-B — Local Docker infrastructure:** done.
 - **M1-C — Core application foundation and module boundaries:** done.
-- **M1-D…J — Schema, Acme data, Keycloak, connector framework, Acme + handbook connectors, CI:** done.
+- **M1-D…J — Schema, Kayzen data, Keycloak, connector framework, Kayzen + handbook connectors, CI:** done.
 - **Milestone 1:** complete with documented warnings.
 - **Milestone 2 — real connectors:** complete with warnings (see the tracker).
 - **Milestone 3 — permissions you can prove (v0.3):** complete with warnings (see the tracker).
-- M4–M8: not started.
+- **Milestone 4 — search, AI answers, evaluation, MVP (v0.4):** complete with warnings (see the tracker).
+- M5–M8: not started.
 
 Full tracker: [docs/project-progress.md](docs/project-progress.md).
