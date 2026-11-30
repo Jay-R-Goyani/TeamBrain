@@ -1,6 +1,6 @@
 import { ArrowRight } from "lucide-react";
 import { Link } from "react-router";
-import { useConnectors, useGraphStatus, useOverview, useReprocessGraph } from "@/api/workspace";
+import { useConnectors, useGraphStatus, useOverview, useReprocessGraph, useUsage } from "@/api/workspace";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/States";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -56,6 +56,8 @@ export function OverviewPage() {
                 Manage connections <ArrowRight className="size-4" />
               </Link>
             </div>
+            {connectors.isPending && <Skeleton className="h-24 rounded-2xl" />}
+            {connectors.error && <ErrorState error={connectors.error} onRetry={() => connectors.refetch()} />}
             {connectors.data?.length === 0 && (
               <div className="rounded-2xl border border-dashed border-border px-6 py-10 text-center">
                 <p className="font-medium">No sources connected yet</p>
@@ -65,8 +67,9 @@ export function OverviewPage() {
                 </Link>
               </div>
             )}
+            {!!connectors.data?.length && (
             <ul className="divide-y divide-border rounded-2xl border border-border">
-              {connectors.data?.map((c) => (
+              {connectors.data.map((c) => (
                 <li key={c.id} className="flex items-center gap-4 px-5 py-4">
                   <IntegrationIcon type={c.type} />
                   <div className="min-w-0 flex-1">
@@ -79,9 +82,12 @@ export function OverviewPage() {
                 </li>
               ))}
             </ul>
+            )}
           </section>
 
           <GraphSection />
+
+          <UsageSection />
 
           <section className="mt-10">
             <h2 className="mb-3 text-lg font-semibold">System</h2>
@@ -137,14 +143,48 @@ const ENTITY_LABELS: Record<string, string> = {
   TECHNOLOGY: "technologies",
   TOPIC: "topics",
   DECISION: "decisions",
+  INCIDENT: "incidents",
 };
+
+// what answering costs: model calls and tokens in the last 30 days
+function UsageSection() {
+  const usage = useUsage(30);
+  const u = usage.data;
+  return (
+    <section className="mt-10">
+      <h2 className="mb-3 text-lg font-semibold">AI usage, last 30 days</h2>
+      {usage.error ? (
+        <ErrorState error={usage.error} onRetry={() => usage.refetch()} />
+      ) : !u ? (
+        <Skeleton className="h-24 rounded-2xl" />
+      ) : u.calls === 0 ? (
+        <p className="rounded-2xl border border-border px-5 py-4 text-sm text-muted">No questions answered yet.</p>
+      ) : (
+        <div className="rounded-2xl border border-border px-5 py-4 text-sm">
+          <p>
+            {u.calls.toLocaleString()} answers for {u.activeUsers.toLocaleString()} {u.activeUsers === 1 ? "person" : "people"} ·{" "}
+            {(u.promptTokens + u.completionTokens).toLocaleString()} tokens ({u.promptTokens.toLocaleString()} in,{" "}
+            {u.completionTokens.toLocaleString()} out)
+          </p>
+          <ul className="mt-2 space-y-0.5 text-muted">
+            {u.byModel.map((m) => (
+              <li key={m.model}>
+                {m.model}: {m.calls.toLocaleString()} calls, about {Math.round(m.averageLatencyMs / 100) / 10} s each
+                {m.estimatedCalls > 0 && ` (${m.estimatedCalls === m.calls ? "all" : m.estimatedCalls} estimated: the model doesn't report tokens)`}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
 
 // what TeamBrain has learned about who works on what, and whether processing is keeping up
 function GraphSection() {
   const graph = useGraphStatus();
   const reprocess = useReprocessGraph();
   const g = graph.data;
-  if (graph.error) return null;
   return (
     <section className="mt-10">
       <div className="mb-3 flex items-center justify-between gap-4">
@@ -153,7 +193,9 @@ function GraphSection() {
           {reprocess.isPending ? "Starting…" : "Reprocess"}
         </Button>
       </div>
-      {!g ? (
+      {graph.error ? (
+        <ErrorState error={graph.error} onRetry={() => graph.refetch()} />
+      ) : !g ? (
         <Skeleton className="h-28 rounded-2xl" />
       ) : (
         <div className="rounded-2xl border border-border px-5 py-4 text-sm">

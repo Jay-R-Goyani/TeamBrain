@@ -28,4 +28,11 @@ public final class ConnectorErrors {
             super(message);
         }
     }
+
+    /** 409: this server already runs as many syncs as it may; try again shortly (the scheduler will). */
+    public static class Busy extends Conflict {
+        public Busy(int running) {
+            super("this server is already running " + running + " syncs; try again in a minute");
+        }
+    }
 }

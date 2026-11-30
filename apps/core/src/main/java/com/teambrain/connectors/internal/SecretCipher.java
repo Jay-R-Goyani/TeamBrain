@@ -4,6 +4,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -15,7 +17,9 @@ import org.springframework.stereotype.Component;
  * another row won't decrypt.
  *
  * <p>The key comes from {@code TEAMBRAIN_SECRETS_KEY}. Locally that's a value in .env; a real
- * deployment would use a KMS/secret manager instead.
+ * deployment would use a KMS/secret manager instead. Rotation: set a new key and id, and move the
+ * old pair to {@code TEAMBRAIN_SECRETS_PREVIOUS_KEYS} ("id=base64"); old values still decrypt and
+ * {@link SecretStore} re-encrypts them with the new key when they are next read.
  */
 @Component
 public class SecretCipher {
@@ -26,10 +30,12 @@ public class SecretCipher {
     private final SecureRandom random = new SecureRandom();
     private final SecretsProperties props;
     private final SecretKeySpec key;
+    private final Map<String, SecretKeySpec> previous;
 
     SecretCipher(SecretsProperties props) {
         this.props = props;
         this.key = parse(props.key());
+        this.previous = parseRing(props.previousKeys(), props.keyId());
     }
 
     public Encrypted encrypt(String aad, String plaintext) {
@@ -48,13 +54,14 @@ public class SecretCipher {
 
     public String decrypt(String aad, Encrypted value) {
         requireKey();
-        if (!value.keyId().equals(props.keyId())) {
+        SecretKeySpec k = value.keyId().equals(props.keyId()) ? key : previous.get(value.keyId());
+        if (k == null) {
             throw new IllegalStateException("secret was encrypted with key '" + value.keyId()
-                    + "' but the configured key is '" + props.keyId() + "'");
+                    + "' but the configured key is '" + props.keyId() + "' and no previous key has that id");
         }
         try {
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, value.nonce()));
+            c.init(Cipher.DECRYPT_MODE, k, new GCMParameterSpec(128, value.nonce()));
             c.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
             return new String(c.doFinal(value.ciphertext()), StandardCharsets.UTF_8);
         } catch (GeneralSecurityException e) {
@@ -67,10 +74,34 @@ public class SecretCipher {
         return key != null;
     }
 
+    /** True when the value was written with an older key and should be re-encrypted. */
+    public boolean stale(Encrypted value) {
+        return key != null && !value.keyId().equals(props.keyId());
+    }
+
     private void requireKey() {
         if (key == null) {
             throw new IllegalStateException("TEAMBRAIN_SECRETS_KEY is not set (32 bytes, base64); see .env.example");
         }
+    }
+
+    private static Map<String, SecretKeySpec> parseRing(String ring, String activeId) {
+        Map<String, SecretKeySpec> keys = new HashMap<>();
+        if (ring == null || ring.isBlank()) {
+            return Map.of();
+        }
+        for (String entry : ring.split(",")) {
+            int eq = entry.indexOf('=');
+            if (eq <= 0) {
+                throw new IllegalStateException("TEAMBRAIN_SECRETS_PREVIOUS_KEYS entries look like id=base64");
+            }
+            String id = entry.substring(0, eq).trim();
+            if (id.equals(activeId)) {
+                throw new IllegalStateException("previous key id '" + id + "' is also the active key id");
+            }
+            keys.put(id, parse(entry.substring(eq + 1)));
+        }
+        return Map.copyOf(keys);
     }
 
     private static SecretKeySpec parse(String base64) {

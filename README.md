@@ -131,22 +131,26 @@ Items marked *(planned)* do not exist yet.
 ```
 teambrain/
 ├── apps/
-│   ├── core/                Spring Boot modular monolith (see apps/core/README.md)
-│   ├── web/                 Employee web app (React; see docs/architecture/frontend.md)
+│   ├── core/                Spring Boot modular monolith (see apps/core/README.md); Dockerfile
+│   ├── web/                 Web app (React; see docs/architecture/frontend.md); Dockerfile (nginx)
 │   ├── admin/, slack-bot/, mcp-server/   (planned)
 ├── kayzen/                    Kayzen Technology synthetic data generator (Python, see kayzen/README.md)
 ├── workers/                 (planned) Python workers
 ├── infra/
-│   ├── docker-compose.yml   Postgres, Redis, Kafka, SeaweedFS, Keycloak
+│   ├── docker-compose.yml   Local dev: Postgres, Redis, Kafka, SeaweedFS, Keycloak
+│   ├── deploy/              Staging / single-host deployment: app images, Caddy TLS, backup/restore/smoke scripts
 │   ├── keycloak/            Realm file (see infra/keycloak/README.md)
 │   ├── redis/               Redis configuration
 │   ├── scripts/             infra-check and infra-reset
 │   └── terraform/           (planned)
-├── evals/                   Search and answer evaluation dataset and reports
+├── evals/                   Evaluation datasets, reports (results/, git-ignored) and the load test (load/)
 ├── docs/
 │   ├── adr/                 Architecture decision records
 │   ├── architecture/        Overview, modules, database, connectors
 │   ├── runbooks/            Local infrastructure; seeding and ingestion
+│   ├── operations/          Deployment, monitoring, backup and recovery, runbook
+│   ├── security/            Security model
+│   ├── product/             User guide (employees, workspace admins)
 │   ├── ci.md                What CI runs
 │   ├── learning-log/        Weekly notes
 │   ├── development-conventions.md
@@ -271,6 +275,9 @@ commit, testing, and AI-assistant conventions.
 - **Milestone 4 — search, AI answers, evaluation, MVP (v0.4):** complete with warnings (see the tracker).
 - **Milestone 5 — grounded answers and MVP demo (v0.5):** complete (chat redesign, admin area, answer quality passes).
 - **Milestone 6 — knowledge graph, expert discovery, agents and approved actions (v0.6):** complete with documented limits (simulated action execution, rule-based planner).
-- M7–M8 (Slack bot, MCP server, hardening and demo deployment): not started.
+- **Release readiness (M1–M6 hardening, 2026-11-30):** security, reliability, AI-quality and
+  performance fixes; container images, a staging/single-host deployment with TLS, backups and
+  restore, monitoring and operations docs. Report: [docs/reports/release-readiness.md](docs/reports/release-readiness.md).
+- M7–M8 (Slack bot, MCP server): not started.
 
 Full tracker: [docs/project-progress.md](docs/project-progress.md).

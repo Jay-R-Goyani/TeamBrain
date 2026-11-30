@@ -16,7 +16,7 @@ test.describe("agents and approved actions", () => {
     await signIn(page, ENG_USER);
     await ask(page, "Investigate why the reporting pipeline is delayed and identify the people who can help.");
     // concise activity lines while it works, never tool names
-    const status = page.getByRole("status", { name: "What TeamBrain is doing" });
+    const status = page.getByRole("list", { name: "What TeamBrain is doing" });
     await expect(status).toBeVisible({ timeout: 30_000 });
     await expect(status).toContainText(/Searching company sources|Understanding your request/);
     await expect(page.getByText(/SearchDocuments|SummarizeProject/)).toHaveCount(0);

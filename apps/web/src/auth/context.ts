@@ -9,6 +9,8 @@ export type AuthState = {
   signOut: () => Promise<void>;
   /** Why the last sign-in or sign-out couldn't start (Keycloak unreachable), if it failed. */
   authError: string | null;
+  /** The session ended on its own (tokens expired and couldn't be renewed), not by signing out. */
+  sessionExpired: boolean;
 };
 
 export const AuthContext = createContext<AuthState | null>(null);

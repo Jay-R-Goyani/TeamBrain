@@ -197,4 +197,48 @@ class KayzenConnectorTests {
         assertThat(result.status()).isEqualTo(SyncResult.Status.FAILED);
         assertThat(result.error()).contains("Kayzen dataset not found").contains("make kayzen-generate");
     }
+
+    @Test
+    void disconnectingAndReconnectingWithUnchangedDataBringsTheDocumentsBack() {
+        connectors.syncNow(connector.id());
+        assertThat(live()).isEqualTo(4);
+
+        assertThat(connectors.delete(connector.id())).isEqualTo(4);
+        assertThat(live()).isZero();
+
+        connector = connectors.create(new CreateConnector(tenant.slug(), "kayzen", "Kayzen Technology",
+                Map.of("path", dir.toString(), "pageSize", 2), Map.of(), true, null));
+        var result = connectors.syncNow(connector.id());
+
+        assertThat(result.status()).isEqualTo(SyncResult.Status.SUCCEEDED);
+        assertThat(result.stats().updated()).isEqualTo(4);
+        assertThat(live()).isEqualTo(4);
+        assertThat(content("doc-1")).isEqualTo("# Leave policy\n\nTwenty days.");
+        assertThat(acl("doc-2")).isEqualTo("[\"g:" + tenant.slug() + ":hr\"]");
+        // deleted at the source (with a version): still deleted
+        assertThat(jdbc.sql("SELECT deleted_at IS NOT NULL FROM document WHERE tenant_id = ? AND external_id = 'doc-4'")
+                .param(tenant.id()).query(Boolean.class).single()).isTrue();
+        assertThat(events.forTenant(tenant.id())).filteredOn(e -> e.change() == ChangeType.UPDATED).hasSize(4);
+    }
+
+    @Test
+    void aMalformedLineIsSkippedAndTheRestIsSynced() throws IOException {
+        // a date that doesn't parse, a row without a title, and a line that isn't JSON at all
+        docs.set(0, row("doc-1", 1, "Leave policy", "Twenty days.", "{\"company\":true}", false)
+                .replace("2025-06-01T00:00:00Z", "last tuesday"));
+        docs.set(1, row("doc-2", 1, "Salary bands", "Confidential.", "{\"groups\":[\"hr\"]}", false)
+                .replace("\"title\":\"Salary bands\",", ""));
+        docs.add(2, "{\"id\":\"doc-9\", truncated");
+        write();
+
+        var result = connectors.syncNow(connector.id());
+
+        assertThat(result.status()).isEqualTo(SyncResult.Status.SUCCEEDED);
+        assertThat(result.stats().rejected()).isEqualTo(3);
+        assertThat(result.stats().created()).isEqualTo(2); // doc-3 and tkt-1
+        assertThat(live()).isEqualTo(2);
+        assertThat(acl("doc-3")).contains("priya@kayzen.tech");
+        // the run couldn't vouch for every document's permissions
+        assertThat(connectors.get(connector.id()).sync().permissionsSyncedAt()).isNull();
+    }
 }

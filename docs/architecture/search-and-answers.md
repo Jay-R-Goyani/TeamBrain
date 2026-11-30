@@ -227,6 +227,25 @@ any is no longer readable, that answer is hidden entirely (its text may repeat w
 said) and its citations aren't returned; `GET …/citations/{n}` returns 404 for it.
 
 
+### Prompt budget, model limits, usage (release hardening)
+
+- The whole prompt (rules, sources with titles and sections, TeamBrain's notes, earlier questions,
+  the question) must fit `teambrain.answers.max-prompt-chars` (24,000): the lowest-ranked passages
+  are dropped until it does. Earlier questions are cut to 400 characters each, notes to 3,000.
+- The model is told its window and output cap: Ollama `num_ctx` (`context-tokens`, 8,192) and
+  `num_predict` (`max-output-tokens`, 1,024); OpenAI-compatible `max_tokens`. Without `num_ctx`
+  Ollama silently truncates long prompts.
+- At most `max-concurrent-generations` (4) model calls per instance; others wait up to 20 s, then
+  get HTTP 429 "busy" (`teambrain.answers.busy`).
+- Token usage per call (as reported by Ollama `prompt_eval_count`/`eval_count` or OpenAI `usage`,
+  otherwise estimated at four characters a token and marked so) goes to `ai_usage` and
+  `teambrain.ai.tokens`; workspace admins see it in Admin → Overview (`GET /api/v1/workspace/usage`).
+- TeamBrain's own notes (ranked people, graph facts, which repeat names and titles from documents)
+  are fenced like sources and neutralised; source titles and sections are neutralised too.
+- Evidence for answers follows the reranked document order of search (it used raw fusion order),
+  ownership questions also get the project's graph facts, and a short follow-up is searched as
+  "follow-up + earlier question" (follow-up first; a follow-up to a people question is one too).
+
 ### Answer checks (after generation)
 
 - Citations must be backed by their passage (word overlap), otherwise they move to a passage that
@@ -234,6 +253,14 @@ said) and its citations aren't returned; `GET …/citations/{n}` returns 404 for
 - **Figures must be in the cited passages.** A cited sentence with a number its sources don't contain
   ("50% of tenants" where the source says 5%) is dropped: the citation would vouch for it. Calendar
   years and list numbering are ignored, and number words count ("two" = 2).
+- **Every factual sentence needs a source** (release hardening, 2026-11-30). A sentence whose
+  citations none of the passages support is removed, not kept uncited. An uncited sentence gets the
+  citation of a passage that clearly supports it (half its content words), or is removed. Kept
+  uncited: statements of what the sources don't say ("The sources don't mention a release date"),
+  questions back to the user, short lead-ins ("Here is what I found:") and TeamBrain's injection
+  note; figures in them must still appear in the evidence. Counted as
+  `teambrain.answers.unsupported_claims`. The streamed draft holds back uncited claims too, so they
+  don't flash up before validation removes them.
 - Repeated sentences, citation markers written after the full stop or on a line of their own
   (attached to the sentence above), an uncited closing "Overall, ..." sentence, and blank gaps left
   by removed sentences are tidied.

@@ -69,6 +69,9 @@ export function UsersPage() {
 
       <section className="mt-12">
         <h2 className="mb-3 text-lg font-semibold">Groups</h2>
+        {groups.isPending && <Skeleton className="h-24 rounded-2xl" />}
+        {groups.error && <ErrorState error={groups.error} onRetry={() => groups.refetch()} />}
+        {groups.data?.length === 0 && <p className="text-sm text-muted">No groups yet.</p>}
         {groups.data && (
           <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {groups.data.map((g) => (

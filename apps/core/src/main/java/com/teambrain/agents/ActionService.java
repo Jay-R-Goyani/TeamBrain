@@ -8,11 +8,13 @@ import com.teambrain.agents.internal.Payloads;
 import com.teambrain.audit.AuditLog;
 import com.teambrain.identity.Users;
 import com.teambrain.permissions.CurrentUsers.CurrentUser;
+import com.teambrain.search.SearchService;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -24,6 +26,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -87,9 +91,15 @@ public class ActionService {
     private final MeterRegistry meters;
     private final Clock clock;
     private final ExecutorService runner = Executors.newVirtualThreadPerTaskExecutor();
+    private final SearchService search;
+
+    // shown instead of a proposal drawn from documents the viewer can't read (now, or ever)
+    static final String HIDDEN_TITLE = "Proposed action (hidden)";
+    static final String HIDDEN_REASON = "This proposal is hidden because it was drafted from sources you can't open.";
 
     ActionService(ActionRepository actions, List<ActionExecutor> executors, AuditLog audit, Users users, AgentProperties props,
-            MeterRegistry meters, Clock clock) {
+            MeterRegistry meters, Clock clock, SearchService search) {
+        this.search = search;
         this.actions = actions;
         executors.forEach(e -> this.executors.put(e.type(), e));
         this.audit = audit;
@@ -175,7 +185,7 @@ public class ActionService {
     }
 
     public ActionView reject(CurrentUser user, boolean admin, UUID id, String reason) {
-        var a = decidable(user, admin, id);
+        var a = decidable(user, admin, id, false);
         if (!actions.close(a.tenantId(), id, "rejected", reason)) {
             throw new Conflict("the action is no longer awaiting approval", current(user, admin, id));
         }
@@ -185,12 +195,24 @@ public class ActionService {
     }
 
     public ActionView cancel(CurrentUser user, boolean admin, UUID id) {
-        var a = decidable(user, admin, id);
+        var a = decidable(user, admin, id, false);
         if (!actions.close(a.tenantId(), id, "cancelled", null)) {
             throw new Conflict("the action is no longer awaiting approval", current(user, admin, id));
         }
         audit.record(a.tenantId(), actor(user), "action.cancelled", "action", id.toString(), Map.of("type", a.type()));
         return current(user, admin, id);
+    }
+
+    /** After a restart: an action left approved or executing by a stopped instance is failed, not left hanging. */
+    @EventListener(ApplicationReadyEvent.class)
+    void failInterrupted() {
+        var stuck = actions.failStuck(props.executionTimeout().multipliedBy(3));
+        if (!stuck.isEmpty()) {
+            var perTenant = new HashMap<UUID, Integer>();
+            stuck.forEach(t -> perTenant.merge(t, 1, Integer::sum));
+            perTenant.forEach((tenant, n) -> audit.record(tenant, "system", "action.interrupted", "action", null, Map.of("count", n)));
+            log.warn("Marked {} interrupted actions as failed", stuck.size());
+        }
     }
 
     /** Proposals nobody decided on in time expire; checked every minute. */
@@ -234,7 +256,7 @@ public class ActionService {
             fail(user, tenantId, a, mode, "interrupted");
         } catch (ExecutionException | RuntimeException e) {
             Throwable cause = e instanceof ExecutionException ee ? ee.getCause() : e;
-            fail(user, tenantId, a, mode, cause.getClass().getSimpleName() + ": " + cause.getMessage());
+            fail(user, tenantId, a, mode, cause.getClass().getSimpleName());
         }
     }
 
@@ -245,12 +267,21 @@ public class ActionService {
         meters.counter("teambrain.actions", "event", "failed").increment();
     }
 
-    // the requester or a workspace admin, and only while awaiting approval
     private Action decidable(CurrentUser user, boolean admin, UUID id) {
+        return decidable(user, admin, id, true);
+    }
+
+    // the requester or a workspace admin, and only while awaiting approval; approving or editing
+    // needs the payload, so its sources must be readable (rejecting or withdrawing doesn't)
+    private Action decidable(CurrentUser user, boolean admin, UUID id, boolean needsContent) {
         var a = actions.find(user.ref().tenantId(), id).orElseThrow(NotFound::new);
         if (!admin && !a.requestedBy().equals(user.ref().userId())) {
             // someone else's action: as absent as another tenant's
             throw new NotFound();
+        }
+        if (needsContent && !readable(user, a)) {
+            // nobody approves a payload they aren't allowed to see
+            throw new NotAllowed("this proposal was drafted from sources you can't open");
         }
         return a;
     }
@@ -259,9 +290,22 @@ public class ActionService {
         return view(user, admin, actions.find(user.ref().tenantId(), id).orElseThrow(NotFound::new));
     }
 
+    // a payload repeats what its sources said: the viewer must still be able to read every one of them
+    private boolean readable(CurrentUser user, Action a) {
+        var docs = new LinkedHashSet<UUID>();
+        a.evidence().forEach(e -> docs.add(e.documentId()));
+        return docs.isEmpty() || search.stillReadable(user.ref(), docs).containsAll(docs);
+    }
+
     private ActionView view(CurrentUser user, boolean admin, Action a) {
         String approver = a.approvedBy() == null ? null
                 : users.find(a.tenantId(), a.approvedBy()).map(Users.User::displayName).orElse("a removed user");
+        if (!readable(user, a)) {
+            return new ActionView(a.id(), a.taskId(), a.conversationId(), a.messageId(), a.type(), Payloads.type(a.type()).label(),
+                    a.targetSystem(), a.risk(), HIDDEN_TITLE, HIDDEN_REASON, null, Map.of(), null, List.of(), a.status(),
+                    approver, a.approvedAt(), a.executedAt(), a.executionMode(), a.result() == null ? null : Map.of(), null,
+                    a.expiresAt(), a.createdAt(), a.updatedAt(), false);
+        }
         boolean canDecide = "awaiting_approval".equals(a.status()) && (admin || a.requestedBy().equals(user.ref().userId()))
                 && a.expiresAt().isAfter(clock.instant());
         return new ActionView(a.id(), a.taskId(), a.conversationId(), a.messageId(), a.type(), Payloads.type(a.type()).label(),

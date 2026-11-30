@@ -75,6 +75,30 @@ class ExtractorTests {
     }
 
     @Test
+    void aReplacedOrSupersededTechnologyIsNotWhatTheProjectUses() {
+        // the decision that replaced it: Kafka is used, RabbitMQ is what it replaced
+        var decision = facts(doc("Decision record: Adopt Kafka", "decision_record", Map.of("project", "Project Atlas")), """
+                ## Context
+                The RabbitMQ prototype for Project Atlas could not replay events.
+                ## Decision
+                Adopt Kafka for asynchronous event processing in Project Atlas, replacing the RabbitMQ prototype.""");
+        assertThat(has(decision, "Project Atlas", Relation.USES, "Kafka", EvidenceKind.DESCRIBED)).isTrue();
+        assertThat(decision).noneMatch(f -> f.relation() == Relation.USES && f.target().name().equals("RabbitMQ"));
+        // "migrated from X to Y" drops X only
+        var migrated = facts(doc("Atlas notes", "technical_doc", Map.of("project", "Project Atlas")),
+                "We migrated from RabbitMQ to Kafka last quarter.");
+        assertThat(has(migrated, "Project Atlas", Relation.USES, "Kafka", EvidenceKind.DESCRIBED)).isTrue();
+        assertThat(migrated).noneMatch(f -> f.relation() == Relation.USES && f.target().name().equals("RabbitMQ"));
+        // the older draft that did plan RabbitMQ keeps its (dated) fact: a conflict is shown, not hidden
+        var draft = facts(doc("Atlas design note: message broker (2024)", "technical_doc", Map.of("project", "Project Atlas")), """
+                ## Status
+                Draft from the first Atlas prototype. Superseded by the September 2025 decision record.
+                ## Proposal
+                Project Atlas will use RabbitMQ for order and inventory events.""");
+        assertThat(has(draft, "Project Atlas", Relation.USES, "RabbitMQ", EvidenceKind.DESCRIBED)).isTrue();
+    }
+
+    @Test
     void speakersCountOnlyForWhatTheyThemselvesSaidAndMentionsNeverCountAsWork() {
         var facts = facts(doc("#project-atlas: consumer lag after the sale", "chat_thread", Map.of("channel", "project-atlas")),
                 """
@@ -118,7 +142,9 @@ class ExtractorTests {
         assertThat(has(facts, decision, Relation.AFFECTS, "Project Atlas", EvidenceKind.DESCRIBED)).isTrue();
         assertThat(has(facts, "Kamala Pant", Relation.MADE, decision, EvidenceKind.DECIDED)).isTrue();
         assertThat(has(facts, "Shaurya Loke", Relation.MADE, decision, EvidenceKind.DECIDED)).isTrue();
-        assertThat(has(facts, "Project Atlas", Relation.USES, "RabbitMQ", EvidenceKind.DESCRIBED)).isTrue();
+        // the decision replaces RabbitMQ: it's evidence for Kafka, not for RabbitMQ
+        assertThat(has(facts, "Project Atlas", Relation.USES, "Kafka", EvidenceKind.DESCRIBED)).isTrue();
+        assertThat(has(facts, "Project Atlas", Relation.USES, "RabbitMQ", EvidenceKind.DESCRIBED)).isFalse();
     }
 
     @Test

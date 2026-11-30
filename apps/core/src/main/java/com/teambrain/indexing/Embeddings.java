@@ -38,6 +38,21 @@ public class Embeddings {
     private static final Duration SKIP_AFTER_FAILURE = Duration.ofSeconds(30);
     private volatile long skipUntil;
     private final ExecutorService queries = Executors.newVirtualThreadPerTaskExecutor();
+    // user-facing query embeddings: not spaced like bulk indexing (that capped search at the indexing
+    // rate), but bounded in flight, and cached briefly (one answer embeds its question several times)
+    private static final int QUERY_CONCURRENCY = 16;
+    private static final int QUERY_CACHE = 2000;
+    private static final long QUERY_CACHE_NANOS = Duration.ofMinutes(10).toNanos();
+    private final java.util.concurrent.Semaphore queryPermits = new java.util.concurrent.Semaphore(QUERY_CONCURRENCY);
+    private record Cached(float[] vector, long at) {
+    }
+    private final java.util.Map<String, Cached> queryCache = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>(256, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, Cached> eldest) {
+                    return size() > QUERY_CACHE;
+                }
+            });
 
     @PreDestroy
     void close() {
@@ -75,7 +90,7 @@ public class Embeddings {
     public List<float[]> embedDocuments(List<String> texts) {
         var prefixed = new ArrayList<String>();
         texts.forEach(t -> prefixed.add(nz(props.documentPrefix()) + t));
-        return call(prefixed, "document");
+        return call(prefixed, "document", true);
     }
 
     /**
@@ -87,9 +102,25 @@ public class Embeddings {
         if (!enabled || System.nanoTime() < skipUntil) {
             return Optional.empty();
         }
-        Future<List<float[]>> job = queries.submit(() -> call(List.of(nz(props.queryPrefix()) + query), "query"));
+        String text = nz(props.queryPrefix()) + query;
+        var hit = queryCache.get(text);
+        if (hit != null && System.nanoTime() - hit.at() < QUERY_CACHE_NANOS) {
+            meters.counter("teambrain.embeddings.query_cache", "result", "hit").increment();
+            return Optional.of(hit.vector());
+        }
+        Future<List<float[]>> job = queries.submit(() -> {
+            queryPermits.acquire();
+            try {
+                return call(List.of(text), "query", false);
+            } finally {
+                queryPermits.release();
+            }
+        });
         try {
-            return Optional.of(job.get(QUERY_DEADLINE.toMillis(), TimeUnit.MILLISECONDS).getFirst());
+            float[] vector = job.get(QUERY_DEADLINE.toMillis(), TimeUnit.MILLISECONDS).getFirst();
+            queryCache.put(text, new Cached(vector, System.nanoTime()));
+            meters.counter("teambrain.embeddings.query_cache", "result", "miss").increment();
+            return Optional.of(vector);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             job.cancel(true);
@@ -104,11 +135,13 @@ public class Embeddings {
         }
     }
 
-    private List<float[]> call(List<String> texts, String kind) {
+    private List<float[]> call(List<String> texts, String kind, boolean throttled) {
         if (!enabled) {
             throw new IllegalStateException("embeddings are disabled");
         }
-        throttle();
+        if (throttled) {
+            throttle();
+        }
         var sample = Timer.start(meters);
         String outcome = "ok";
         try {
@@ -130,20 +163,25 @@ public class Embeddings {
         }
     }
 
-    // a simple spacing between calls; enough for one process talking to one provider
-    private synchronized void throttle() {
+    // spacing between bulk (indexing) calls: a slot is reserved under the lock, the wait happens outside it
+    private void throttle() {
         if (minNanosBetweenCalls == 0) {
             return;
         }
-        long now = System.nanoTime();
-        if (now < nextCallAt) {
+        long slot;
+        synchronized (this) {
+            long now = System.nanoTime();
+            slot = Math.max(now, nextCallAt);
+            nextCallAt = slot + minNanosBetweenCalls;
+        }
+        long wait = slot - System.nanoTime();
+        if (wait > 0) {
             try {
-                Thread.sleep((nextCallAt - now) / 1_000_000, (int) ((nextCallAt - now) % 1_000_000));
+                Thread.sleep(wait / 1_000_000, (int) (wait % 1_000_000));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
-        nextCallAt = Math.max(now, nextCallAt) + minNanosBetweenCalls;
     }
 
     private static String nz(String s) {

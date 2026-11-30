@@ -41,7 +41,7 @@ public class CurrentUsers {
                 .anyMatch(a -> ("ROLE_" + WORKSPACE_ADMIN_ROLE).equals(a.getAuthority()));
     }
 
-    /** Empty if the token has no tenant, the tenant or user is unknown, or the user is disabled. */
+    /** Empty if the token has no tenant, the tenant is unknown or suspended, or the user is unknown or disabled. */
     public Optional<CurrentUser> resolve(Authentication authentication) {
         if (!(authentication instanceof JwtAuthenticationToken token)) {
             return Optional.empty();
@@ -55,6 +55,7 @@ public class CurrentUsers {
             return Optional.empty();
         }
         return tenants.findBySlug(slug)
+                .filter(t -> tenants.isActive(t.id()))
                 .flatMap(t -> users.findBySubject(t.id(), subject))
                 .filter(u -> "active".equals(u.status()))
                 .map(u -> new CurrentUser(new UserRef(u.tenantId(), u.id()), slug, u.email(), u.displayName()));

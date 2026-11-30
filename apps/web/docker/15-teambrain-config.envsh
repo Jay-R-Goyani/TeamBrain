@@ -1,0 +1,16 @@
+#!/bin/sh
+# Sourced by the nginx entrypoint (*.envsh) before it renders the templates: writes the browser's
+# runtime settings and exports the identity provider origin the Content-Security-Policy allows.
+: "${OIDC_AUTHORITY:?set OIDC_AUTHORITY, e.g. https://auth.example.com/realms/teambrain}"
+OIDC_CLIENT_ID="${OIDC_CLIENT_ID:-teambrain-web}"
+case "$OIDC_AUTHORITY" in
+  http://*|https://*) ;;
+  *) echo "OIDC_AUTHORITY must be an http(s) URL" >&2; exit 1 ;;
+esac
+case "$OIDC_AUTHORITY$OIDC_CLIENT_ID" in
+  *\"*|*\\*|*\<*) echo "OIDC_AUTHORITY / OIDC_CLIENT_ID contain characters that aren't allowed" >&2; exit 1 ;;
+esac
+OIDC_ORIGIN="$(printf '%s' "$OIDC_AUTHORITY" | sed -E 's#^(https?://[^/]+).*#\1#')"
+export OIDC_ORIGIN
+printf 'window.__TEAMBRAIN__ = {"oidcAuthority":"%s","oidcClientId":"%s"};\n' "$OIDC_AUTHORITY" "$OIDC_CLIENT_ID" \
+  > /usr/share/nginx/html/config.js

@@ -633,6 +633,22 @@ graph exploration; `agents` was an empty module; no approved actions; no agent a
 - Running tasks are tracked per instance; cross-instance cancel goes through the database flag.
 - Live sources and hosted models still untested here.
 
+## Release readiness (M1–M6 hardening) — 2026-11-30
+
+Audit of the whole repository (security, connectors and jobs, AI layer, frontend, configuration and
+database), then fixes, regression, staging rehearsal and documentation. Report:
+[reports/release-readiness.md](reports/release-readiness.md). Recommendation: **ready for staging**.
+
+- Fixed: 1 P0 (connector reconnect lost documents), 11 P1 (action payload leak, SSRF, ungrounded
+  sentences, unbounded prompts, unrequested proposals, sync and credential retry loops, unbounded
+  async work, dev defaults in deployments, retention), and the P2s listed in the report, including
+  a search throughput cap (18.7 → 315 req/s at 25 concurrent users).
+- Added: container images, `infra/deploy` (Caddy TLS, Keycloak production mode), backup/restore/smoke
+  scripts, `prod` profile with guard, request ids, JSON logs, Prometheus metrics, AI usage tracking,
+  the Kayzen product evaluation (`KayzenEvaluationTests`), a load test, operations/security/product docs.
+- Tests: backend 458 (from 417), web 39 (from 18), generator 48, e2e 23/23, both evaluation gates.
+- Blocked: live connector accounts. Limitations: simulated actions, rule-based planner.
+
 ## M7–M8
 
 Not started.

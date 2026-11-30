@@ -116,7 +116,7 @@ class AgentController {
                 send(emitter, "error", Map.of("status", 404, "detail", e.getMessage()));
             } catch (AnswerService.InvalidQuestion e) {
                 send(emitter, "error", Map.of("status", 400, "detail", e.getMessage()));
-            } catch (AgentService.TooBusy e) {
+            } catch (AgentService.TooBusy | AnswerService.Busy e) {
                 send(emitter, "error", Map.of("status", 429, "detail", e.getMessage()));
             } catch (RuntimeException e) {
                 send(emitter, "error", Map.of("status", 500, "detail", "the agent run could not be completed"));
@@ -233,6 +233,11 @@ class AgentController {
     @ExceptionHandler(AnswerService.NotFound.class)
     ProblemDetail conversationNotFound(AnswerService.NotFound e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+    }
+
+    @ExceptionHandler(AnswerService.Busy.class)
+    ProblemDetail busy(AnswerService.Busy e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, e.getMessage());
     }
 
     @ExceptionHandler(AnswerService.InvalidQuestion.class)

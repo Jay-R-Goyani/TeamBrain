@@ -72,6 +72,23 @@ export function SearchPage() {
     <div className="mx-auto max-w-6xl px-4 pt-2">{box}</div>
     <div className="mx-auto grid max-w-6xl gap-8 px-4 py-8 md:grid-cols-[200px_minmax(0,1fr)]">
       <aside aria-label="Filters" className="space-y-6 text-sm">
+        {facets.isPending && (
+          <div className="space-y-2" aria-busy>
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-4 w-28" />
+          </div>
+        )}
+        {facets.isError && (
+          <p role="alert" className="text-danger">
+            Source and type filters couldn't be loaded.{" "}
+            <button onClick={() => facets.refetch()} className="underline underline-offset-2">
+              Try again
+            </button>
+          </p>
+        )}
+        {facets.data && (
+        <>
         <fieldset>
           <legend className="mb-2 font-semibold">Source</legend>
           {(facets.data?.sources ?? []).map((s) => (
@@ -90,6 +107,8 @@ export function SearchPage() {
             </label>
           ))}
         </fieldset>
+        </>
+        )}
         <fieldset>
           <legend className="mb-2 font-semibold">Updated</legend>
           {DATES.map(([key, label]) => (
@@ -190,14 +209,19 @@ function ResultItem({ r, query, onPreview }: { r: SearchResult; query: string; o
           </a>
         )}
         <span className="ml-auto inline-flex items-center gap-1">
+          {feedback.isError && (
+            <span role="alert" className="text-danger">
+              Feedback wasn't saved. Try again.
+            </span>
+          )}
           {feedback.isSuccess ? (
             <span role="status">Thanks for the feedback</span>
           ) : (
             <>
-              <button className="rounded p-1.5 hover:bg-surface-2" aria-label="Good result" onClick={() => feedback.mutate({ query, documentId: r.documentId, rating: "helpful" })}>
+              <button className="rounded p-1.5 hover:bg-surface-2 disabled:opacity-50" disabled={feedback.isPending} aria-label="Good result" onClick={() => feedback.mutate({ query, documentId: r.documentId, rating: "helpful" })}>
                 <ThumbsUp className="size-3.5" />
               </button>
-              <button className="rounded p-1.5 hover:bg-surface-2" aria-label="Not relevant" onClick={() => feedback.mutate({ query, documentId: r.documentId, rating: "not_helpful", reason: "not_relevant" })}>
+              <button className="rounded p-1.5 hover:bg-surface-2 disabled:opacity-50" disabled={feedback.isPending} aria-label="Not relevant" onClick={() => feedback.mutate({ query, documentId: r.documentId, rating: "not_helpful", reason: "not_relevant" })}>
                 <ThumbsDown className="size-3.5" />
               </button>
             </>

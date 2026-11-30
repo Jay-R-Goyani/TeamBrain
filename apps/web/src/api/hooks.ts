@@ -66,8 +66,9 @@ export const usePreview = (id: string | null, user: string, passage?: number, q?
     retry: false,
   });
 
+// the server's maximum; older chats beyond it stay reachable by link
 export const useConversations = (user: string) =>
-  useQuery({ queryKey: [user, "conversations"], queryFn: () => api("/api/v1/conversations", S.ConversationSummary.array()) });
+  useQuery({ queryKey: [user, "conversations"], queryFn: () => api("/api/v1/conversations?limit=100", S.ConversationSummary.array()) });
 
 export const useConversation = (id: string | undefined, user: string) =>
   useQuery({

@@ -27,7 +27,7 @@ public class ConnectorRepository {
                    c.sync_interval_seconds, c.reconcile_interval_seconds, c.auth_state, c.created_at,
                    s.status, s.last_attempt_at, s.last_success_at, s.last_error, s.consecutive_failures,
                    s.last_run_stats::text AS stats, s.last_reconcile_at, s.last_reconcile_success_at,
-                   s.permissions_synced_at,
+                   s.permissions_synced_at, s.reconcile_failures, t.status AS tenant_status,
                    (SELECT coalesce(array_agg(name ORDER BY name), '{}') FROM connector_secret cs
                      WHERE cs.connector_id = c.id AND cs.name NOT LIKE 'oauth.%') AS secret_names,
                    (SELECT count(*) FILTER (WHERE deleted_at IS NULL) FROM document d
@@ -50,7 +50,8 @@ public class ConnectorRepository {
 
     public record Row(ConnectorDefinition definition, boolean enabled, Integer syncIntervalSeconds,
             Integer reconcileIntervalSeconds, String authState, List<String> secretNames,
-            ConnectorView.SyncStatus sync, ConnectorView.DocumentCounts documents, Instant createdAt) {
+            ConnectorView.SyncStatus sync, ConnectorView.DocumentCounts documents, Instant createdAt,
+            boolean tenantActive) {
     }
 
     public UUID insert(UUID tenantId, String type, String name, Map<String, Object> config, boolean enabled,
@@ -118,8 +119,17 @@ public class ConnectorRepository {
         return jdbc.sql(SELECT + " WHERE t.slug = ? ORDER BY c.created_at").param(tenantSlug).query(this::map).list();
     }
 
+    /** Enabled connectors of active tenants (a suspended workspace isn't synced). */
     public List<Row> enabled() {
-        return jdbc.sql(SELECT + " WHERE c.enabled ORDER BY s.last_attempt_at NULLS FIRST").query(this::map).list();
+        return jdbc.sql(SELECT + " WHERE c.enabled AND t.status = 'active' ORDER BY s.last_attempt_at NULLS FIRST")
+                .query(this::map).list();
+    }
+
+    /** Clears a credentials failure once the connector works again (or got new secrets). */
+    public void clearReauthorization(UUID id) {
+        jdbc.sql("""
+                UPDATE connector SET auth_state = 'not_required', updated_at = now()
+                WHERE id = ? AND auth_state = 'reauthorization_required'""").param(id).update();
     }
 
     public boolean hasPendingWebhooks(UUID connectorId) {
@@ -173,8 +183,25 @@ public class ConnectorRepository {
                 WHERE connector_id = ?""").params(Timestamp.from(asOf), connectorId).update();
     }
 
-    public void finishRun(UUID connectorId, boolean reconcile, SyncResult result) {
+    /**
+     * Records how a run ended. A reconcile that failed {@code restartReconcileAfter} times in a row
+     * drops its saved position, so the next attempt starts a clean pass instead of resuming the
+     * one that keeps failing.
+     */
+    public void finishRun(UUID connectorId, boolean reconcile, SyncResult result, int restartReconcileAfter) {
         boolean ok = result.status() == SyncResult.Status.SUCCEEDED;
+        if (reconcile) {
+            jdbc.sql("""
+                    UPDATE sync_cursor SET
+                        reconcile_failures = CASE WHEN :ok THEN 0 ELSE reconcile_failures + 1 END,
+                        reconcile_cursor = CASE WHEN NOT :ok AND reconcile_failures + 1 >= :restart THEN NULL
+                            ELSE reconcile_cursor END,
+                        reconcile_run_id = CASE WHEN NOT :ok AND reconcile_failures + 1 >= :restart THEN NULL
+                            ELSE reconcile_run_id END
+                    WHERE connector_id = :id""")
+                    .param("ok", ok).param("restart", Math.max(1, restartReconcileAfter)).param("id", connectorId)
+                    .update();
+        }
         jdbc.sql("""
                 UPDATE sync_cursor SET status = ?, last_error = ?, last_run_stats = ?::jsonb, updated_at = now(),
                     last_success_at = CASE WHEN ? THEN now() ELSE last_success_at END,
@@ -194,6 +221,52 @@ public class ConnectorRepository {
                 .params(ok ? "succeeded" : "failed", json.writeValueAsString(result.stats().toMap()), result.error(),
                         result.runId())
                 .update();
+    }
+
+    /** Connectors with a run (or cursor) still marked running. */
+    public List<UUID> withRunningRuns() {
+        return jdbc.sql("""
+                SELECT connector_id FROM sync_run WHERE status = 'running'
+                UNION SELECT connector_id FROM sync_cursor WHERE status = 'running'""").query(UUID.class).list();
+    }
+
+    /**
+     * Marks the connector's running runs as failed. Only call while holding its lock: then no
+     * instance is running them, so they were cut off (crash, kill, shutdown). The cursor stays at
+     * the last finished page, so the next run continues from there.
+     */
+    public int failInterrupted(UUID connectorId, String error) {
+        int runs = jdbc.sql("""
+                UPDATE sync_run SET status = 'failed', finished_at = now(), error = ?
+                WHERE connector_id = ? AND status = 'running'""").params(error, connectorId).update();
+        jdbc.sql("""
+                UPDATE sync_cursor SET status = 'failed', last_error = ?, updated_at = now()
+                WHERE connector_id = ? AND status = 'running'""").params(error, connectorId).update();
+        return runs;
+    }
+
+    public record Purged(int oauthStates, int webhookEvents, int runs) {
+    }
+
+    /**
+     * Expired OAuth requests, webhook events processed more than {@code webhookDays} ago, and runs
+     * older than {@code runDays} beyond each connector's latest {@code keepRuns} (never a running
+     * one, nor the run a resumable reconcile pass belongs to).
+     */
+    public Purged purge(int webhookDays, int runDays, int keepRuns) {
+        int states = jdbc.sql("DELETE FROM oauth_state WHERE expires_at < now()").update();
+        int events = jdbc.sql("""
+                DELETE FROM webhook_event WHERE processed_at < now() - make_interval(days => ?)""")
+                .param(webhookDays).update();
+        int runs = jdbc.sql("""
+                DELETE FROM sync_run r
+                WHERE r.started_at < now() - make_interval(days => :days) AND r.status <> 'running'
+                  AND NOT EXISTS (SELECT 1 FROM sync_cursor s WHERE s.reconcile_run_id = r.id)
+                  AND r.id NOT IN (SELECT id FROM (
+                      SELECT id, row_number() OVER (PARTITION BY connector_id ORDER BY started_at DESC) AS n
+                      FROM sync_run) latest WHERE latest.n <= :keep)""")
+                .param("days", runDays).param("keep", keepRuns).update();
+        return new Purged(states, events, runs);
     }
 
     public int failedRunsSince(UUID tenantId, Instant since) {
@@ -255,12 +328,13 @@ public class ConnectorRepository {
                 instant(rs, "last_success_at"), rs.getString("last_error"), rs.getInt("consecutive_failures"),
                 stats == null ? Map.of() : json.readValue(stats, new TypeReference<Map<String, Object>>() { }),
                 instant(rs, "last_reconcile_at"), instant(rs, "last_reconcile_success_at"),
-                instant(rs, "permissions_synced_at"));
+                instant(rs, "permissions_synced_at"), rs.getInt("reconcile_failures"));
         var docs = new ConnectorView.DocumentCounts(rs.getLong("live_docs"), rs.getLong("deleted_docs"),
                 rs.getLong("quarantined_docs"));
         return new Row(definition, rs.getBoolean("enabled"), (Integer) rs.getObject("sync_interval_seconds"),
                 (Integer) rs.getObject("reconcile_interval_seconds"), rs.getString("auth_state"),
-                List.of((String[]) rs.getArray("secret_names").getArray()), sync, docs, instant(rs, "created_at"));
+                List.of((String[]) rs.getArray("secret_names").getArray()), sync, docs, instant(rs, "created_at"),
+                "active".equals(rs.getString("tenant_status")));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

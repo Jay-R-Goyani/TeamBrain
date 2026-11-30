@@ -39,6 +39,14 @@ public class ExpertFinder {
     public static final String NOT_ENOUGH = "We couldn't find enough evidence to confidently identify an expert.";
 
     private static final Pattern NAMED_PROJECT = Pattern.compile("\\b[Pp]roject\\s+\\p{Lu}");
+    // "Who owns Project Atlas?": the owner answers it, however many documents a contributor wrote
+    // the role an "Owners" list gives the person who owns the whole thing, as opposed to a part of it
+    // ("Event pipeline owner"), a counterpart ("Product") or an incident ("Incident lead")
+    private static final Pattern PRIMARY_OWNER = Pattern.compile("(?i)^\\W*(owner|project owner|service owner|owned by|"
+            + "engineering manager|manager|project lead|tech lead|technical lead|team lead|lead|dri|accountable)\\s*:");
+    private static final Pattern QUALIFIED_ROLE = Pattern.compile("(?i)^\\W*([\\p{L} ]+?)\\s+(owner|lead)\\s*:");
+    private static final Pattern OWNERSHIP = Pattern.compile("(?i)\\b(who owns|owner of|owners of|owned by|which team owns|"
+            + "what team owns|who is responsible for|who maintains|who leads)\\b");
     private static final Set<Relation> EXPERIENCE = EnumSet.of(Relation.WORKED_ON, Relation.OWNS, Relation.WORKED_WITH,
             Relation.DISCUSSED, Relation.RESOLVED);
     private static final int ROWS = 5000;
@@ -80,15 +88,20 @@ public class ExpertFinder {
             graph.find(tenant, named.type(), named.key()).ifPresent(candidates::add);
         }
         // "who worked on the checkout incident?": incidents whose words the question repeats
-        candidates.addAll(graph.incidentsNamed(tenant, query, 3));
+        // (all matches first, then visibility, then the limit: hidden incidents mustn't crowd out visible ones)
+        candidates.addAll(graph.incidentsNamed(tenant, query, 50));
         var visible = knowledge.visible(vis, candidates);
-        var named = candidates.stream().filter(e -> visible.contains(e.id())).toList();
+        int[] incidents = {0};
+        var named = candidates.stream().filter(e -> visible.contains(e.id()))
+                .filter(e -> e.type() != EntityType.INCIDENT || incidents[0]++ < 3).toList();
         // the most specific thing asked about wins: "Who owns the Checkout API?" is about the service,
         // not the broad Payments topic its words also match
         boolean specific = named.stream().anyMatch(e -> e.type() != EntityType.TOPIC);
         var topics = named.stream().filter(e -> !specific || e.type() != EntityType.TOPIC).toList();
 
         var scores = new LinkedHashMap<UUID, Person>();
+        var owners = new java.util.HashSet<UUID>();
+        boolean aboutOwnership = OWNERSHIP.matcher(query).find();
         if (!topics.isEmpty()) {
             var ids = topics.stream().map(Entity::id).toList();
             var direct = graph.into(tenant, ids, EXPERIENCE, ROWS);
@@ -96,6 +109,12 @@ public class ExpertFinder {
             var names = names(topics);
             for (var e : direct) {
                 add(scores, e, names.get(e.targetId()), null, vis);
+                if (aboutOwnership && e.relation() == Relation.OWNS && e.evidence().stream()
+                        .anyMatch(v -> v.kind() != EvidenceKind.MENTIONED && vis.readable(v.documentId())
+                                && primaryOwner(v.snippet(), topics.stream().filter(t -> t.id().equals(e.targetId()))
+                                        .findFirst().orElse(null)))) {
+                    owners.add(e.sourceId());
+                }
             }
             indirect(tenant, topics, vis, scores);
         } else if (!NAMED_PROJECT.matcher(query).find()) {
@@ -125,12 +144,43 @@ public class ExpertFinder {
                 experts.add(e);
             }
         });
-        experts.sort(Comparator.comparingDouble(Expert::score).reversed());
+        // owners of what was asked about first when the question is about ownership, then by score
+        experts.sort(Comparator.comparing((Expert x) -> !owners.contains(x.personId()))
+                .thenComparing(Comparator.comparingDouble(Expert::score).reversed()));
         var top = new ArrayList<>(experts.subList(0, Math.min(n, experts.size())));
         withRelated(tenant, top, topics, vis);
         boolean insufficient = top.stream().allMatch(e -> e.strength() == Strength.LIMITED);
         return new Result(query, topics.stream().map(KnowledgeGraph::ref).toList(), List.copyOf(top), insufficient,
                 insufficient ? NOT_ENOUGH : null);
+    }
+
+    // "Engineering manager: X", "Owner: X", or "<the thing's own name> owner/lead: X" ("Payments lead"
+    // for Payment Modernization, "Workflow owner" for the Workflow Engine)
+    static boolean primaryOwner(String snippet, Entity entity) {
+        if (snippet == null || entity == null) {
+            return false;
+        }
+        var primary = PRIMARY_OWNER.matcher(snippet);
+        if (primary.find()) {
+            // a service overview's "Service owner" owns the service, not the project it belongs to
+            return !primary.group(1).equalsIgnoreCase("service owner") || entity.type() == EntityType.SERVICE;
+        }
+        var m = QUALIFIED_ROLE.matcher(snippet);
+        String entityName = entity.name();
+        if (!m.find() || entityName == null) {
+            return false;
+        }
+        var name = new java.util.HashSet<String>();
+        for (String w : entityName.toLowerCase(java.util.Locale.ROOT).split("\\W+")) {
+            name.add(w.endsWith("s") ? w.substring(0, w.length() - 1) : w);
+        }
+        name.remove("project");
+        for (String w : m.group(1).toLowerCase(java.util.Locale.ROOT).split("\\s+")) {
+            if (w.length() > 2 && name.contains(w.endsWith("s") ? w.substring(0, w.length() - 1) : w)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // people who worked on a project that uses the technology asked about count a little towards it

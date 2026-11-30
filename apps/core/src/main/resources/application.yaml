@@ -46,9 +46,9 @@ spring:
 
   task:
     scheduling:
-      # connector syncs, indexing, embedding, cache retries and purges each get a thread
+      # connector syncs, indexing, embedding, graph, cache retries, catch-up and purges each get a thread
       pool:
-        size: 4
+        size: 8
 
   modulith:
     events:
@@ -58,6 +58,8 @@ spring:
           enabled: false
       # retry Kafka sends that didn't complete before a crash/shutdown
       republish-outstanding-events-on-restart: true
+      # completed publications are deleted instead of piling up (EventResubmission retries failed ones)
+      completion-mode: delete
 
 server:
   port: ${SERVER_PORT:8080}
@@ -113,6 +115,8 @@ teambrain:
     # AES-256 key (base64, 32 bytes) for connector credentials. See .env.example.
     key-id: ${TEAMBRAIN_SECRETS_KEY_ID:dev-1}
     key: ${TEAMBRAIN_SECRETS_KEY:}
+    # after a rotation: the old keys, "id=base64,id=base64" (decrypt only)
+    previous-keys: ${TEAMBRAIN_SECRETS_PREVIOUS_KEYS:}
   connectors:
     default-sync-interval: ${TEAMBRAIN_SYNC_INTERVAL:PT5M}
     page-retries: 3
@@ -120,8 +124,22 @@ teambrain:
     scheduler:
       enabled: ${TEAMBRAIN_SCHEDULER_ENABLED:true}
       tick: PT1M
-      # each running sync holds a pooled connection (its lock); stay well under the pool size (10)
+      # each running sync holds a pooled connection (its lock); stay well under the pool size (10).
+      # Counts every sync this instance runs: scheduled, manual (409 when full) and webhook-started
       max-concurrent-syncs: 4
+    # --- reliability / hardening ---
+    # a reconcile that failed this many times in a row starts its pass over instead of resuming
+    reconcile-restart-after-failures: 3
+    # Atlassian siteUrl must be https://<name><suffix> (credentials are sent there)
+    allowed-site-suffixes: [".atlassian.net"]
+    # largest JSON response read from a source API (32 MB)
+    max-response-bytes: 33554432
+    purge:
+      cron: "0 15 4 * * *"
+      webhook-event-days: 30
+      run-days: 90
+      keep-runs: 20
+    # --- end reliability / hardening ---
     # real services by default; tests point these at local fakes
     endpoints:
       google-authorize: https://accounts.google.com/o/oauth2/v2/auth
@@ -138,6 +156,8 @@ teambrain:
     # Keycloak clients whose user tokens may call the employee API (azp claim). Locally .env adds
     # teambrain-dev, the password-grant client `make seed` creates for scripts and tests.
     user-clients: ${TEAMBRAIN_USER_CLIENTS:teambrain-web}
+    # clients whose tokens may call the platform admin API (/api/v1/admin, role teambrain-admin)
+    admin-clients: ${TEAMBRAIN_ADMIN_CLIENTS:teambrain-admin-cli}
   permissions:
     cache-enabled: ${TEAMBRAIN_PERMISSION_CACHE:true}
     cache-ttl: PT5M
@@ -203,6 +223,11 @@ teambrain:
     action-mode: ${TEAMBRAIN_ACTION_MODE:simulated}
     execution-timeout: PT20S
     expiry-check: PT60S
+    # agent runs (request text, step inputs) and their proposals are deleted after this
+    retention: P90D
+  audit:
+    # audit events (ids, statuses, counts; no content) are deleted after this
+    retention: P400D
   embeddings:
     # ollama (local, default) | openai (any OpenAI-compatible endpoint) | hashing (tests only) | none
     provider: ${TEAMBRAIN_EMBEDDINGS_PROVIDER:ollama}
@@ -252,6 +277,14 @@ teambrain:
     history-turns: 3
     retention: P90D
     requests-per-minute: 20
+    # the model's window must hold the whole prompt (about 4 characters a token) plus the answer
+    context-tokens: ${TEAMBRAIN_LLM_CONTEXT_TOKENS:8192}
+    max-output-tokens: ${TEAMBRAIN_LLM_MAX_OUTPUT_TOKENS:1024}
+    max-prompt-chars: 24000
+    # model calls in flight on this instance; more wait briefly, then get "busy, try again"
+    max-concurrent-generations: ${TEAMBRAIN_LLM_MAX_CONCURRENCY:4}
+    # per-call usage rows (tenant, model, token counts; never content)
+    usage-retention: P400D
   # set by `make seed` / `make ingest`; the app runs the task and exits
   task: ${TEAMBRAIN_TASK:}
   web:
@@ -261,3 +294,11 @@ teambrain:
     data-dir: ${KAYZEN_DATA_DIR:../../kayzen/generated/kayzen-technology}
   handbook:
     repo-path: ${HANDBOOK_REPO_PATH:../../.data/gitlab-handbook}
+  # --- reliability: background work limits ---
+  async:
+    # event listeners and Kafka sends running at once (each needs a pooled connection)
+    max-concurrency: 8
+  events:
+    # incomplete event publications (a listener failed) are retried while running, not only on restart
+    resubmit-interval: PT5M
+    resubmit-older-than: PT5M

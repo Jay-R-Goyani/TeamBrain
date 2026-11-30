@@ -7,6 +7,7 @@ import com.teambrain.connectors.spi.SourceDocument;
 import com.teambrain.connectors.spi.SyncContext;
 import com.teambrain.connectors.spi.SyncCursor;
 import com.teambrain.connectors.spi.SyncPage;
+import com.teambrain.connectors.support.Malformed;
 import com.teambrain.permissions.Acl;
 import com.teambrain.permissions.Principal;
 import java.io.BufferedReader;
@@ -25,6 +26,8 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -38,6 +41,8 @@ import tools.jackson.databind.json.JsonMapper;
  * their version and cost nothing beyond reading the line.
  */
 class KayzenConnector implements Connector {
+
+    private static final Logger log = LoggerFactory.getLogger(KayzenConnector.class);
 
     static final List<String> FILES = List.of("documents.jsonl", "tickets.jsonl", "chats.jsonl");
 
@@ -74,7 +79,9 @@ class KayzenConnector implements Connector {
 
         var documents = new ArrayList<SourceDocument>();
         var deletions = new ArrayList<DeletedDocument>();
+        var skipped = new ArrayList<String>();
         long line = 0;
+        int taken = 0;
         boolean more = false;
         outer:
         for (String f : FILES) {
@@ -87,19 +94,28 @@ class KayzenConnector implements Connector {
                     if (line++ < offset) {
                         continue;
                     }
-                    if (documents.size() + deletions.size() == pageSize) {
+                    if (taken == pageSize) {
                         more = true;
                         break outer;
                     }
-                    read(json.readTree(row), f.replace(".jsonl", ""), context.tenantSlug(), documents, deletions);
+                    taken++;
+                    JsonNode node = null;
+                    try {
+                        node = json.readTree(row);
+                        read(node, f.replace(".jsonl", ""), context.tenantSlug(), documents, deletions);
+                    } catch (RuntimeException e) {
+                        // one bad line (truncated JSON, a missing field, a date that doesn't parse) is skipped
+                        Malformed.skip(log, "kayzen", node == null ? null : node.path("id").asString(null), e,
+                                skipped);
+                    }
                 }
             } catch (IOException e) {
                 throw new ConnectorException("could not read " + f + ": " + e.getMessage(), true, e);
             }
         }
-        long next = offset + documents.size() + deletions.size();
+        long next = offset + taken;
         String nextCursor = json.writeValueAsString(new Cursor(fingerprint, next, !more));
-        return new SyncPage(documents, deletions, new SyncCursor(nextCursor), more);
+        return new SyncPage(documents, deletions, new SyncCursor(nextCursor), more).withSkipped(skipped);
     }
 
     private static void read(JsonNode o, String collection, String tenant, List<SourceDocument> documents,

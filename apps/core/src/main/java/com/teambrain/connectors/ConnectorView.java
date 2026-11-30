@@ -13,7 +13,7 @@ public record ConnectorView(UUID id, String tenant, String type, String name, Ma
 
     public record SyncStatus(String status, Instant lastAttemptAt, Instant lastSuccessAt, String lastError,
             int consecutiveFailures, Map<String, Object> lastRun, Instant lastReconcileAt,
-            Instant lastReconcileSuccessAt, Instant permissionsSyncedAt) {
+            Instant lastReconcileSuccessAt, Instant permissionsSyncedAt, int reconcileFailures) {
     }
 
     public record DocumentCounts(long live, long deleted, long quarantined) {

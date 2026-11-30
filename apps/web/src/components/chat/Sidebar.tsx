@@ -119,11 +119,18 @@ function ConversationItem({ conversation, user, onNavigate }: {
   const [confirming, setConfirming] = useState(false);
   const active = conversationId === conversation.id;
 
+  const startEditing = () => {
+    // start from the current name, not one typed (or renamed elsewhere) earlier
+    setTitle(conversation.title);
+    rename.reset();
+    setEditing(true);
+  };
   const save = () => {
     const next = title.trim();
     setEditing(false);
-    if (next && next !== conversation.title) rename.mutate({ id: conversation.id, title: next.slice(0, 120) });
-    else setTitle(conversation.title);
+    if (next && next !== conversation.title) {
+      rename.mutate({ id: conversation.id, title: next.slice(0, 120) }, { onError: () => setTitle(conversation.title) });
+    } else setTitle(conversation.title);
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") save();
@@ -150,7 +157,8 @@ function ConversationItem({ conversation, user, onNavigate }: {
     );
   }
   return (
-    <li className={cn("group relative flex items-center rounded-lg hover:bg-surface-3", active && "bg-surface-3")}>
+    <li>
+    <div className={cn("group relative flex items-center rounded-lg hover:bg-surface-3", active && "bg-surface-3")}>
       <Link
         to={`/c/${conversation.id}`}
         onClick={onNavigate}
@@ -162,13 +170,13 @@ function ConversationItem({ conversation, user, onNavigate }: {
       </Link>
       <MenuRoot>
         <MenuTrigger
-          className="mr-1 rounded-md p-1 text-muted opacity-0 hover:text-content focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+          className="mr-1 rounded-md p-1 text-muted opacity-0 hover:text-content focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100"
           aria-label={`Options for ${conversation.title}`}
         >
           <MoreHorizontal className="size-4" />
         </MenuTrigger>
         <MenuContent>
-          <MenuItem onSelect={() => setEditing(true)}>
+          <MenuItem onSelect={startEditing}>
             <Pencil /> Rename
           </MenuItem>
           <MenuItem danger onSelect={() => setConfirming(true)}>
@@ -181,10 +189,21 @@ function ConversationItem({ conversation, user, onNavigate }: {
         onOpenChange={setConfirming}
         title="Delete chat?"
         action="Delete"
-        onConfirm={() => remove.mutate(conversation.id, { onSuccess: () => active && navigate("/") })}
+        pendingLabel="Deleting…"
+        onConfirm={() =>
+          remove.mutateAsync(conversation.id).then(() => {
+            if (active) navigate("/");
+          })
+        }
       >
         This deletes <strong className="text-content">{conversation.title}</strong> and its answers. It can't be undone.
       </Confirm>
+    </div>
+      {rename.isError && (
+        <p role="alert" className="px-2 pb-1 text-xs text-danger">
+          Couldn't rename this chat. Try again.
+        </p>
+      )}
     </li>
   );
 }

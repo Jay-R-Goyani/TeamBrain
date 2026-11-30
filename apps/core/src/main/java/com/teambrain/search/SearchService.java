@@ -165,19 +165,28 @@ public class SearchService {
             return List.of();
         }
         var chunks = fuse(user, q, SearchFilters.none()).chunks();
+        // documents in the same order search shows them (fused, then reranked), so an answer is built
+        // from what the search page would put first; within a document, its best passages first
+        var byDoc = new LinkedHashMap<UUID, List<FusedChunk>>();
+        for (var c : chunks) {
+            byDoc.computeIfAbsent(c.hit.documentId(), d -> new ArrayList<>()).add(c);
+        }
         var allowed = new HashMap<UUID, Boolean>();
         var picked = new ArrayList<FusedChunk>();
         var perDoc = new HashMap<UUID, Integer>();
-        for (var c : chunks) {
+        for (var d : rankDocuments(user, q, chunks)) {
             if (picked.size() >= max) {
                 break;
             }
-            if (perDoc.getOrDefault(c.hit.documentId(), 0) >= perDocument) {
+            if (!allowed.computeIfAbsent(d.documentId, id -> access.canRead(user, id).allowed())) {
                 continue;
             }
-            if (allowed.computeIfAbsent(c.hit.documentId(), d -> access.canRead(user, d).allowed())) {
+            for (var c : byDoc.getOrDefault(d.documentId, List.of())) {
+                if (picked.size() >= max || perDoc.getOrDefault(d.documentId, 0) >= perDocument) {
+                    break;
+                }
                 picked.add(c);
-                perDoc.merge(c.hit.documentId(), 1, Integer::sum);
+                perDoc.merge(d.documentId, 1, Integer::sum);
             }
         }
         var infos = retrieval.documents(user, perDoc.keySet());

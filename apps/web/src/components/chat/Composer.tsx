@@ -40,7 +40,7 @@ export function Composer({ value, onChange, onSend, onStop, busy, placeholder, a
   };
 
   return (
-    <form onSubmit={submit} className="rounded-[26px] border border-border bg-surface p-2 shadow-[0_2px_12px_rgba(0,0,0,0.06)] focus-within:border-muted/40">
+    <form onSubmit={submit} className="rounded-[26px] border border-border bg-surface p-2 shadow-[0_2px_12px_rgba(0,0,0,0.06)] focus-within:border-muted/40 has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-accent/60">
       <label htmlFor="composer" className="sr-only">
         Message TeamBrain
       </label>

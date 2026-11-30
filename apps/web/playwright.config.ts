@@ -11,6 +11,8 @@ export default defineConfig({
   reporter: [["list"], ["html", { open: "never", outputFolder: "playwright-report" }]],
   use: {
     baseURL: process.env.TB_WEB_URL ?? "http://localhost:5173",
+    // a staging rehearsal on *.localhost uses Caddy's internal CA (TB_E2E_INSECURE_TLS=true)
+    ignoreHTTPSErrors: process.env.TB_E2E_INSECURE_TLS === "true",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },

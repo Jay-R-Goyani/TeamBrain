@@ -1,0 +1,15 @@
+# Secrets scan (CI: gitleaks git). Real findings fail the build; these are known non-secrets.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "test fixtures and the published development-only key"
+paths = [
+  # fake source ids that look like tokens ("jira:..."), fixed test keys
+  '''apps/core/src/test/''',
+  '''kayzen/tests/''',
+]
+# the dev key in .env.example is public on purpose; ProductionGuard refuses to start with it
+regexes = [
+  '''ZGV2LW9ubHkta2V5LWRvLW5vdC11c2UtaW4tcHJvZCE=''',
+]

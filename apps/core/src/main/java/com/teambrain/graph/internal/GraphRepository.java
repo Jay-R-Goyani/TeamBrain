@@ -308,16 +308,18 @@ public class GraphRepository {
                         set.addAll(List.of(Keys.of(alias).split(" ")));
                     }
                 });
-        var out = new ArrayList<Entity>();
+        var matches = new LinkedHashMap<Entity, Long>();
         for (var e : entities.values()) {
             var name = names.get(e.id());
             long shared = words.stream().filter(w -> name.contains(w) && !STOP.contains(w)).count();
             boolean distinctive = words.stream().anyMatch(w -> w.length() >= 5 && name.contains(w));
             if (shared >= 2 || (aboutIncidents && shared >= 1 && distinctive)) {
-                out.add(e);
+                matches.put(e, shared);
             }
         }
-        return out.size() > limit ? List.copyOf(out.subList(0, limit)) : List.copyOf(out);
+        // the incident sharing most words with the question first
+        return matches.entrySet().stream().sorted(Map.Entry.<Entity, Long>comparingByValue().reversed()).limit(limit)
+                .map(Map.Entry::getKey).toList();
     }
 
     private static final java.util.regex.Pattern INCIDENT_WORDS = java.util.regex.Pattern.compile(

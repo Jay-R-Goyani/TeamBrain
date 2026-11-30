@@ -7,6 +7,7 @@ import com.teambrain.connectors.ConnectorTestSupport;
 import com.teambrain.documents.DocumentDeletion;
 import com.teambrain.documents.DocumentWrite;
 import com.teambrain.documents.Documents;
+import com.teambrain.documents.WriteOutcome;
 import com.teambrain.identity.Tenant;
 import com.teambrain.identity.Tenants;
 import com.teambrain.permissions.Acl;
@@ -176,6 +177,58 @@ class IndexingPipelineTests {
         assertThat(indexing.status(tenant.id()).recentFailures()).extracting(f -> f.documentId()).contains(doc);
         assertThat(indexing.retryFailed(tenant.id())).isEqualTo(1);
         assertThat(state(doc)).containsEntry("status", "pending").containsEntry("attempts", 0);
+    }
+
+    @Test
+    void aDocumentDeletedWithoutVersionIsIndexedAgainWhenItComesBack() {
+        long v = VERSION.incrementAndGet();
+        var w = new DocumentWrite(tenant.id(), tenant.slug(), null, "test", "back", v, "Comeback", "https://x.test/back",
+                "page", Instant.now(), Map.of(), Acl.tenantWide(tenant.slug()),
+                "Notes about the quarterly offsite in Goa.".getBytes(StandardCharsets.UTF_8), "text/markdown");
+        documents.upsert(w);
+        UUID doc = docId("back");
+        Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> target(doc) == v);
+        indexing.drain();
+        assertThat(chunks(doc)).isNotEmpty();
+
+        // e.g. the connector was removed: a deletion without a version
+        documents.delete(new DocumentDeletion(tenant.id(), null, "test", "back", DocumentDeletion.UNKNOWN_VERSION));
+        Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> "deleted".equals(state(doc).get("status")));
+        assertThat(chunks(doc)).isEmpty();
+
+        // ...and added again: the same version brings it back, and it's indexed again
+        assertThat(documents.upsert(w)).isEqualTo(WriteOutcome.UPDATED);
+        Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> !"deleted".equals(state(doc).get("status")));
+        indexing.drain();
+        assertThat(state(doc)).containsEntry("status", "indexed").containsEntry("indexed_version", v);
+        assertThat(chunks(doc)).singleElement()
+                .satisfies(r -> assertThat((String) r.get("content")).contains("quarterly offsite"));
+    }
+
+    @Test
+    void catchUpRequeuesDocumentsWhoseIndexFellBehindButOnlyOnce() {
+        UUID doc = write("lag", "Text about the cafeteria menu.");
+        indexing.drain();
+        // a change whose event never reached the index (listener failed, process died)
+        jdbc.sql("UPDATE document SET source_version = source_version + 1 WHERE id = ?").param(doc).update();
+        UUID gone = write("lag2", "Text about parking.");
+        indexing.drain();
+        // a revived document whose late DELETED listener marked the index deleted after all
+        jdbc.sql("UPDATE document_index SET status = 'deleted' WHERE document_id = ?").param(gone).update();
+
+        indexing.enqueueMissing();
+        assertThat(state(doc)).containsEntry("status", "pending");
+        assertThat(state(gone)).containsEntry("status", "pending");
+        indexing.drain();
+        long current = jdbc.sql("SELECT source_version FROM document WHERE id = ?").param(doc).query(Long.class).single();
+        assertThat(state(doc)).containsEntry("status", "indexed").containsEntry("indexed_version", current);
+        assertThat(state(gone)).containsEntry("status", "indexed");
+        assertThat(chunks(gone)).isNotEmpty();
+
+        // caught up: nothing to do the next time
+        indexing.enqueueMissing();
+        assertThat(state(doc)).containsEntry("status", "indexed");
+        assertThat(state(gone)).containsEntry("status", "indexed");
     }
 
     @Test

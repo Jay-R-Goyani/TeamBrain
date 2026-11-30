@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { ApiError } from "./api/client";
 import { AuthProvider } from "./auth/AuthProvider";
 import { RequireUser } from "./auth/RequireUser";
 import { ChatLayout } from "./components/chat/ChatLayout";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { EmptyState } from "./components/States";
 import { CallbackPage } from "./pages/CallbackPage";
 import { ChatPage } from "./pages/ChatPage";
@@ -31,6 +32,12 @@ const queryClient = new QueryClient({
   },
 });
 
+// the last line of defence: a crash outside the layouts' own boundaries still explains itself
+function RouteBoundary({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>;
+}
+
 // links from before the chat redesign
 function OldChatLink() {
   const { conversationId } = useParams();
@@ -43,6 +50,7 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <BrowserRouter>
+          <RouteBoundary>
           <Routes>
             <Route path="/auth/callback" element={<CallbackPage />} />
             <Route
@@ -88,6 +96,7 @@ export function App() {
               />
             </Route>
           </Routes>
+          </RouteBoundary>
         </BrowserRouter>
       </AuthProvider>
     </QueryClientProvider>

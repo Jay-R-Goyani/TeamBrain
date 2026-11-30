@@ -28,7 +28,16 @@ public class DocumentRepository {
     /** What we compare against to decide whether a write changes anything. */
     public record StoredState(UUID id, long version, String contentHash, List<String> acl, String title, String url,
             String docType, Map<String, Object> metadata, boolean deleted, String permissionState,
-            Instant aclObservedAt) {
+            Instant aclObservedAt, boolean deletedUnversioned) {
+
+        /**
+         * Whether {@code doc}'s content may replace what's stored: a strictly newer version, or the
+         * stored version (or newer) of a document deleted without a version of its own (a sweep,
+         * connector removal, the late check), which the source listing it again brings back.
+         */
+        public boolean acceptsContent(DocumentWrite doc) {
+            return doc.version() > version || (deleted && deletedUnversioned && doc.version() >= version);
+        }
 
         public boolean sameAs(DocumentWrite doc, String hash) {
             return !deleted
@@ -58,7 +67,7 @@ public class DocumentRepository {
         return jdbc.sql("""
                 SELECT id, source_version, content_hash, acl::text AS acl, title, url, doc_type,
                        metadata::text AS metadata, deleted_at IS NOT NULL AS deleted, permission_state,
-                       acl_observed_at
+                       acl_observed_at, deleted_unversioned
                 FROM document WHERE tenant_id = ? AND source = ? AND external_id = ?
                 """ + (forUpdate ? " FOR UPDATE" : ""))
                 .params(tenantId, source, externalId)
@@ -74,7 +83,8 @@ public class DocumentRepository {
                         rs.getBoolean("deleted"),
                         rs.getString("permission_state"),
                         rs.getTimestamp("acl_observed_at") == null ? null
-                                : rs.getTimestamp("acl_observed_at").toInstant()))
+                                : rs.getTimestamp("acl_observed_at").toInstant(),
+                        rs.getBoolean("deleted_unversioned")))
                 .optional()
                 .orElse(null);
     }
@@ -107,10 +117,11 @@ public class DocumentRepository {
                 UPDATE document SET connector_id = :connector, source_version = :version, content_hash = :hash,
                     title = :title, url = :url, doc_type = :type, metadata = :metadata::jsonb, acl = :acl::jsonb,
                     object_key = :key, content_type = :ctype, content_length = :length,
-                    source_updated_at = :sourceUpdated, deleted_at = NULL, updated_at = now(),
-                    permission_state = :permState, permission_note = :permNote,
+                    source_updated_at = :sourceUpdated, deleted_at = NULL, deleted_unversioned = false,
+                    updated_at = now(), permission_state = :permState, permission_note = :permNote,
                     acl_observed_at = GREATEST(acl_observed_at, :observed)
-                WHERE id = :id AND source_version < :version
+                WHERE id = :id AND (source_version < :version
+                    OR (deleted_at IS NOT NULL AND deleted_unversioned AND source_version <= :version))
                 """)
                 .paramSource(p)
                 .update();
@@ -198,25 +209,42 @@ public class DocumentRepository {
                 .query(String.class).list();
     }
 
-    public void markDeleted(UUID id, long version, UUID connectorId) {
+    /**
+     * Tombstones a live document. {@code unversioned}: the source didn't say at which version, so
+     * the stored version is kept and a later write of that version may bring the document back.
+     */
+    public void markDeleted(UUID id, long version, UUID connectorId, boolean unversioned) {
         jdbc.sql("""
-                UPDATE document SET deleted_at = now(), source_version = :version,
+                UPDATE document SET deleted_at = now(), source_version = :version, deleted_unversioned = :unversioned,
                     connector_id = COALESCE(:connector, connector_id), updated_at = now()
-                WHERE id = :id AND source_version < :version
+                WHERE id = :id AND source_version <= :version
                 """)
                 .param("id", id)
                 .param("version", version)
+                .param("unversioned", unversioned)
                 .param("connector", connectorId)
                 .update();
     }
 
-    public void insertTombstone(DocumentDeletion d, long version) {
+    /** A versioned deletion of an already deleted document: from now on it rejects versions up to {@code version}. */
+    public void confirmTombstone(UUID id, long version) {
         jdbc.sql("""
-                INSERT INTO document (tenant_id, connector_id, source, external_id, source_version, acl, deleted_at)
-                VALUES (?, ?, ?, ?, ?, '[]'::jsonb, now())
+                UPDATE document SET source_version = GREATEST(source_version, :version), deleted_unversioned = false
+                WHERE id = :id AND deleted_at IS NOT NULL
+                """)
+                .param("id", id)
+                .param("version", version)
+                .update();
+    }
+
+    public void insertTombstone(DocumentDeletion d, long version, boolean unversioned) {
+        jdbc.sql("""
+                INSERT INTO document (tenant_id, connector_id, source, external_id, source_version, acl, deleted_at,
+                    deleted_unversioned)
+                VALUES (?, ?, ?, ?, ?, '[]'::jsonb, now(), ?)
                 ON CONFLICT (tenant_id, source, external_id) DO NOTHING
                 """)
-                .params(d.tenantId(), d.connectorId(), d.source(), d.externalId(), version)
+                .params(d.tenantId(), d.connectorId(), d.source(), d.externalId(), version, unversioned)
                 .update();
     }
 

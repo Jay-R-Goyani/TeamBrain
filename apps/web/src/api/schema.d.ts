@@ -331,6 +331,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** AI usage of this workspace: model calls, prompt and completion tokens, by model */
+        get: operations["usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/overview": {
         parameters: {
             query?: never;
@@ -983,6 +1000,32 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        ModelUsage: {
+            model?: string;
+            /** Format: int64 */
+            calls?: number;
+            /** Format: int64 */
+            promptTokens?: number;
+            /** Format: int64 */
+            completionTokens?: number;
+            /** Format: int64 */
+            estimatedCalls?: number;
+            /** Format: int64 */
+            averageLatencyMs?: number;
+        };
+        Summary: {
+            /** Format: date-time */
+            since?: string;
+            /** Format: int64 */
+            calls?: number;
+            /** Format: int64 */
+            promptTokens?: number;
+            /** Format: int64 */
+            completionTokens?: number;
+            /** Format: int64 */
+            activeUsers?: number;
+            byModel?: components["schemas"]["ModelUsage"][];
         };
         DocumentCounts: {
             /** Format: int64 */
@@ -1850,6 +1893,28 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["Member"][];
+                };
+            };
+        };
+    };
+    usage: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["Summary"];
                 };
             };
         };

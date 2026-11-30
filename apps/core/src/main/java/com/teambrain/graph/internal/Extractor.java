@@ -36,7 +36,13 @@ import java.util.regex.Pattern;
  */
 final class Extractor {
 
-    static final String VERSION = "rules-v2";
+    static final String VERSION = "rules-v3";
+    // the technology a sentence says is being replaced or dropped, in the words that follow the verb
+    private static final Pattern REPLACES = Pattern.compile("(?i)\\b(replac(?:e|es|ed|ing)|instead of|migrat(?:e|es|ed|ing) "
+            + "(?:away )?from|moving away from|moved away from|retir(?:e|es|ed|ing)|deprecat(?:e|es|ed|ing)|sunsett?(?:ing)?)\\b"
+            // up to the next clause: "migrated from RabbitMQ to Kafka" drops RabbitMQ, not Kafka
+            + "((?:(?!\\b(?:and|to|with|by|for|onto|in favou?r of)\\b)[^.;,]){0,60})");
+
 
     private static final Pattern HEADING = Pattern.compile("^#{1,6}\\s+(.+?)\\s*#*$");
     // small sections are merged into one chunk with their heading kept as a bare line ("Owners")
@@ -44,7 +50,8 @@ final class Extractor {
     // a ticket's project field is often just the key prefix ("MOB"): only a project already known by it counts
     private static final Pattern PROJECT_KEY = Pattern.compile("^[A-Z][A-Z0-9]{1,9}$");
     private static final Pattern KAYZEN_SPEAKER = Pattern.compile("^\\*\\*([^*]{2,80})\\*\\*:\\s*(.*)$");
-    private static final Pattern SLACK_SPEAKER = Pattern.compile("^([^():\\n]{2,80}?) \\([^)]*\\d[^)]*\\):\\s*(.*)$");
+    // "[^)\\d]*\\d" rather than "[^)]*\\d": the same match, without quadratic backtracking on a long run of digits
+    private static final Pattern SLACK_SPEAKER = Pattern.compile("^([^():\\n]{2,80}?) \\([^)\\d]*\\d[^)]*\\):\\s*(.*)$");
     private static final Pattern LIST_ENTRY = Pattern.compile("^\\s*[-*]\\s*(?:\\*\\*)?([^:*]{1,60}?)(?:\\*\\*)?:\\s*(.+)$");
     private static final Pattern OWNER_LINE = Pattern.compile("(?i)^\\s*[-*]?\\s*(?:\\*\\*)?owners?(?:\\*\\*)?:\\s*(.+)$");
     private static final Pattern OWNED_BY = Pattern.compile("(?i)\\bowned by (?:the )?([A-Z][\\w&-]*(?: [A-Z][\\w&-]*){0,3})(?: team)?");
@@ -165,9 +172,15 @@ final class Extractor {
 
         // what the document is about
         var terms = new LinkedHashMap<Ref, Line>();
+        // what it says is no longer used: "replacing the RabbitMQ prototype", "instead of Redis"
+        var replaced = new java.util.HashSet<String>();
         for (var line : lines) {
             for (var match : Vocabulary.find(line.text())) {
                 terms.putIfAbsent(new Ref(match.term().type(), Keys.of(match.term().name()), match.term().name()), line);
+            }
+            Matcher r = REPLACES.matcher(line.text());
+            while (r.find()) {
+                Vocabulary.find(r.group(2)).forEach(x -> replaced.add(Keys.of(x.term().name())));
             }
         }
         for (var title2 : Vocabulary.find(title)) {
@@ -188,9 +201,16 @@ final class Extractor {
             // what a thread's people say is theirs (DISCUSSED below); a passing remark ("one day we could
             // run this on Kubernetes") doesn't make the project use it
             if (!thread) {
-                terms.forEach((term, line) -> facts.add(new Fact(subject,
-                        term.type() == EntityType.TECHNOLOGY ? Relation.USES : Relation.INVOLVES, term,
-                        EvidenceKind.DESCRIBED, line.passage(), snippet(line.text()))));
+                terms.forEach((term, line) -> {
+                    boolean tech = term.type() == EntityType.TECHNOLOGY;
+                    // the sentence that replaces a technology is no evidence of using it (an older document
+                    // that did use it keeps its own, dated, fact: conflicts stay visible)
+                    if (tech && replaced.contains(term.key())) {
+                        return;
+                    }
+                    facts.add(new Fact(subject, tech ? Relation.USES : Relation.INVOLVES, term,
+                            EvidenceKind.DESCRIBED, line.passage(), snippet(line.text())));
+                });
             }
             decisions.forEach((name, line) -> facts.add(new Fact(new Ref(EntityType.DECISION, Keys.of(name), name),
                     Relation.AFFECTS, subject, EvidenceKind.DESCRIBED, line.passage(), snippet(line.text()))));

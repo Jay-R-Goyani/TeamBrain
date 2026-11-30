@@ -805,6 +805,39 @@
                 }
             }
         },
+        "/api/v1/workspace/usage": {
+            "get": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "AI usage of this workspace: model calls, prompt and completion tokens, by model",
+                "operationId": "usage",
+                "parameters": [
+                    {
+                        "name": "days",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 30
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Summary"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/workspace/overview": {
             "get": {
                 "tags": [
@@ -2373,6 +2406,65 @@
                     "updatedAt": {
                         "type": "string",
                         "format": "date-time"
+                    }
+                }
+            },
+            "ModelUsage": {
+                "type": "object",
+                "properties": {
+                    "model": {
+                        "type": "string"
+                    },
+                    "calls": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "promptTokens": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "completionTokens": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "estimatedCalls": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "averageLatencyMs": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                }
+            },
+            "Summary": {
+                "type": "object",
+                "properties": {
+                    "since": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "calls": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "promptTokens": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "completionTokens": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "activeUsers": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "byModel": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ModelUsage"
+                        }
                     }
                 }
             },

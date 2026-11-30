@@ -97,6 +97,9 @@ class AnswerController {
             } catch (AnswerService.InvalidQuestion e) {
                 send(emitter, "error", Map.of("status", 400, "detail", e.getMessage()));
                 emitter.complete();
+            } catch (AnswerService.Busy e) {
+                send(emitter, "error", Map.of("status", 429, "detail", e.getMessage()));
+                emitter.complete();
             } catch (RuntimeException e) {
                 send(emitter, "error", Map.of("status", 500, "detail", "the answer could not be generated"));
                 emitter.complete();
@@ -166,6 +169,11 @@ class AnswerController {
     @ExceptionHandler(AnswerService.NotFound.class)
     ProblemDetail notFound(AnswerService.NotFound e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+    }
+
+    @ExceptionHandler(AnswerService.Busy.class)
+    ProblemDetail busy(AnswerService.Busy e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, e.getMessage());
     }
 
     @ExceptionHandler(AnswerService.InvalidQuestion.class)

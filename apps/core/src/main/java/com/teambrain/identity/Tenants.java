@@ -40,6 +40,12 @@ public class Tenants {
                 .optional();
     }
 
+    /** Whether the tenant may use TeamBrain at all (suspended tenants can't sign in to the API). */
+    public boolean isActive(UUID id) {
+        return jdbc.sql("SELECT status = 'active' FROM tenant WHERE id = ?").param(id).query(Boolean.class).optional()
+                .orElse(false);
+    }
+
     public Optional<Tenant> findById(UUID id) {
         return jdbc.sql("SELECT id, slug, name FROM tenant WHERE id = ?")
                 .param(id)

@@ -12,7 +12,7 @@ import { useAuth } from "./context";
  * Keycloak login that maps to no active TeamBrain user gets an access-denied page, not an app.
  */
 export function RequireUser({ children }: { children: ReactNode }) {
-  const { user, ready, signingOut, signIn, signOut, authError } = useAuth();
+  const { user, ready, signingOut, signIn, signOut, authError, sessionExpired } = useAuth();
   const me = useMe(!!user);
 
   if (signingOut) {
@@ -30,6 +30,11 @@ export function RequireUser({ children }: { children: ReactNode }) {
     return (
       <div className="flex min-h-screen items-center justify-center px-6">
         <div className="max-w-lg text-center">
+          {sessionExpired && (
+            <p role="alert" className="mb-8 rounded-2xl border border-warn/30 bg-warn-soft px-5 py-4 text-sm text-warn">
+              <strong className="font-semibold">Your session expired.</strong> Sign in again to continue where you left off.
+            </p>
+          )}
           <img src="/favicon.svg" alt="" className="mx-auto mb-8 size-12" />
           <h1 className="text-[32px] font-semibold leading-tight tracking-tight">Your company's knowledge, one question away</h1>
           <p className="mt-4 text-lg text-muted">

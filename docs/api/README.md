@@ -75,6 +75,7 @@ under `/api/v1/admin/**` is separate and not part of this contract.)
 | `GET /api/v1/workspace/connectors` | Connected sources: `status` connected / syncing / failed / needs_authorization / reauthorization_required / disabled, `account`, last sync, error, documents live/indexed/failed, last run |
 | `POST /api/v1/workspace/connectors` | `{type, name?, config, secrets}` (`config.authMode` when there are several). Returns `{connector, authorizeUrl}`: send the browser to `authorizeUrl` for OAuth sources; other sources start syncing at once. Sample data and the handbook take their paths from the server, never the request |
 | `POST …/connectors/{id}/authorize` · `POST …/{id}/sync` · `PATCH …/{id}` `{name?, enabled?}` · `DELETE …/{id}` · `GET …/{id}/runs` | Re-authorize, sync now, rename/pause, disconnect (its documents are removed), recent syncs |
+| `GET /api/v1/workspace/usage?days=30` (1–90) | AI usage: model calls, prompt and completion tokens, active users, per model (with how many calls were estimated); no content |
 | `GET /api/v1/workspace/users?q=` · `GET /api/v1/workspace/groups` · `PUT /api/v1/workspace/users/{id}/status` | People (synchronized from the identity provider) with their groups; groups with member counts; disable/enable someone (not yourself) |
 
 `GET /api/v1/me` also returns `workspaceName`, `demo` (the workspace holds generated sample data)
@@ -84,10 +85,16 @@ of the caller's conversations. Citations carry `docType` and `updatedAt`.
 ## Errors
 
 RFC 9457 problem details (`{"status":…,"title":…,"detail":…}`): 400 invalid input, 401 no/invalid
-token, 403 token is not a TeamBrain user, 404 not found **or not readable**, 429 rate limit (search
-120/min, answers 20/min per user), 500 with an `errorId` (no internals).
+token, 403 token is not a TeamBrain user (unknown or disabled user, suspended workspace, token of a
+client other than the web app), 404 not found **or not readable**, 429 rate limit (search
+120/min, answers and agent runs 20/min per user) or the model is busy (all model slots taken), 500
+with an `errorId` equal to the request's `X-Request-Id` (no internals). Every response carries
+`X-Request-Id`.
 
-Admin APIs (`/api/v1/admin/**`, role `teambrain-admin`) are documented in
+Admin APIs (`/api/v1/admin/**`) need the role `teambrain-admin` in a token of the admin client
+(`teambrain.auth.admin-clients`, default `teambrain-admin-cli`).
+
+They are documented in
 [connectors.md](../architecture/connectors.md#admin-api), [permissions runbook](../runbooks/permissions.md)
 and [search-and-answers runbook](../runbooks/search-and-answers.md).
 

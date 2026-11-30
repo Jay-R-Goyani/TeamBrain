@@ -115,6 +115,6 @@ public class FakeConnectorFactory implements ConnectorFactory {
         }
         SyncPage page = script.pages.get(index);
         return new SyncPage(page.documents(), page.deletions(), new SyncCursor(String.valueOf(index + 1)),
-                index + 1 < script.pages.size(), page.identities(), page.seen(), page.sweeps());
+                index + 1 < script.pages.size(), page.identities(), page.seen(), page.sweeps(), page.skipped());
     }
 }

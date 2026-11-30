@@ -46,7 +46,7 @@ export function PeoplePage() {
             </p>
           </div>
         )}
-        <form onSubmit={submit} role="search" className="flex items-center gap-2 rounded-full border border-border bg-surface px-4 py-2 shadow-[0_2px_12px_rgba(0,0,0,0.05)] focus-within:border-muted/40">
+        <form onSubmit={submit} role="search" className="flex items-center gap-2 rounded-full border border-border bg-surface px-4 py-2 shadow-[0_2px_12px_rgba(0,0,0,0.05)] focus-within:border-muted/40 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-accent/60">
           <Search className="size-5 shrink-0 text-muted" aria-hidden />
           <label htmlFor="people-q" className="sr-only">
             Topic, technology or project

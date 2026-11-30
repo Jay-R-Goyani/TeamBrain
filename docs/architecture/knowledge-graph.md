@@ -92,7 +92,7 @@ extractor version. The kinds, strongest first:
    Documents that declare their project go first, so the project names they introduce are known
    when other documents mention them.
 2. `GraphProcessing` (a background worker every 5 s, `teambrain.graph.worker-enabled`) extracts the
-   facts with the rules extractor (version `rules-v2`; a version change reprocesses everything) from the
+   facts with the rules extractor (version `rules-v3`; a version change reprocesses everything) from the
    document's indexed passages and replaces its old evidence in one transaction.
    This is idempotent: reprocessing changes nothing.
 3. Deleted documents lose their evidence. Edges and non-directory entities left without evidence
@@ -181,7 +181,15 @@ Checkout API, not on everyone who touched payments.
   related projects' evidence. This enhances retrieval; it doesn't replace search.
 - **Conflicts** (an old note says Atlas uses RabbitMQ; the newer decision says Kafka) aren't
   hidden. Both relationships keep their dated evidence, and the prompt rules already tell the
-  model to prefer the newer source.
+  model to prefer the newer source. Since `rules-v3` a sentence that *replaces* a technology
+  ("replacing the RabbitMQ prototype", "migrated from X to Y", "instead of X") is no evidence of
+  using it, and agent summaries mark a technology seen only in sources much older than the rest
+  ("only in sources up to 2024-03-12 … check whether it was replaced").
+- **Ownership questions** ("Who owns Project Atlas?") rank first the people whose visible
+  ownership evidence names a primary role for the thing asked about: Owner, Engineering manager,
+  Lead, Project/Tech/Team lead, Service owner (services only), or "<its own name> owner/lead"
+  ("Payments lead" for Payment Modernization). Others follow by score. Incidents named in a
+  question are matched among the visible ones before the limit applies.
 
 ## API
 

@@ -1,0 +1,260 @@
+# TeamBrain staging / single-host production stack: the app (core API + web) and everything it
+# needs, behind Caddy for TLS. All configuration comes from infra/deploy/.env (copy .env.example).
+#
+#   cp infra/deploy/.env.example infra/deploy/.env   # then set every value marked CHANGE
+#   docker compose -f infra/deploy/docker-compose.yml --env-file infra/deploy/.env up -d --build --wait
+#
+# See docs/operations/deployment.md. Only Caddy publishes ports to the network; the Keycloak admin
+# port is bound to 127.0.0.1 for one-off admin tasks (seeding users) on the host.
+
+name: teambrain-staging
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  postgres:
+    <<: *restart
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-teambrain}
+      POSTGRES_USER: ${POSTGRES_USER:-teambrain}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      KEYCLOAK_DB: keycloak
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/01-keycloak-database.sh:/docker-entrypoint-initdb.d/01-keycloak-database.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { memory: 2g }
+    networks: [internal]
+
+  redis:
+    <<: *restart
+    image: redis:8.8.4-alpine
+    # password from a file the entrypoint writes, so it isn't on the command line
+    entrypoint: ["sh", "-c", "printf 'requirepass %s\\nappendonly no\\nmaxmemory 256mb\\nmaxmemory-policy allkeys-lru\\n' \"$$REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits: { memory: 384m }
+    networks: [internal]
+
+  kafka:
+    <<: *restart
+    image: apache/kafka:4.3.2
+    environment:
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:?set KAFKA_CLUSTER_ID}
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 15s
+      retries: 12
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { memory: 1g }
+    networks: [internal]
+
+  seaweedfs:
+    <<: *restart
+    image: chrislusf/seaweedfs:4.54
+    command: ["mini", "-dir=/data", "-ip=seaweedfs", "-ip.bind=0.0.0.0", "-admin.ui=false", "-webdav=false",
+              "-s3.port.iceberg=0", "-master.telemetry=false", "-master.volumeSizeLimitMB=1024"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+    volumes:
+      - seaweedfs-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://seaweedfs:9333/cluster/healthz && wget -q -O /dev/null http://seaweedfs:8333/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { memory: 512m }
+    networks: [internal]
+
+  # production mode: its own database in Postgres, hostname from the TLS proxy
+  keycloak:
+    <<: *restart
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start", "--import-realm", "--http-enabled=true", "--http-port=8080", "--health-enabled=true",
+              "--proxy-headers=xforwarded"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: ${POSTGRES_USER:-teambrain}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      KC_HOSTNAME: https://${AUTH_DOMAIN:?set AUTH_DOMAIN}${PUBLIC_PORT_SUFFIX:-}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:?set KC_BOOTSTRAP_ADMIN_USERNAME}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?set KC_BOOTSTRAP_ADMIN_PASSWORD}
+      # placeholders in the realm file: where the web app lives
+      TEAMBRAIN_WEB_ORIGIN: https://${TEAMBRAIN_DOMAIN:?set TEAMBRAIN_DOMAIN}${PUBLIC_PORT_SUFFIX:-}
+      JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx768m"
+    volumes:
+      - ../keycloak/teambrain-realm.json:/opt/keycloak/data/import/teambrain-realm.json:ro
+    ports:
+      # admin tasks from this host only (make seed-style user import); never publish it further
+      - "127.0.0.1:${KEYCLOAK_ADMIN_PORT:-28080}:8080"
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+    deploy:
+      resources:
+        limits: { memory: 1g }
+    networks: [internal]
+
+  core:
+    <<: *restart
+    build:
+      context: ../../apps/core
+      secrets: [extra_ca]
+    image: ${TEAMBRAIN_IMAGE_PREFIX:-teambrain}/core:${TEAMBRAIN_VERSION:-local}
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-teambrain}
+      POSTGRES_USER: ${POSTGRES_USER:-teambrain}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SEAWEEDFS_S3_ENDPOINT: http://seaweedfs:8333
+      SEAWEEDFS_S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      SEAWEEDFS_S3_SECRET_KEY: ${S3_SECRET_KEY}
+      # tokens say iss=https://AUTH_DOMAIN/...; keys are fetched inside the network
+      KEYCLOAK_ISSUER: https://${AUTH_DOMAIN}${PUBLIC_PORT_SUFFIX:-}/realms/teambrain
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/teambrain/protocol/openid-connect/certs
+      TEAMBRAIN_USER_CLIENTS: teambrain-web
+      TEAMBRAIN_SECRETS_KEY_ID: ${TEAMBRAIN_SECRETS_KEY_ID:?set TEAMBRAIN_SECRETS_KEY_ID}
+      TEAMBRAIN_SECRETS_KEY: ${TEAMBRAIN_SECRETS_KEY:?set TEAMBRAIN_SECRETS_KEY}
+      TEAMBRAIN_SECRETS_PREVIOUS_KEYS: ${TEAMBRAIN_SECRETS_PREVIOUS_KEYS:-}
+      TEAMBRAIN_WEB_URL: https://${TEAMBRAIN_DOMAIN}${PUBLIC_PORT_SUFFIX:-}
+      TEAMBRAIN_OAUTH_REDIRECT_URI: https://${TEAMBRAIN_DOMAIN}${PUBLIC_PORT_SUFFIX:-}/api/v1/oauth/callback
+      TEAMBRAIN_EMBEDDINGS_PROVIDER: ${TEAMBRAIN_EMBEDDINGS_PROVIDER:-ollama}
+      TEAMBRAIN_EMBEDDINGS_MODEL: ${TEAMBRAIN_EMBEDDINGS_MODEL:-nomic-embed-text}
+      TEAMBRAIN_EMBEDDINGS_URL: ${TEAMBRAIN_EMBEDDINGS_URL:-http://host.docker.internal:11434}
+      TEAMBRAIN_EMBEDDINGS_API_KEY: ${TEAMBRAIN_EMBEDDINGS_API_KEY:-}
+      TEAMBRAIN_LLM_PROVIDER: ${TEAMBRAIN_LLM_PROVIDER:-ollama}
+      TEAMBRAIN_LLM_MODEL: ${TEAMBRAIN_LLM_MODEL:-qwen3-coder:30b}
+      TEAMBRAIN_LLM_URL: ${TEAMBRAIN_LLM_URL:-http://host.docker.internal:11434}
+      TEAMBRAIN_LLM_API_KEY: ${TEAMBRAIN_LLM_API_KEY:-}
+      TEAMBRAIN_LLM_MAX_CONCURRENCY: ${TEAMBRAIN_LLM_MAX_CONCURRENCY:-4}
+      KAYZEN_DATA_DIR: /data/kayzen
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+    volumes:
+      # the synthetic demo company (read-only); a deployment without demo data can drop this
+      - ${KAYZEN_DATA_HOST_DIR:-../../kayzen/generated/kayzen-technology}:/data/kayzen:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      seaweedfs: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    stop_grace_period: 40s
+    deploy:
+      resources:
+        limits: { memory: 2g }
+    networks: [internal]
+
+  web:
+    <<: *restart
+    build:
+      context: ../../apps/web
+      secrets: [extra_ca]
+    image: ${TEAMBRAIN_IMAGE_PREFIX:-teambrain}/web:${TEAMBRAIN_VERSION:-local}
+    environment:
+      OIDC_AUTHORITY: https://${AUTH_DOMAIN}${PUBLIC_PORT_SUFFIX:-}/realms/teambrain
+      OIDC_CLIENT_ID: teambrain-web
+      TEAMBRAIN_API_UPSTREAM: http://core:8080
+    depends_on:
+      core: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { memory: 128m }
+    networks: [internal]
+
+  # TLS for both hostnames; automatic certificates (ACME) or Caddy's internal CA for a rehearsal
+  caddy:
+    <<: *restart
+    image: caddy:2.10-alpine
+    environment:
+      TEAMBRAIN_DOMAIN: ${TEAMBRAIN_DOMAIN}
+      AUTH_DOMAIN: ${AUTH_DOMAIN}
+      TLS_ISSUER: ${TLS_ISSUER:-internal}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      web: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    networks:
+      internal:
+        aliases:
+          # so the containers reach the public hostnames through the proxy too (same TLS, same issuer)
+          - ${TEAMBRAIN_DOMAIN}
+          - ${AUTH_DOMAIN}
+
+networks:
+  internal:
+    name: teambrain-staging
+
+# optional: the CA of a TLS-inspecting proxy, trusted while building the images (EXTRA_CA_CERT=path.pem)
+secrets:
+  extra_ca:
+    file: ${EXTRA_CA_CERT:-/dev/null}
+
+volumes:
+  postgres-data:
+    name: teambrain-staging-postgres
+  kafka-data:
+    name: teambrain-staging-kafka
+  seaweedfs-data:
+    name: teambrain-staging-seaweedfs
+  caddy-data:
+    name: teambrain-staging-caddy

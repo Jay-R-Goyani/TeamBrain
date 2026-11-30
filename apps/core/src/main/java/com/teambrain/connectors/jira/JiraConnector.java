@@ -1,6 +1,7 @@
 package com.teambrain.connectors.jira;
 
 import com.teambrain.connectors.atlassian.AtlassianClient;
+import com.teambrain.connectors.atlassian.AtlassianSites;
 import com.teambrain.connectors.http.SourceHttp;
 import com.teambrain.connectors.spi.ConnectionTest;
 import com.teambrain.connectors.spi.Connector;
@@ -14,6 +15,7 @@ import com.teambrain.connectors.spi.SyncContext;
 import com.teambrain.connectors.spi.SyncCursor;
 import com.teambrain.connectors.spi.SyncPage;
 import com.teambrain.connectors.support.Grants;
+import com.teambrain.connectors.support.Malformed;
 import com.teambrain.identity.SourceIdentityBatch;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -29,6 +31,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -42,12 +46,15 @@ import tools.jackson.databind.json.JsonMapper;
  */
 class JiraConnector implements Connector {
 
+    private static final Logger log = LoggerFactory.getLogger(JiraConnector.class);
+
     private static final DateTimeFormatter JQL_TIME = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm").withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter JIRA_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSZ");
     private static final String FIELDS = "summary,description,status,project,issuetype,labels,assignee,reporter,"
             + "created,updated,security,comment";
 
     private final ConnectorDefinition def;
+    private final AtlassianSites sites;
     private final Credentials credentials;
     private final SourceHttp http;
     private final String gateway;
@@ -73,7 +80,9 @@ class JiraConnector implements Connector {
     }
 
     @SuppressWarnings("unchecked")
-    JiraConnector(ConnectorDefinition def, Credentials credentials, SourceHttp http, String gateway, JsonMapper json) {
+    JiraConnector(ConnectorDefinition def, Credentials credentials, SourceHttp http, String gateway,
+            AtlassianSites sites, JsonMapper json) {
+        this.sites = sites;
         this.def = def;
         this.credentials = credentials;
         this.http = http;
@@ -88,7 +97,7 @@ class JiraConnector implements Connector {
 
     private AtlassianClient client() throws ConnectorException {
         if (client == null) {
-            client = AtlassianClient.create(def, credentials, http, gateway, "jira");
+            client = AtlassianClient.create(def, credentials, http, gateway, "jira", sites);
         }
         return client;
     }
@@ -122,12 +131,21 @@ class JiraConnector implements Connector {
                 + "&jql=" + SourceHttp.enc(jql.strip()) + (c.next() == null ? "" : "&nextPageToken=" + SourceHttp.enc(c.next())));
         var docs = new ArrayList<SourceDocument>();
         String highWater = c.highWater();
+        var skipped = new ArrayList<String>();
         for (JsonNode issue : result.path("issues")) {
-            Instant updated = time(issue.path("fields").path("updated").asString(null));
-            if (!ctx.reconcile() && c.since() != null && updated != null && updated.isBefore(Instant.parse(c.since()))) {
+            Instant updated;
+            try {
+                updated = time(issue.path("fields").path("updated").asString(null));
+                if (!ctx.reconcile() && c.since() != null && updated != null
+                        && updated.isBefore(Instant.parse(c.since()))) {
+                    continue;
+                }
+                docs.add(issue(issue, ctx));
+            } catch (RuntimeException e) {
+                // one issue with malformed data is skipped, not the page
+                Malformed.skip(log, JiraConnectorFactory.TYPE, issue.path("id").asString(null), e, skipped);
                 continue;
             }
-            docs.add(issue(issue, ctx));
             if (updated != null && (highWater == null || updated.isAfter(Instant.parse(highWater)))) {
                 highWater = updated.toString();
             }
@@ -137,13 +155,14 @@ class JiraConnector implements Connector {
         Cursor cursor = more ? new Cursor(c.since(), highWater, next, c.run(), true)
                 : new Cursor(ctx.reconcile() ? c.since() : highWater, highWater, null, c.run(), true);
         var page = new SyncPage(docs, List.of(), new SyncCursor(json.writeValueAsString(cursor)), more)
-                .withIdentities(drainIdentities());
+                .withIdentities(drainIdentities()).withSkipped(skipped);
         return ctx.reconcile() ? page.withSweeps(List.of(SyncPage.SweepScope.everything())) : page;
     }
 
     private SyncPage hints(SyncContext ctx, Cursor next) throws ConnectorException {
         var docs = new ArrayList<SourceDocument>();
         var deletions = new ArrayList<DeletedDocument>();
+        var skipped = new ArrayList<String>();
         for (String id : ctx.hints()) {
             try {
                 JsonNode issue = client().get("/rest/api/3/issue/" + SourceHttp.enc(id) + "?fields=" + FIELDS);
@@ -151,10 +170,12 @@ class JiraConnector implements Connector {
             } catch (SourceHttp.NotFound | SourceHttp.Forbidden e) {
                 // deleted, or the connector can no longer see it: either way it must stop being readable
                 deletions.add(DeletedDocument.unknownVersion(id));
+            } catch (RuntimeException e) {
+                Malformed.skip(log, JiraConnectorFactory.TYPE, id, e, skipped);
             }
         }
         return new SyncPage(docs, deletions, new SyncCursor(json.writeValueAsString(next)), true)
-                .withIdentities(drainIdentities());
+                .withIdentities(drainIdentities()).withSkipped(skipped);
     }
 
     @Override

@@ -22,6 +22,8 @@ public final class FakeDrive {
         public long size = -1;
         public List<Map<String, Object>> permissions = new ArrayList<>();
         public boolean permissionsForbidden;
+        /** sent as is instead of the generated timestamp (null = generated) */
+        public String modifiedTime;
     }
 
     public final Map<String, File> files = new LinkedHashMap<>();
@@ -81,7 +83,7 @@ public final class FakeDrive {
         m.put("name", f.name);
         m.put("mimeType", f.mimeType);
         m.put("version", String.valueOf(f.version));
-        m.put("modifiedTime", "2026-01-0" + Math.min(9, f.version) + "T10:00:00Z");
+        m.put("modifiedTime", f.modifiedTime != null ? f.modifiedTime : "2026-01-0" + Math.min(9, f.version) + "T10:00:00Z");
         m.put("createdTime", "2026-01-01T09:00:00Z");
         m.put("trashed", f.trashed);
         m.put("parents", List.of("root"));

@@ -113,6 +113,25 @@ class SlackConnectorTests {
     }
 
     @Test
+    void removingAndReconnectingTheSourceBringsUnchangedThreadsBack() {
+        connectors.syncNow(connector.id());
+        long before = live(jdbc, tenant.id(), "slack");
+        assertThat(before).isPositive();
+
+        // removal tombstones everything without a source version...
+        connectors.delete(connector.id());
+        assertThat(live(jdbc, tenant.id(), "slack")).isZero();
+
+        // ...so the same, unchanged threads come back when the source is connected again
+        connector = create(false);
+        var result = connectors.syncNow(connector.id());
+        assertThat(result.status()).isEqualTo(SyncResult.Status.SUCCEEDED);
+        assertThat(result.stats().updated()).isEqualTo((int) before);
+        assertThat(live(jdbc, tenant.id(), "slack")).isEqualTo(before);
+        assertThat(row(threadId()).get("acl")).isEqualTo("[\"s:" + t() + ":slack:C1\"]");
+    }
+
+    @Test
     void privateChannelsNeedOptInAndAreNeverWorkspaceWide() {
         connectors.delete(connector.id());
         var withPrivate = create(true);

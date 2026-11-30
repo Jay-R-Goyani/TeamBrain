@@ -52,9 +52,38 @@ class AnswerGuardsTests {
         // nothing provided supports the sentence: no citation, and with none left it's not an answer
         var unsupported = CitationValidator.validate("The office closes at noon on Fridays [S1].", LEAVE);
         assertThat(unsupported.insufficient()).isTrue();
-        // a supported sentence keeps its citation, and an unsupported one beside it loses its own
+        // a supported sentence keeps its citation; an unsupported one beside it is not shown at all
         var mixed = CitationValidator.validate("Secondary caregivers get 4 weeks [S1]. The office closes at noon on Fridays [S2].", LEAVE);
-        assertThat(mixed.text()).isEqualTo("Secondary caregivers get 4 weeks [S1]. The office closes at noon on Fridays.");
+        assertThat(mixed.text()).isEqualTo("Secondary caregivers get 4 weeks [S1].");
+        assertThat(mixed.droppedClaims()).isEqualTo(1);
+    }
+
+    @Test
+    void anUncitedClaimIsCitedWhenAPassageHoldsItAndOtherwiseRemoved() {
+        // the release-date case: a true cited fact, then an invented date the model didn't cite
+        var v = CitationValidator.validate("Primary caregivers get 26 weeks of paid leave [S1]. "
+                + "The new leave policy launches on 3 March 2026 across every office.", LEAVE);
+        assertThat(v.text()).isEqualTo("Primary caregivers get 26 weeks of paid leave [S1].");
+        assertThat(v.droppedClaims()).isEqualTo(1);
+        // the same fact without a marker gets the passage that holds it
+        var cited = CitationValidator.validate("Secondary caregivers get 4 weeks of paid leave.", LEAVE);
+        assertThat(cited.text()).isEqualTo("Secondary caregivers get 4 weeks of paid leave [S1].");
+        assertThat(cited.insufficient()).isFalse();
+    }
+
+    @Test
+    void sayingWhatTheSourcesLackLeadInsAndQuestionsStayUncited() {
+        var v = CitationValidator.validate("""
+                Here is what I found:
+                - Primary caregivers get 26 weeks of paid leave [S1].
+                The sources don't mention when the policy was introduced. A release date is not specified anywhere.
+                Do you mean parental leave or annual leave?""", LEAVE);
+        assertThat(v.text()).contains("Here is what I found:", "don't mention when the policy", "is not specified",
+                "Do you mean parental leave");
+        assertThat(v.droppedClaims()).isZero();
+        // a figure in an uncited sentence must still come from the evidence
+        var figure = CitationValidator.validate("Primary caregivers get 26 weeks [S1]. I couldn't find the 12 week rule.", LEAVE);
+        assertThat(figure.text()).doesNotContain("12 week");
     }
 
     @Test

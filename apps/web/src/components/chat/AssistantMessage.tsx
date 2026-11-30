@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { ActionCard } from "./ActionCard";
 import { Logo } from "./Logo";
 import { SourceChips } from "./SourceChips";
+import { STAGES } from "./stages";
 
 /** An answer, possibly with the proposals the agent made for it. */
 export type ChatAnswer = Answer & { actions?: Action[]; activities?: Activity[] };
@@ -26,15 +27,11 @@ export type Turn = {
   stopped?: boolean;
 };
 
-const STAGES: Record<string, string> = {
-  retrieving: "Searching your company's sources…",
-  generating: "Writing an answer from what it found…",
-};
 
 export function UserMessage({ text }: { text: string }) {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[85%] whitespace-pre-wrap rounded-3xl bg-surface-2 px-5 py-2.5 text-base leading-7">{text}</div>
+      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-3xl [overflow-wrap:anywhere] bg-surface-2 px-5 py-2.5 text-base leading-7">{text}</div>
     </div>
   );
 }
@@ -119,18 +116,21 @@ export function AssistantMessage({ turn, onCite, onOpenSource, onRetry, last }: 
   );
 }
 
-/** What the agent is doing right now: one short line per step, the running one pulsing. */
+/**
+ * What the agent is doing right now: one short line per step, the running one pulsing. Not a live
+ * region itself: the chat announces step changes once, in its own screen-reader-only status.
+ */
 export function ActivityList({ activities, fallback }: { activities: Activity[]; fallback: string }) {
   if (activities.length === 0) {
     return (
-      <p role="status" className="flex items-center gap-2 text-sm text-muted">
+      <p className="flex items-center gap-2 text-sm text-muted">
         <span className="size-2 animate-pulse rounded-full bg-accent" aria-hidden />
         {fallback}
       </p>
     );
   }
   return (
-    <ol role="status" aria-label="What TeamBrain is doing" className="space-y-1 text-sm text-muted">
+    <ol aria-label="What TeamBrain is doing" className="space-y-1 text-sm text-muted">
       {activities.map((a) => (
         <li key={a.text} className="flex items-center gap-2">
           {a.status === "running" ? (
@@ -163,15 +163,23 @@ function Proposals({ answer, onOpenSource }: { answer: ChatAnswer; onOpenSource:
 function Actions({ answer, onRetry, last }: { answer: Answer; onRetry: () => void; last: boolean }) {
   const feedback = useAnswerFeedback();
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [askingWhy, setAskingWhy] = useState(false);
-  const rated = feedback.variables?.rating;
+  // a rating only stays pressed while it's being sent or once it's saved; a failed one is undone
+  const rated = feedback.isError ? undefined : feedback.variables?.rating;
 
   const copy = async () => {
     // the copied text keeps the [n] markers; the titles follow so they still mean something
     const sources = answer.citations.map((c) => `[${c.n}] ${c.title ?? "Untitled"}`).join("\n");
-    await navigator.clipboard.writeText(sources ? `${answer.text}\n\n${sources}` : answer.text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    try {
+      await navigator.clipboard.writeText(sources ? `${answer.text}\n\n${sources}` : answer.text);
+      setCopyFailed(false);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // no permission, or not a secure context
+      setCopyFailed(true);
+    }
   };
 
   return (
@@ -183,12 +191,12 @@ function Actions({ answer, onRetry, last }: { answer: Answer; onRetry: () => voi
         <IconButton
           label="Good answer"
           pressed={rated === "helpful"}
-          disabled={feedback.isSuccess}
+          disabled={feedback.isSuccess || feedback.isPending}
           onClick={() => feedback.mutate({ messageId: answer.messageId, rating: "helpful" })}
         >
           <ThumbsUp />
         </IconButton>
-        <IconButton label="Bad answer" pressed={rated === "not_helpful" || askingWhy} disabled={feedback.isSuccess} onClick={() => setAskingWhy(true)}>
+        <IconButton label="Bad answer" pressed={rated === "not_helpful" || askingWhy} disabled={feedback.isSuccess || feedback.isPending} onClick={() => setAskingWhy(true)}>
           <ThumbsDown />
         </IconButton>
         {last && (
@@ -200,6 +208,11 @@ function Actions({ answer, onRetry, last }: { answer: Answer; onRetry: () => voi
         {feedback.isError && (
           <span role="alert" className="ml-2 text-xs text-danger">
             Feedback wasn't saved. Try again.
+          </span>
+        )}
+        {copyFailed && (
+          <span role="alert" className="ml-2 text-xs text-danger">
+            Couldn't copy. Select the text and copy it instead.
           </span>
         )}
       </div>
@@ -214,6 +227,7 @@ function Actions({ answer, onRetry, last }: { answer: Answer; onRetry: () => voi
           ].map(([reason, label]) => (
             <button
               key={reason}
+              disabled={feedback.isPending}
               onClick={() => feedback.mutate({ messageId: answer.messageId, rating: "not_helpful", reason })}
               className="rounded-full border border-border px-3 py-1 hover:bg-surface-2"
             >

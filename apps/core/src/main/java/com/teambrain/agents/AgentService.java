@@ -190,13 +190,27 @@ public class AgentService {
         }
         UUID tenant = user.ref().tenantId();
         UUID userId = user.ref().userId();
-        if (running.values().stream().filter(r -> r.userId.equals(userId)).count() >= props.maxConcurrentTasks()) {
-            throw new TooBusy();
+        if (conversationId != null && !answers.owns(user, conversationId)) {
+            // checked before anything is recorded against it
+            throw new AnswerService.NotFound("conversation");
         }
         var plan = Planner.plan(q);
-        UUID taskId = tasks.create(tenant, userId, conversationId, q, plan.intent().name().toLowerCase(Locale.ROOT));
         var state = new Running(userId, Thread.currentThread());
-        running.put(taskId, state);
+        UUID taskId;
+        // check and claim together, so parallel requests can't all pass the limit
+        synchronized (running) {
+            if (running.values().stream().filter(r -> r.userId.equals(userId)).count() >= props.maxConcurrentTasks()) {
+                throw new TooBusy();
+            }
+            taskId = UUID.randomUUID();
+            running.put(taskId, state);
+        }
+        try {
+            tasks.create(tenant, taskId, userId, conversationId, q, plan.intent().name().toLowerCase(Locale.ROOT));
+        } catch (RuntimeException e) {
+            running.remove(taskId);
+            throw e;
+        }
         audit.record(tenant, actor(user), "agent.task_created", "agent_task", taskId.toString(), Map.of("intent",
                 plan.intent().name().toLowerCase(Locale.ROOT), "plannedCalls", plan.calls().size(),
                 "proposesAction", plan.proposesAction()));
@@ -273,8 +287,7 @@ public class AgentService {
                 throw new Cancelled();
             }
             log.warn("Agent task {} failed: {}", taskId, e.getClass().getSimpleName());
-            tasks.finish(tenant, taskId, "failed", null, null, calls, rows(activities), e.getClass().getSimpleName() + ": "
-                    + e.getMessage());
+            tasks.finish(tenant, taskId, "failed", null, null, calls, rows(activities), e.getClass().getSimpleName());
             audit.record(tenant, actor(user), "agent.task_failed", "agent_task", taskId.toString(), Map.of("toolCalls", calls,
                     "error", e.getClass().getSimpleName()));
             meters.counter("teambrain.agents.tasks", "outcome", "failed").increment();
@@ -339,6 +352,11 @@ public class AgentService {
         }
         activity(listener, activities, new Activity(activity, "running"));
         var timeout = tool.timeout() == null ? props.toolTimeout() : tool.timeout();
+        if (tool.risk() == Tool.Risk.READ) {
+            // reads share the run's budget: a tool can't take longer than what's left of it
+            long left = Math.max(1, (context.deadlineNanos() - System.nanoTime()) / 1_000_000);
+            timeout = java.time.Duration.ofMillis(Math.min(timeout.toMillis(), left));
+        }
         int attempts = tool.risk() == Tool.Risk.READ ? 2 : 1;
         String error = null;
         for (int attempt = 1; attempt <= attempts; attempt++) {
@@ -364,7 +382,8 @@ public class AgentService {
                 break;
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause() == null ? e : e.getCause();
-                error = cause.getClass().getSimpleName() + ": " + cause.getMessage();
+                // the class only: provider and database messages can carry internal details
+                error = cause.getClass().getSimpleName();
                 if (cause instanceof IllegalArgumentException || Thread.currentThread().isInterrupted()) {
                     break;
                 }
@@ -492,7 +511,7 @@ public class AgentService {
             parts.add("owning team: " + names(s.teams()));
         }
         if (!s.technologies().isEmpty()) {
-            parts.add("uses: " + names(s.technologies()));
+            parts.add("uses: " + technologies(s.technologies()));
         }
         if (!s.people().isEmpty()) {
             parts.add("people who worked on it: " + names(s.people()));
@@ -505,6 +524,21 @@ public class AgentService {
         }
         String kind = s.project().type() == EntityType.SERVICE ? "Service" : "Project";
         return kind + " '" + s.project().name() + "': " + (parts.isEmpty() ? "nothing visible to you" : String.join("; ", parts));
+    }
+
+    // a technology only older sources mention, next to newer ones, may have been replaced: say so with
+    // its date, and leave the judgement to the sources (the prompt prefers the most recent)
+    private static String technologies(List<Fact> facts) {
+        var newest = facts.stream().map(Fact::latest).filter(java.util.Objects::nonNull).max(java.util.Comparator.naturalOrder())
+                .orElse(null);
+        return String.join(", ", facts.stream().limit(8).map(f -> {
+            String label = f.entity().name() + (f.strength() == Strength.LIMITED ? " (limited evidence)" : "");
+            if (newest != null && f.latest() != null && f.latest().isBefore(newest.minus(java.time.Duration.ofDays(180)))) {
+                label += " (only in sources up to " + java.time.format.DateTimeFormatter.ISO_LOCAL_DATE
+                        .withZone(java.time.ZoneOffset.UTC).format(f.latest()) + ", older than the rest; check whether it was replaced)";
+            }
+            return label;
+        }).toList());
     }
 
     private static String names(List<Fact> facts) {

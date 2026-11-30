@@ -272,6 +272,41 @@ class GoogleDriveConnectorTests {
     }
 
     @Test
+    void aFileWithMalformedMetadataIsSkippedWithoutStoppingTheSync() {
+        standardFiles();
+        authorize();
+        connectors.syncNow(connector.id());
+        var plan = drive.files.get("f-shared");
+        plan.version = 2;
+        plan.modifiedTime = "yesterday-ish";
+        var odd = drive.file("f-odd", "Odd one");
+        odd.content = "odd";
+        odd.modifiedTime = "not a date";
+        odd.permissions.add(domain("kayzen.test", true));
+        var fine = drive.file("f-fine", "Fine one");
+        fine.content = "fine";
+        fine.permissions.add(domain("kayzen.test", true));
+        drive.changed("f-shared");
+        drive.changed("f-odd");
+        drive.changed("f-fine");
+
+        var result = connectors.syncNow(connector.id());
+
+        assertThat(result.status()).isEqualTo(SyncResult.Status.SUCCEEDED);
+        assertThat(result.stats().rejected()).isEqualTo(2);
+        assertThat(result.stats().created()).isEqualTo(1);
+        assertThat(row("f-fine").get("deleted")).isEqualTo(false);
+        assertThat(live(jdbc, tenant.id(), "gdrive")).isEqualTo(6); // the 5 from before + f-fine
+
+        // still unreadable on the next full pass, but it exists: the stored copy isn't swept
+        var reconcile = connectors.syncNow(connector.id(), true);
+        assertThat(reconcile.status()).isEqualTo(SyncResult.Status.SUCCEEDED);
+        assertThat(reconcile.stats().rejected()).isEqualTo(2);
+        assertThat(row("f-shared").get("deleted")).isEqualTo(false);
+        assertThat(live(jdbc, tenant.id(), "gdrive")).isEqualTo(6);
+    }
+
+    @Test
     void reconcileDeletesFilesThatVanishedWithoutAChange() {
         standardFiles();
         authorize();

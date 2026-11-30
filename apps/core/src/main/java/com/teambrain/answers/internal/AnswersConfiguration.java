@@ -16,12 +16,14 @@ class AnswersConfiguration {
     ChatProvider chatProvider(AnswerProperties props, JsonMapper json) {
         var http = new ModelHttp(json, props.timeout(), props.maxRetries());
         return switch (props.provider()) {
-            case "ollama" -> new OllamaChatProvider(http, props.baseUrl(), props.model(), props.temperature());
+            case "ollama" -> new OllamaChatProvider(http, props.baseUrl(), props.model(), props.temperature(),
+                    props.contextTokens(), props.maxOutputTokens());
             case "openai" -> {
                 if (props.apiKey() == null || props.apiKey().isBlank()) {
                     throw new IllegalStateException("teambrain.answers.api-key is required for the openai provider");
                 }
-                yield new OpenAiChatProvider(http, props.baseUrl(), props.apiKey(), props.model(), props.temperature());
+                yield new OpenAiChatProvider(http, props.baseUrl(), props.apiKey(), props.model(), props.temperature(),
+                        props.maxOutputTokens());
             }
             case "extractive" -> new ExtractiveProvider();
             default -> throw new IllegalStateException("unknown teambrain.answers.provider: " + props.provider());

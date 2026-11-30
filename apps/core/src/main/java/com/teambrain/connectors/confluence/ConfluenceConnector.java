@@ -1,6 +1,7 @@
 package com.teambrain.connectors.confluence;
 
 import com.teambrain.connectors.atlassian.AtlassianClient;
+import com.teambrain.connectors.atlassian.AtlassianSites;
 import com.teambrain.connectors.http.SourceHttp;
 import com.teambrain.connectors.spi.ConnectionTest;
 import com.teambrain.connectors.spi.Connector;
@@ -14,6 +15,7 @@ import com.teambrain.connectors.spi.SyncContext;
 import com.teambrain.connectors.spi.SyncCursor;
 import com.teambrain.connectors.spi.SyncPage;
 import com.teambrain.connectors.support.Grants;
+import com.teambrain.connectors.support.Malformed;
 import com.teambrain.connectors.support.Html;
 import com.teambrain.identity.SourceIdentities;
 import com.teambrain.identity.SourceIdentityBatch;
@@ -29,6 +31,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -42,9 +46,12 @@ import tools.jackson.databind.json.JsonMapper;
  */
 class ConfluenceConnector implements Connector {
 
+    private static final Logger log = LoggerFactory.getLogger(ConfluenceConnector.class);
+
     private static final DateTimeFormatter CQL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC);
 
     private final ConnectorDefinition def;
+    private final AtlassianSites sites;
     private final Credentials credentials;
     private final SourceHttp http;
     private final String gateway;
@@ -68,7 +75,8 @@ class ConfluenceConnector implements Connector {
 
     @SuppressWarnings("unchecked")
     ConfluenceConnector(ConnectorDefinition def, Credentials credentials, SourceHttp http, String gateway,
-            SourceIdentities identities, JsonMapper json) {
+            AtlassianSites sites, SourceIdentities identities, JsonMapper json) {
+        this.sites = sites;
         this.def = def;
         this.credentials = credentials;
         this.http = http;
@@ -82,7 +90,7 @@ class ConfluenceConnector implements Connector {
 
     private AtlassianClient client() throws ConnectorException {
         if (client == null) {
-            client = AtlassianClient.create(def, credentials, http, gateway, "confluence");
+            client = AtlassianClient.create(def, credentials, http, gateway, "confluence", sites);
         }
         return client;
     }
@@ -117,6 +125,7 @@ class ConfluenceConnector implements Connector {
     private SyncPage hints(SyncContext ctx, Cursor next) throws ConnectorException {
         var docs = new ArrayList<SourceDocument>();
         var deletions = new ArrayList<DeletedDocument>();
+        var skipped = new ArrayList<String>();
         for (String id : ctx.hints()) {
             try {
                 var doc = page(id, ctx);
@@ -127,9 +136,11 @@ class ConfluenceConnector implements Connector {
                 }
             } catch (SourceHttp.NotFound e) {
                 deletions.add(DeletedDocument.unknownVersion(id));
+            } catch (RuntimeException e) {
+                Malformed.skip(log, ConfluenceConnectorFactory.TYPE, id, e, skipped);
             }
         }
-        return new SyncPage(docs, deletions, cursor(next), true).withIdentities(found.drain());
+        return new SyncPage(docs, deletions, cursor(next), true).withIdentities(found.drain()).withSkipped(skipped);
     }
 
     private SyncPage changedPages(Cursor c, SyncContext ctx) throws ConnectorException {
@@ -149,12 +160,14 @@ class ConfluenceConnector implements Connector {
         var docs = new ArrayList<SourceDocument>();
         var deletions = new ArrayList<DeletedDocument>();
         String highWater = c.highWater();
+        var skipped = new ArrayList<String>();
         for (JsonNode r : result.path("results")) {
-            String when = r.path("version").path("when").asString(null);
-            if (when != null && c.since() != null && Instant.parse(when).isBefore(Instant.parse(c.since()))) {
-                continue;
-            }
+            Instant when = null;
             try {
+                when = instant(r.path("version").path("when").asString(null));
+                if (when != null && c.since() != null && when.isBefore(Instant.parse(c.since()))) {
+                    continue;
+                }
                 var doc = page(r.path("id").asString(), ctx);
                 if (doc == null) {
                     deletions.add(DeletedDocument.unknownVersion(r.path("id").asString()));
@@ -163,16 +176,21 @@ class ConfluenceConnector implements Connector {
                 }
             } catch (SourceHttp.NotFound e) {
                 deletions.add(DeletedDocument.unknownVersion(r.path("id").asString()));
+            } catch (RuntimeException e) {
+                // one page with malformed data is skipped, not the batch
+                Malformed.skip(log, ConfluenceConnectorFactory.TYPE, r.path("id").asString(null), e, skipped);
+                continue;
             }
-            if (when != null && (highWater == null || Instant.parse(when).isAfter(Instant.parse(highWater)))) {
-                highWater = Instant.parse(when).toString();
+            if (when != null && (highWater == null || when.isAfter(Instant.parse(highWater)))) {
+                highWater = when.toString();
             }
         }
         String next = result.path("_links").path("next").asString(null);
         Cursor cursor = next != null
                 ? new Cursor("pages", c.since(), highWater, next, null, 0, c.run())
                 : new Cursor("done", highWater, highWater, null, null, 0, c.run());
-        return new SyncPage(docs, deletions, cursor(cursor), next != null).withIdentities(found.drain());
+        return new SyncPage(docs, deletions, cursor(cursor), next != null).withIdentities(found.drain())
+                .withSkipped(skipped);
     }
 
     private SyncPage reconcilePage(Cursor c, SyncContext ctx) throws ConnectorException {
@@ -184,6 +202,7 @@ class ConfluenceConnector implements Connector {
         JsonNode result = c.next() != null ? client().next(c.next())
                 : client().get("/wiki/api/v2/spaces/" + spaceId + "/pages?status=current&limit=" + pageSize);
         var docs = new ArrayList<SourceDocument>();
+        var skipped = new ArrayList<String>();
         for (JsonNode r : result.path("results")) {
             try {
                 var doc = page(r.path("id").asString(), ctx);
@@ -192,6 +211,9 @@ class ConfluenceConnector implements Connector {
                 }
             } catch (SourceHttp.NotFound ignored) {
                 // gone between listing and reading; the sweep will delete it
+            } catch (RuntimeException e) {
+                // still exists, just unreadable: counted as seen, so the sweep keeps the stored copy
+                Malformed.skip(log, ConfluenceConnectorFactory.TYPE, r.path("id").asString(null), e, skipped);
             }
         }
         String next = result.path("_links").path("next").asString(null);
@@ -199,7 +221,8 @@ class ConfluenceConnector implements Connector {
                 ? new Cursor("reconcile", c.since(), c.highWater(), next, spaces, c.spaceIndex(), c.run())
                 : new Cursor("reconcile", c.since(), c.highWater(), null, spaces, c.spaceIndex() + 1, c.run());
         boolean more = next != null || c.spaceIndex() + 1 < spaces.size();
-        return new SyncPage(docs, List.of(), cursor(cursor), more).withIdentities(found.drain());
+        return new SyncPage(docs, List.of(), cursor(cursor), more).withIdentities(found.drain())
+                .withSkipped(skipped);
     }
 
     @Override

@@ -43,6 +43,8 @@ public class ConnectorService {
 
     private static final Logger log = LoggerFactory.getLogger(ConnectorService.class);
 
+    private static final String REAUTHORIZATION_REQUIRED = "reauthorization_required";
+
     // config keys that look like credentials belong in secrets
     private static final Pattern SECRET_LIKE = Pattern.compile(
             "(?i).*(password|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credential).*");
@@ -58,8 +60,8 @@ public class ConnectorService {
     private final ExecutorService executor;
     private final ConnectorsProperties props;
     private final Clock clock;
-    // syncs this instance's scheduler has running
-    private final AtomicInteger scheduled = new AtomicInteger();
+    // syncs this instance has running, however they were started (scheduler, manual, webhook)
+    private final AtomicInteger running = new AtomicInteger();
 
     ConnectorService(ConnectorRepository repository, List<ConnectorFactory> factories, Tenants tenants,
             SecretStore secrets, OAuthTokens oauth, ConnectorLocks locks, SyncEngine engine, Documents documents,
@@ -113,6 +115,9 @@ public class ConnectorService {
         }
         repository.update(id, patch.name(), patch.config(), patch.enabled(), patch.syncIntervalSeconds(),
                 patch.reconcileIntervalSeconds(), patch.clearSyncInterval(), patch.clearReconcileInterval());
+        if (patch.config() != null && factory(row.definition().type()).oauth(row(id).definition()) == null) {
+            repository.clearReauthorization(id);  // e.g. a corrected account email: try again
+        }
         return get(id);
     }
 
@@ -124,6 +129,11 @@ public class ConnectorService {
             throw new ConnectorErrors.Invalid("this server has no TEAMBRAIN_SECRETS_KEY, so it can't store secrets");
         }
         values.forEach((name, value) -> secrets.put(id, name, value));
+        var def = row(id).definition();
+        if (factory(def.type()).oauth(def) == null) {
+            // new credentials: worth trying again (OAuth connectors recover by authorizing again)
+            repository.clearReauthorization(id);
+        }
         return get(id);
     }
 
@@ -248,6 +258,13 @@ public class ConnectorService {
         if (factory.oauth(def) != null && !"authorized".equals(row.authState())) {
             return SourcePermissionCheck.Result.unavailable("connector not authorized");
         }
+        if (REAUTHORIZATION_REQUIRED.equals(row.authState())) {
+            // the source rejected these credentials: don't keep sending them
+            return SourcePermissionCheck.Result.unavailable("connector credentials were rejected");
+        }
+        if (!row.tenantActive()) {
+            return SourcePermissionCheck.Result.unavailable("workspace suspended");
+        }
         var connector = factory.create(def, credentials(def, new CopyOnWriteArrayList<>()));
         if (!connector.checksPermissions()) {
             return SourcePermissionCheck.Result.unsupported();
@@ -273,23 +290,28 @@ public class ConnectorService {
         }
     }
 
-    /** Starts a sync in the background. Conflict if it's disabled, unauthorized or already running. */
+    /**
+     * Starts a sync in the background. Conflict if it's disabled, unauthorized, its workspace is
+     * suspended or it's already running; Busy if this server already runs as many syncs as it may
+     * (a webhook's hint then waits for the scheduler's next tick). Only a manual sync is tried
+     * while the source rejects the connector's credentials.
+     */
     public void startSync(UUID id, boolean reconcile, String trigger) {
         Row row = row(id);
-        checkRunnable(row);
-        var lock = locks.tryAcquire(id).orElseThrow(() -> new ConnectorErrors.Conflict("a sync is already running"));
+        checkRunnable(row, trigger);
+        reserveSlot();
+        Optional<ConnectorLocks.Lock> lock;
         try {
-            executor.submit(() -> {
-                try {
-                    runLocked(row.definition(), reconcile, trigger);
-                } finally {
-                    lock.close();
-                }
-            });
+            lock = locks.tryAcquire(id);
         } catch (RuntimeException e) {
-            lock.close();
+            running.decrementAndGet();
             throw e;
         }
+        if (lock.isEmpty()) {
+            running.decrementAndGet();
+            throw new ConnectorErrors.Conflict("a sync is already running");
+        }
+        submit(row.definition(), reconcile, trigger, lock.get());
     }
 
     public void startSync(UUID id) {
@@ -299,12 +321,18 @@ public class ConnectorService {
     /** Runs a sync in the calling thread (tasks and tests). */
     public SyncResult syncNow(UUID id, boolean reconcile) {
         Row row = row(id);
-        checkRunnable(row);
-        var lock = locks.tryAcquire(id).orElseThrow(() -> new ConnectorErrors.Conflict("a sync is already running"));
+        checkRunnable(row, "manual");
+        reserveSlot();
         try {
-            return runLocked(row.definition(), reconcile, "manual");
+            var lock = locks.tryAcquire(id)
+                    .orElseThrow(() -> new ConnectorErrors.Conflict("a sync is already running"));
+            try {
+                return runLocked(row.definition(), reconcile, "manual");
+            } finally {
+                lock.close();
+            }
         } finally {
-            lock.close();
+            running.decrementAndGet();
         }
     }
 
@@ -317,54 +345,98 @@ public class ConnectorService {
         int started = 0;
         Instant now = clock.instant();
         for (Row row : repository.enabled()) {
-            if (scheduled.get() >= props.scheduler().maxConcurrentSyncs()) {
+            if (running.get() >= maxConcurrentSyncs()) {
                 break;  // the rest are still due on the next tick
             }
             var factory = factories.get(row.definition().type());
-            if (factory == null || (factory.oauth(row.definition()) != null && !"authorized".equals(row.authState()))) {
-                continue;
+            if (factory == null || (factory.oauth(row.definition()) != null && !"authorized".equals(row.authState()))
+                    || REAUTHORIZATION_REQUIRED.equals(row.authState())) {
+                continue;  // waits for new credentials (or a manual sync that shows they work again)
             }
             Boolean reconcile = due(row, factory, now);
             if (reconcile == null) {
                 continue;
             }
+            if (!tryReserveSlot()) {
+                break;
+            }
             Optional<ConnectorLocks.Lock> lock;
             try {
                 lock = locks.tryAcquire(row.definition().id());
             } catch (IllegalStateException e) {
+                running.decrementAndGet();
                 log.warn("Scheduler couldn't get a database connection for a sync lock; trying again next tick");
                 break;
             }
             if (lock.isEmpty()) {
+                running.decrementAndGet();
                 continue;
             }
-            scheduled.incrementAndGet();
-            executor.submit(() -> {
-                try {
-                    runLocked(row.definition(), reconcile, "schedule");
-                } finally {
-                    lock.get().close();
-                    scheduled.decrementAndGet();
-                }
-            });
+            submit(row.definition(), reconcile, "schedule", lock.get());
             started++;
         }
         return started;
     }
 
+    /** How many syncs this instance is running right now (all triggers). */
+    public int runningSyncs() {
+        return running.get();
+    }
+
+    // the caller holds a slot and the lock; both are released when the run ends
+    private void submit(ConnectorDefinition def, boolean reconcile, String trigger, ConnectorLocks.Lock lock) {
+        try {
+            executor.submit(() -> {
+                try {
+                    runLocked(def, reconcile, trigger);
+                } finally {
+                    lock.close();
+                    running.decrementAndGet();
+                }
+            });
+        } catch (RuntimeException e) {
+            lock.close();
+            running.decrementAndGet();
+            throw e;
+        }
+    }
+
+    private int maxConcurrentSyncs() {
+        return Math.max(1, props.scheduler().maxConcurrentSyncs());
+    }
+
+    private boolean tryReserveSlot() {
+        while (true) {
+            int n = running.get();
+            if (n >= maxConcurrentSyncs()) {
+                return false;
+            }
+            if (running.compareAndSet(n, n + 1)) {
+                return true;
+            }
+        }
+    }
+
+    private void reserveSlot() {
+        if (!tryReserveSlot()) {
+            throw new ConnectorErrors.Busy(running.get());
+        }
+    }
+
     /** null = nothing due; true = reconcile; false = incremental. */
     private Boolean due(Row row, ConnectorFactory factory, Instant now) {
         var sync = row.sync();
+        Duration every = row.syncIntervalSeconds() != null ? Duration.ofSeconds(row.syncIntervalSeconds())
+                : Optional.ofNullable(factory.defaultSyncInterval()).orElse(props.defaultSyncInterval());
         Duration reconcileEvery = row.reconcileIntervalSeconds() != null
                 ? Duration.ofSeconds(row.reconcileIntervalSeconds()) : factory.defaultReconcileInterval();
         if (reconcileEvery != null && sync.lastSuccessAt() != null) {
             Instant last = sync.lastReconcileSuccessAt() != null ? sync.lastReconcileSuccessAt() : sync.lastSuccessAt();
-            if (!last.plus(reconcileEvery).isAfter(now)) {
+            // while a failing reconcile backs off, incremental syncs keep running below
+            if (!last.plus(reconcileEvery).isAfter(now) && !reconcileBackingOff(sync, every, reconcileEvery, now)) {
                 return true;
             }
         }
-        Duration every = row.syncIntervalSeconds() != null ? Duration.ofSeconds(row.syncIntervalSeconds())
-                : Optional.ofNullable(factory.defaultSyncInterval()).orElse(props.defaultSyncInterval());
         if (sync.lastAttemptAt() == null || !sync.lastAttemptAt().plus(every).isAfter(now)
                 || repository.hasPendingWebhooks(row.definition().id())) {
             return false;
@@ -372,11 +444,33 @@ public class ConnectorService {
         return null;
     }
 
+    /**
+     * After n reconciles failed in a row, the next one waits min(reconcile interval, sync interval
+     * × 2^n) from the last attempt. (After a few failures the pass also starts over instead of
+     * resuming: see ConnectorRepository.finishRun.)
+     */
+    static boolean reconcileBackingOff(ConnectorView.SyncStatus sync, Duration every, Duration reconcileEvery,
+            Instant now) {
+        int failures = sync.reconcileFailures();
+        if (failures <= 0 || sync.lastReconcileAt() == null) {
+            return false;
+        }
+        Duration wait = every.multipliedBy(1L << Math.min(failures, 20));
+        if (wait.compareTo(reconcileEvery) > 0) {
+            wait = reconcileEvery;
+        }
+        return sync.lastReconcileAt().plus(wait).isAfter(now);
+    }
+
     private SyncResult runLocked(ConnectorDefinition def, boolean reconcile, String trigger) {
         var values = new CopyOnWriteArrayList<String>();
         var factory = factory(def.type());
         var connector = factory.create(def, credentials(def, values));
-        return engine.run(def, connector, values, reconcile, trigger, factory.incrementalSyncTracksPermissions());
+        var result = engine.run(def, connector, values, reconcile, trigger, factory.incrementalSyncTracksPermissions());
+        if (result.status() == SyncResult.Status.SUCCEEDED && factory.oauth(def) == null) {
+            repository.clearReauthorization(def.id());  // the credentials work (again)
+        }
+        return result;
     }
 
     private Credentials credentials(ConnectorDefinition def, List<String> decrypted) {
@@ -406,12 +500,19 @@ public class ConnectorService {
         };
     }
 
-    private void checkRunnable(Row row) {
+    private void checkRunnable(Row row, String trigger) {
+        if (!row.tenantActive()) {
+            throw new ConnectorErrors.Conflict("workspace '" + row.definition().tenantSlug() + "' is suspended");
+        }
         if (!row.enabled()) {
             throw new ConnectorErrors.Conflict("connector is disabled");
         }
         if (factory(row.definition().type()).oauth(row.definition()) != null && !"authorized".equals(row.authState())) {
             throw new ConnectorErrors.Conflict("connector isn't authorized (state: " + row.authState() + ")");
+        }
+        if (REAUTHORIZATION_REQUIRED.equals(row.authState()) && !"manual".equals(trigger)) {
+            throw new ConnectorErrors.Conflict("the source rejected this connector's credentials; update its secrets "
+                    + "or start a sync by hand");
         }
     }
 

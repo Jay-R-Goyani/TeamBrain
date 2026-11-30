@@ -17,6 +17,18 @@ public interface ChatProvider {
     record Grounding(String systemPrompt, String userPrompt, String question, List<Source> sources) {
     }
 
+    /** Tokens a call used: as the provider reported them, or estimated (about four characters a token). */
+    record Usage(int promptTokens, int completionTokens, boolean estimated) {
+
+        public static Usage estimate(Grounding g, String completion) {
+            int prompt = (g.systemPrompt().length() + g.userPrompt().length() + 3) / 4;
+            return new Usage(prompt, ((completion == null ? 0 : completion.length()) + 3) / 4, true);
+        }
+    }
+
+    record Completion(String text, Usage usage) {
+    }
+
     String model();
 
     String generate(Grounding grounding);
@@ -26,5 +38,11 @@ public interface ChatProvider {
         String text = generate(grounding);
         delta.accept(text);
         return text;
+    }
+
+    /** {@link #stream} plus what it cost; providers that report token counts override this. */
+    default Completion complete(Grounding grounding, Consumer<String> delta) {
+        String text = stream(grounding, delta);
+        return new Completion(text, Usage.estimate(grounding, text));
     }
 }

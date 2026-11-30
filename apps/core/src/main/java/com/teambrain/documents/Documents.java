@@ -20,7 +20,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Stores documents from connectors. Content only moves forward (strictly newer version); the ACL
  * moves forward by observation time, since some sources change access without a new version.
- * DocumentChanged is published in the row's transaction (outbox).
+ * A deletion without a version (sweeps, connector removal, the late check) keeps the stored
+ * version, and the same version written again revives the document (as UPDATED); a versioned
+ * deletion rejects everything up to its version. DocumentChanged is published in the row's transaction (outbox).
  */
 @Service
 public class Documents {
@@ -47,7 +49,7 @@ public class Documents {
 
         // cheap pre-check so unchanged documents don't get re-uploaded
         StoredState before = repository.find(doc.tenantId(), doc.source(), doc.externalId(), false);
-        if (before != null && doc.version() <= before.version()) {
+        if (before != null && !before.acceptsContent(doc)) {
             return before.permissionsDifferFrom(doc) && (before.observedBefore(observed) || before.narrowedBy(doc))
                     ? updatePermissions(doc, observed) : WriteOutcome.STALE;
         }
@@ -77,9 +79,10 @@ public class Documents {
                         DocumentChanged.ChangeType.CREATED);
                 return WriteOutcome.CREATED;
             }
-            if (doc.version() <= current.version()) {
+            if (!current.acceptsContent(doc)) {
                 return WriteOutcome.STALE;
             }
+            // (sameAs is false for a deleted row, so a revived document always goes through update)
             if (current.sameAs(doc, hash)) {
                 repository.bumpVersion(current.id(), doc.version(), doc.sourceUpdatedAt());
                 return WriteOutcome.UNCHANGED;
@@ -110,21 +113,34 @@ public class Documents {
     public WriteOutcome delete(DocumentDeletion deletion) {
         return tx.execute(s -> {
             StoredState current = repository.find(deletion.tenantId(), deletion.source(), deletion.externalId(), true);
+            boolean unversioned = deletion.version() < 0;
             if (current == null) {
                 // remember the deletion so an older "create" arriving later can't resurrect it
-                repository.insertTombstone(deletion, Math.max(deletion.version(), 0));
+                // (without a version, any version of it can: we don't know which one was deleted)
+                repository.insertTombstone(deletion, Math.max(deletion.version(), 0), unversioned);
                 return WriteOutcome.UNCHANGED;
             }
-            // unknown version (source didn't say): the deletion is newer than whatever we have
-            long version = deletion.version() < 0 ? current.version() + 1 : deletion.version();
-            if (version <= current.version()) {
-                return WriteOutcome.STALE;
+            long version;
+            if (unversioned) {
+                // unknown version (sweep, connector removal, late check): the deletion wins over what
+                // we have, but keeps its version, so the source listing that version again revives it
+                if (current.deleted()) {
+                    return WriteOutcome.UNCHANGED;
+                }
+                version = current.version();
+            } else {
+                version = deletion.version();
+                boolean pinsUnversioned = current.deleted() && current.deletedUnversioned()
+                        && version == current.version();
+                if (version < current.version() || (version == current.version() && !pinsUnversioned)) {
+                    return WriteOutcome.STALE;
+                }
+                if (current.deleted()) {
+                    repository.confirmTombstone(current.id(), version);
+                    return WriteOutcome.UNCHANGED;
+                }
             }
-            if (current.deleted()) {
-                repository.bumpVersion(current.id(), version, null);
-                return WriteOutcome.UNCHANGED;
-            }
-            repository.markDeleted(current.id(), version, deletion.connectorId());
+            repository.markDeleted(current.id(), version, deletion.connectorId(), unversioned);
             publish(deletion.tenantId(), current.id(), deletion.connectorId(), deletion.source(),
                     deletion.externalId(), version, DocumentChanged.ChangeType.DELETED);
             return WriteOutcome.DELETED;
@@ -165,7 +181,7 @@ public class Documents {
             return WriteOutcome.UNCHANGED;
         }
         return delete(new DocumentDeletion(tenantId, row.connectorId(), row.source(), row.externalId(),
-                -1));
+                DocumentDeletion.UNKNOWN_VERSION));
     }
 
     public void markSeen(UUID tenantId, String source, List<String> externalIds, UUID runId) {
@@ -179,7 +195,9 @@ public class Documents {
             Instant notBefore) {
         int deleted = 0;
         for (String externalId : repository.unseen(tenantId, source, runId, externalIdPrefix, notBefore)) {
-            if (delete(new DocumentDeletion(tenantId, connectorId, source, externalId, -1)) == WriteOutcome.DELETED) {
+            var deletion = new DocumentDeletion(tenantId, connectorId, source, externalId,
+                    DocumentDeletion.UNKNOWN_VERSION);
+            if (delete(deletion) == WriteOutcome.DELETED) {
                 deleted++;
             }
         }

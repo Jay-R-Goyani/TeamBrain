@@ -24,6 +24,12 @@ public class ExtractiveProvider implements ChatProvider {
             "do", "does", "did", "can", "i", "we", "our", "my", "you", "your", "there", "any", "much", "many", "when",
             "where", "why", "about", "tell", "me", "please", "per", "get", "have", "has", "us");
 
+    // words that say what to do with the answer, not what it is about ("investigate why X is delayed
+    // and identify the people who can help" is about X being delayed)
+    static final Set<String> ASKING = Set.of("investigate", "identify", "explain", "summarize", "summarise", "describe", "list",
+            "find", "show", "give", "people", "person", "someone", "anyone", "help", "could", "would", "should", "need", "know",
+            "want", "out", "happened", "happening");
+
     @Override
     public String model() {
         return "extractive-v1 (no LLM)";
@@ -32,6 +38,11 @@ public class ExtractiveProvider implements ChatProvider {
     @Override
     public String generate(Grounding g) {
         Set<String> wanted = terms(g.question());
+        var asking = new HashSet<String>();
+        ASKING.forEach(w -> asking.add(stem(w)));
+        if (wanted.stream().anyMatch(w -> !asking.contains(w))) {
+            wanted.removeAll(asking);
+        }
         if (wanted.isEmpty()) {
             return PromptBuilder.INSUFFICIENT;
         }
@@ -86,10 +97,23 @@ public class ExtractiveProvider implements ChatProvider {
         while (m.find()) {
             String w = m.group();
             if (!STOP.contains(w) && w.length() > 1) {
-                out.add(w.length() > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.substring(0, w.length() - 1) : w);
+                out.add(stem(w));
             }
         }
         return out;
+    }
+
+    // light suffix stripping, the same on both sides: "delayed"/"delay", "teams"/"team", "uses"/"use"
+    static String stem(String w) {
+        String s = w;
+        if (s.length() > 5 && s.endsWith("ing")) {
+            s = s.substring(0, s.length() - 3);
+        } else if (s.length() > 4 && s.endsWith("ed")) {
+            s = s.substring(0, s.length() - 2);
+        } else if (s.length() > 3 && s.endsWith("s") && !s.endsWith("ss")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s;
     }
 
     /** Share of a sentence's content words found in the text: a cheap support check for evaluation. */

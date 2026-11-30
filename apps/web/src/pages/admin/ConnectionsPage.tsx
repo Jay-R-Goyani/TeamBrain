@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   useAuthorize,
+  useConnectorRuns,
   useConnectors,
   useDisconnect,
   useIntegrations,
@@ -10,6 +11,7 @@ import {
   useSyncNow,
   type Connector,
   type Integration,
+  type SyncRun,
 } from "@/api/workspace";
 import { ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
@@ -18,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { relativeTime } from "@/lib/dates";
 import { PageTitle } from "./AdminLayout";
 import { ConnectDialog } from "./ConnectDialog";
+import { oauthError, runCounts } from "./connectors";
 import { ConnectorStatusBadge, IntegrationIcon } from "./parts";
 
 export function ConnectionsPage() {
@@ -47,7 +50,7 @@ export function ConnectionsPage() {
         >
           {returned === "ok" ? <CheckCircle2 className="size-5 shrink-0" /> : <TriangleAlert className="size-5 shrink-0" />}
           <p className="flex-1">
-            {returned === "ok" ? "Connected. The first sync has started; documents become searchable as they're indexed." : `Connecting failed: ${returned}`}
+            {returned === "ok" ? "Connected. The first sync has started; documents become searchable as they're indexed." : oauthError(returned)}
           </p>
           <button onClick={() => setParams({}, { replace: true })} aria-label="Dismiss" className="rounded p-0.5 hover:bg-black/5">
             <X className="size-4" />
@@ -111,6 +114,9 @@ function ConnectorRow({ connector: c }: { connector: Connector }) {
   const setEnabled = useSetEnabled();
   const disconnect = useDisconnect();
   const [confirming, setConfirming] = useState(false);
+  // the attempt on record when Sync now was pressed: until a newer one shows, the sync is still starting
+  const [requestedAfter, setRequestedAfter] = useState<string | null | undefined>(undefined);
+  const starting = sync.isSuccess && requestedAfter !== undefined && c.lastAttemptAt === requestedAfter && c.status !== "syncing";
   const failed = sync.error ?? authorize.error ?? setEnabled.error ?? disconnect.error;
   const needsAuth = c.status === "needs_authorization" || c.status === "reauthorization_required";
 
@@ -145,8 +151,15 @@ function ConnectorRow({ connector: c }: { connector: Connector }) {
               <ExternalLink /> {c.status === "needs_authorization" ? "Finish connecting" : "Reconnect"}
             </Button>
           ) : (
-            <Button size="sm" onClick={() => sync.mutate(c.id)} disabled={!c.enabled || c.status === "syncing" || sync.isPending}>
-              <RefreshCw className={c.status === "syncing" ? "animate-spin" : undefined} /> {c.status === "syncing" ? "Syncing…" : "Sync now"}
+            <Button
+              size="sm"
+              onClick={() => {
+                setRequestedAfter(c.lastAttemptAt ?? null);
+                sync.mutate(c.id);
+              }}
+              disabled={!c.enabled || c.status === "syncing" || sync.isPending || starting}
+            >
+              <RefreshCw className={c.status === "syncing" || starting ? "animate-spin" : undefined} /> {c.status === "syncing" ? "Syncing…" : "Sync now"}
             </Button>
           )}
           <Button size="sm" variant="ghost" onClick={() => setEnabled.mutate({ id: c.id, enabled: !c.enabled })} disabled={setEnabled.isPending}>
@@ -177,6 +190,10 @@ function ConnectorRow({ connector: c }: { connector: Connector }) {
           {failed instanceof Error ? failed.message : "That didn't work."}
         </p>
       )}
+      <p role="status" className={starting ? "mt-3 text-sm text-accent" : "sr-only"}>
+        {starting ? "Sync requested. It starts in a moment; this page updates on its own." : ""}
+      </p>
+      <SyncHistory connector={c} />
 
       <Confirm
         open={confirming}
@@ -190,6 +207,60 @@ function ConnectorRow({ connector: c }: { connector: Connector }) {
       </Confirm>
     </li>
   );
+}
+
+const RUN_STATUS: Record<string, { label: string; className: string }> = {
+  succeeded: { label: "Succeeded", className: "text-ok" },
+  failed: { label: "Failed", className: "text-danger" },
+  running: { label: "Running", className: "text-accent" },
+};
+
+/** A source's recent syncs, loaded when opened: when each ran, how it went and what changed. */
+function SyncHistory({ connector: c }: { connector: Connector }) {
+  const [open, setOpen] = useState(false);
+  const runs = useConnectorRuns(c.id, open, c.status === "syncing");
+  return (
+    <details className="mt-3 text-sm" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer select-none text-muted hover:text-content">Sync history</summary>
+      <div className="mt-2">
+        {runs.isPending && open && <Skeleton className="h-16 rounded-xl" />}
+        {runs.error && <ErrorState error={runs.error} onRetry={() => runs.refetch()} />}
+        {runs.data?.length === 0 && <p className="text-muted">No syncs yet.</p>}
+        {!!runs.data?.length && (
+          <ul className="divide-y divide-border rounded-xl border border-border">
+            {runs.data.map((r) => (
+              <RunRow key={r.id} run={r} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function RunRow({ run: r }: { run: SyncRun }) {
+  const status = RUN_STATUS[r.status] ?? { label: r.status, className: "text-muted" };
+  const counts = runCounts(r.stats);
+  return (
+    <li className="px-4 py-2.5">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className={`font-medium ${status.className}`}>{status.label}</span>
+        <span className="text-muted" title={r.startedAt ?? undefined}>
+          {r.startedAt ? `started ${relativeTime(r.startedAt)}` : "not started"}
+        </span>
+        {r.mode && <span className="text-muted">{r.mode === "reconcile" ? "full check" : r.mode}</span>}
+        {r.trigger && <span className="text-muted">· {r.trigger}</span>}
+        {typeof r.durationMs === "number" && <span className="text-muted">· {duration(r.durationMs)}</span>}
+      </div>
+      {counts && <p className="mt-0.5 text-xs text-muted">{counts}</p>}
+      {r.error && <p className="mt-1 break-words text-xs text-danger">{r.error}</p>}
+    </li>
+  );
+}
+
+function duration(ms: number) {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 
 function Fact({ label, value }: { label: string; value: string }) {

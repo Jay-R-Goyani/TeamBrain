@@ -1,6 +1,7 @@
 package com.teambrain.connectors.confluence;
 
 import com.teambrain.connectors.atlassian.AtlassianClient;
+import com.teambrain.connectors.atlassian.AtlassianSites;
 import com.teambrain.connectors.http.ConnectorEndpoints;
 import com.teambrain.connectors.http.SourceHttp;
 import com.teambrain.connectors.spi.Connector;
@@ -26,13 +27,16 @@ class ConfluenceConnectorFactory implements ConnectorFactory {
 
     private final SourceHttp http;
     private final ConnectorEndpoints endpoints;
+    private final AtlassianSites sites;
     private final SourceIdentities identities;
     private final JsonMapper json;
 
-    ConfluenceConnectorFactory(SourceHttp http, ConnectorEndpoints endpoints, SourceIdentities identities,
+    ConfluenceConnectorFactory(SourceHttp http, ConnectorEndpoints endpoints, AtlassianSites sites,
+            SourceIdentities identities,
             JsonMapper json) {
         this.http = http;
         this.endpoints = endpoints;
+        this.sites = sites;
         this.identities = identities;
         this.json = json;
     }
@@ -44,7 +48,7 @@ class ConfluenceConnectorFactory implements ConnectorFactory {
 
     @Override
     public void validate(Map<String, Object> config) {
-        AtlassianClient.validate(config);
+        AtlassianClient.validate(config, sites);
         if (config.containsKey("spaces") && !(config.get("spaces") instanceof List)) {
             throw new IllegalArgumentException("config.spaces must be a list of space keys");
         }
@@ -52,7 +56,8 @@ class ConfluenceConnectorFactory implements ConnectorFactory {
 
     @Override
     public Connector create(ConnectorDefinition definition, Credentials credentials) {
-        return new ConfluenceConnector(definition, credentials, http, endpoints.atlassianApi(), identities, json);
+        return new ConfluenceConnector(definition, credentials, http, endpoints.atlassianApi(), sites, identities,
+                json);
     }
 
     @Override

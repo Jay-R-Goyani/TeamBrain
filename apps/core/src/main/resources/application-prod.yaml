@@ -1,0 +1,72 @@
+# Staging/production profile. Every value that differs per environment comes from an environment
+# variable; see docs/operations/deployment.md. ProductionGuard refuses to start with dev defaults.
+
+spring:
+  config:
+    # no repo .env in a container
+    import: optional:file:${TEAMBRAIN_ENV_FILE:none}[.properties]
+  lifecycle:
+    # finish in-flight requests and streamed answers, then stop
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://${POSTGRES_HOST:postgres}:${POSTGRES_PORT:5432}/${POSTGRES_DB:teambrain}}
+    hikari:
+      maximum-pool-size: ${DATABASE_POOL_SIZE:20}
+  data:
+    redis:
+      host: ${REDIS_HOST:redis}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+
+server:
+  address: ${SERVER_ADDRESS:0.0.0.0}
+  shutdown: graceful
+  # TLS ends at the reverse proxy; trust its X-Forwarded-* headers for scheme and host
+  forward-headers-strategy: framework
+
+springdoc:
+  api-docs:
+    enabled: ${TEAMBRAIN_API_DOCS:false}
+  swagger-ui:
+    enabled: ${TEAMBRAIN_API_DOCS:false}
+
+management:
+  server:
+    # keep off the public network: the reverse proxy only forwards the API port
+    port: ${MANAGEMENT_PORT:8081}
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  metrics:
+    tags:
+      application: teambrain-core
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
+logging:
+  structured:
+    # one JSON object per line (Elastic Common Schema), with requestId and tenant from the MDC
+    format:
+      console: ecs
+  level:
+    root: INFO
+    com.teambrain: INFO
+    org.apache.kafka: WARN
+
+teambrain:
+  connectors:
+    endpoints:
+      oauth-redirect-uri: ${TEAMBRAIN_OAUTH_REDIRECT_URI}
+  web:
+    base-url: ${TEAMBRAIN_WEB_URL}
+  kayzen:
+    data-dir: ${KAYZEN_DATA_DIR:/data/kayzen}
+  handbook:
+    repo-path: ${HANDBOOK_REPO_PATH:/data/gitlab-handbook}

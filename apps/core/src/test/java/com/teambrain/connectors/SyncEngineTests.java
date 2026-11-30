@@ -271,9 +271,18 @@ class SyncEngineTests {
             ids.add(c.id());
         }
         try {
+            // the limit covers every sync of this instance: let other tests' background syncs finish
+            Awaitility.await().atMost(Duration.ofSeconds(30)).until(() -> connectors.runningSyncs() == 0);
             for (int tick = 0; tick < 3; tick++) {
                 connectors.startDueSyncs();
             }
+            assertThat(connectors.runningSyncs()).isBetween(1, 4);
+            // other tests' never-synced connectors may come first; ours stay running (held) once started
+            Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> {
+                connectors.startDueSyncs();
+                return ids.stream().filter(id -> "running".equals(connectors.get(id).sync().status())).count() == 4;
+            });
+            assertThat(connectors.runningSyncs()).isEqualTo(4);
             long running = ids.stream().filter(id -> "running".equals(connectors.get(id).sync().status())).count();
             assertThat(running).isBetween(1L, 4L);
         } finally {

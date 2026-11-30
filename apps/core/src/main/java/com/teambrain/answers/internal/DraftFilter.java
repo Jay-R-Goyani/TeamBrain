@@ -62,6 +62,10 @@ public final class DraftFilter {
                 || flagged.stream().anyMatch(f -> InjectionGuard.overlap(visible, f) >= 0.5)) {
             return;
         }
+        // an uncited claim is likely to be removed by validation: don't flash it up first
+        if (!MARKERS.matcher(visible).find() && !CitationValidator.mayStandUncited(visible)) {
+            return;
+        }
         out.accept(MARKERS.matcher(visible).replaceAll(""));
     }
 }

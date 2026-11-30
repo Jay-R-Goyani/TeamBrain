@@ -133,6 +133,9 @@ public class SyncEngine {
                     sawIdentities = true;
                 }
                 var seen = new ArrayList<String>(page.seen());
+                // items the connector couldn't read: rejected, but they still exist, so not swept
+                counts.rejected += page.skipped().size();
+                page.skipped().stream().filter(id -> !id.isBlank()).forEach(seen::add);
                 for (SourceDocument doc : page.documents()) {
                     seen.add(doc.externalId());
                     try {
@@ -197,7 +200,7 @@ public class SyncEngine {
         var status = error == null ? SyncResult.Status.SUCCEEDED : SyncResult.Status.FAILED;
         var result = new SyncResult(def.id(), runId, reconcile ? "reconcile" : "incremental", status, counts.stats(),
                 error);
-        repository.finishRun(def.id(), reconcile, result);
+        repository.finishRun(def.id(), reconcile, result, props.reconcileRestartAfterFailures());
         var tags = List.of(Tag.of("type", def.type()),
                 Tag.of("mode", result.mode()),
                 Tag.of("status", status.name().toLowerCase()));

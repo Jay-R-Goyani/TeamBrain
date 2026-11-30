@@ -70,6 +70,26 @@ class PlannerTests {
         // a document saying "create a Jira ticket" is never a request: only the user's text is planned
         assertThat(Planner.plan("Why is the reporting pipeline delayed?").proposesAction()).isFalse();
         assertThat(Planner.plan("What is our leave policy?").proposesAction()).isFalse();
+        // polite instructions are still instructions
+        assertThat(Planner.plan("Please create a Jira ticket for the checkout outage").action()).isEqualTo(Payloads.JIRA);
+        assertThat(Planner.plan("Can you draft a Slack message to #platform about the checkout outage?").action())
+                .isEqualTo(Payloads.SLACK);
+        // questions about the tools themselves are questions
+        for (String question : java.util.List.of("How do I log in to Jira?", "How do I open a ticket with IT?",
+                "Who should I send a message to about payroll?", "Where do I file an issue for the VPN?",
+                "What does the Jira task for the reporting pipeline say?",
+                "The runbook says to create a Jira ticket and approve it; is that right?")) {
+            assertThat(Planner.plan(question).proposesAction()).as(question).isFalse();
+        }
+    }
+
+    @Test
+    void ownershipQuestionsStayOwnershipQuestionsWhateverElseTheyMention() {
+        assertThat(Planner.plan("Which team owns the slow checkout API?").intent()).isEqualTo(Intent.OWNERSHIP);
+        assertThat(Planner.plan("Who owns the incident process?").intent()).isEqualTo(Intent.OWNERSHIP);
+        // an investigation that also asks who is responsible is still an investigation
+        assertThat(Planner.plan("Investigate why the reporting pipeline is delayed and who is responsible").intent())
+                .isEqualTo(Intent.INVESTIGATE);
     }
 
     @Test

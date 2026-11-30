@@ -204,3 +204,37 @@ web-test: ## Web unit tests (vitest)
 
 e2e: require-env ## Browser end-to-end tests against the running stack (make up, make app-run, make web-dev)
 	$(WEB) TB_E2E_PASSWORD="$$(grep -E '^TEAMBRAIN_DEMO_PASSWORD=' ../../.env | cut -d= -f2-)" npx playwright test
+
+# Staging / single-host deployment (infra/deploy; docs/operations/deployment.md)
+
+DEPLOY := docker compose -f infra/deploy/docker-compose.yml --env-file infra/deploy/.env
+
+.PHONY: deploy-build deploy-up deploy-down deploy-smoke deploy-seed deploy-backup deploy-restore load-test evaluation-kayzen
+
+deploy-build: ## Build the core and web images (EXTRA_CA_CERT=pem behind a TLS-inspecting proxy)
+	$(DEPLOY) build
+
+deploy-up: ## Start the deployment stack and wait until healthy
+	$(DEPLOY) up -d --wait --wait-timeout 400
+
+deploy-down: ## Stop the deployment stack (volumes kept)
+	$(DEPLOY) down
+
+deploy-smoke: ## Check a running deployment end to end
+	./infra/deploy/scripts/smoke.sh
+
+deploy-seed: kayzen-generate ## Load (or reset) the Kayzen demo company in the deployment
+	./infra/deploy/scripts/seed-demo.sh
+
+deploy-backup: ## Back up both databases and the document store (BACKUP_DIR=...)
+	./infra/deploy/scripts/backup.sh
+
+deploy-restore: ## Restore a backup: make deploy-restore BACKUP=backups/<timestamp> (destructive)
+	./infra/deploy/scripts/restore.sh "$(BACKUP)" --yes
+
+load-test: require-env ## Latency/throughput of the running local app (ANSWERS=true adds LLM scenarios)
+	python3 evals/load/load_test.py --password "$$(grep -E '^TEAMBRAIN_DEMO_PASSWORD=' .env | cut -d= -f2-)" \
+		$(if $(filter true,$(ANSWERS)),--answers)
+
+evaluation-kayzen: kayzen-generate ## Product evaluation on the Kayzen company only (TB_EVAL_LLM=ollama for the local model)
+	$(GRADLE) evaluation --tests '*KayzenEvaluationTests'

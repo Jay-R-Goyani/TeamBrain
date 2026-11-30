@@ -1,9 +1,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { PanelLeftOpen, SquarePen } from "lucide-react";
 import { useState } from "react";
-import { Link, Outlet } from "react-router";
+import { Link, Outlet, useLocation } from "react-router";
 import { useMe } from "@/api/hooks";
 import { useAuth } from "@/auth/context";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { DemoBadge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Sidebar } from "./Sidebar";
@@ -24,6 +25,7 @@ export function ChatLayout() {
   const me = useMe(!!user);
   const [open, setOpen] = useState(savedOpen);
   const [drawer, setDrawer] = useState(false);
+  const { pathname } = useLocation();
 
   const toggle = (next: boolean) => {
     setOpen(next);
@@ -74,7 +76,9 @@ export function ChatLayout() {
           </span>
         </header>
         <main id="main" className="flex min-h-0 flex-1 flex-col">
-          <Outlet />
+          <ErrorBoundary resetKey={pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
     </div>

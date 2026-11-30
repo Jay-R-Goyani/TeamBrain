@@ -123,9 +123,37 @@ class ActionTests {
         assertThat(actions.find(w.a.user("shaurya"), false, proposed.id())).isEmpty();
         assertThat(actions.find(w.b.user("bea"), true, proposed.id())).isEmpty();
         assertThat(actions.find(w.a.user("aadi"), false, proposed.id()).orElseThrow().status()).isEqualTo("awaiting_approval");
-        // the workspace admin of the same tenant may
-        var decided = actions.reject(w.a.user("isha"), true, proposed.id(), "not now");
+        // the workspace admin of the same tenant may decide, but this one can't read the source the
+        // draft came from: the payload stays hidden from them and they can't approve what they can't see
+        var isha = w.a.user("isha");
+        var seen = actions.find(isha, true, proposed.id()).orElseThrow();
+        assertThat(seen.payload()).isEmpty();
+        assertThat(seen.title()).isEqualTo("Proposed action (hidden)");
+        assertThat(seen.evidence()).isEmpty();
+        assertThat(seen.payloadHash()).isNull();
+        assertThat(seen.canDecide()).isFalse();
+        assertThat(seen.toString()).doesNotContain("Fix the nightly run").doesNotContain("Reporting Pipeline delay");
+        assertThatThrownBy(() -> actions.approve(isha, true, proposed.id(), proposed.payloadHash()))
+                .isInstanceOf(ActionService.NotAllowed.class);
+        assertThat(actions.find(w.a.user("aadi"), false, proposed.id()).orElseThrow().status()).isEqualTo("awaiting_approval");
+        // rejecting reveals nothing, so they may still clear it
+        var decided = actions.reject(isha, true, proposed.id(), "not now");
         assertThat(decided.status()).isEqualTo("rejected");
+    }
+
+    @Test
+    void aProposalDraftedFromADocumentTheRequesterLostAccessToIsHidden() {
+        var aadi = w.a.user("aadi");
+        var proposed = propose("aadi");
+        assertThat(actions.find(aadi, false, proposed.id()).orElseThrow().payload()).containsKey("summary");
+        // the source makes the status update HR-only (a newer version with a narrower ACL)
+        w.a.write("rep-status", "Reporting Pipeline delay — status update", "project_note", "ishwar", Map.of(),
+                "Moved to the HR space.", "hr");
+        var hidden = actions.find(aadi, false, proposed.id()).orElseThrow();
+        assertThat(hidden.payload()).isEmpty();
+        assertThat(hidden.evidence()).isEmpty();
+        assertThatThrownBy(() -> actions.approve(aadi, false, proposed.id(), proposed.payloadHash()))
+                .isInstanceOf(ActionService.NotAllowed.class);
     }
 
     @Test

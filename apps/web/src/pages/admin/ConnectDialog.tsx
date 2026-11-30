@@ -1,8 +1,9 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { ExternalLink, ShieldCheck, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { useConnect, type Field, type Integration } from "@/api/workspace";
 import { Button } from "@/components/ui/button";
+import { selectDefaults } from "./connectors";
 import { IntegrationIcon } from "./parts";
 
 const MODE_LABELS: Record<string, string> = {
@@ -15,7 +16,8 @@ const MODE_LABELS: Record<string, string> = {
 export function ConnectDialog({ integration, onClose }: { integration: Integration; onClose: () => void }) {
   const connect = useConnect();
   const [mode, setMode] = useState(integration.authModes[0] ?? "");
-  const [values, setValues] = useState<Record<string, string>>({});
+  // a select shows its first option, so that's what gets sent unless someone picks another
+  const [values, setValues] = useState<Record<string, string>>(() => selectDefaults(integration.fields));
   const fields = integration.fields.filter((f) => !f.mode || f.mode === mode);
   const oauth = mode === "oauth";
   const sample = integration.type === "kayzen";
@@ -111,14 +113,15 @@ export function ConnectDialog({ integration, onClose }: { integration: Integrati
 }
 
 function FieldInput({ field: f, value, onChange }: { field: Field; value: string; onChange: (v: string) => void }) {
-  const id = `field-${f.key}`;
+  // unique per dialog: two sources can both have a field called "baseUrl"
+  const id = `${useId()}-${f.key}`;
   return (
     <div>
       <label htmlFor={id} className="mb-1.5 block text-sm font-medium">
         {f.label} {!f.required && <span className="font-normal text-muted">(optional)</span>}
       </label>
       {f.type === "select" ? (
-        <select id={id} value={value || f.options?.[0] || ""} onChange={(e) => onChange(e.target.value)} className="h-10 w-full rounded-xl border border-border bg-surface px-3 text-sm">
+        <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="h-10 w-full rounded-xl border border-border bg-surface px-3 text-sm">
           {f.options?.map((o) => (
             <option key={o}>{o}</option>
           ))}

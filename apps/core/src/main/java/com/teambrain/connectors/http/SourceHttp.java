@@ -79,25 +79,35 @@ public final class SourceHttp {
     }
 
     private static final Duration MAX_RETRY_AFTER = Duration.ofMinutes(10);
+    private static final int MAX_REDIRECTS = 5;
+    public static final long DEFAULT_MAX_JSON_BYTES = 32L * 1024 * 1024;
 
     private final HttpClient client;
     private final JsonMapper json;
+    private final long maxJsonBytes;
 
     public SourceHttp(JsonMapper json) {
+        this(json, DEFAULT_MAX_JSON_BYTES);
+    }
+
+    /** {@code maxJsonBytes}: API responses larger than this fail (TooLarge) instead of filling the heap. */
+    public SourceHttp(JsonMapper json, long maxJsonBytes) {
         this.json = json;
+        this.maxJsonBytes = maxJsonBytes > 0 ? maxJsonBytes : DEFAULT_MAX_JSON_BYTES;
+        // redirects are followed by hand, only within the same origin (see attempt)
         this.client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
-                .followRedirects(HttpClient.Redirect.NORMAL)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
     }
 
     public JsonNode getJson(String url, Auth auth) throws ConnectorException {
-        return json.readTree(send("GET", url, null, null, auth, Long.MAX_VALUE).body());
+        return json.readTree(send("GET", url, null, null, auth, maxJsonBytes).body());
     }
 
     public JsonNode postJson(String url, Object body, Auth auth) throws ConnectorException {
         return json.readTree(send("POST", url, json.writeValueAsString(body), "application/json", auth,
-                Long.MAX_VALUE).body());
+                maxJsonBytes).body());
     }
 
     public JsonNode postForm(String url, Map<String, String> form, Auth auth) throws ConnectorException {
@@ -105,7 +115,7 @@ public final class SourceHttp {
                 .map(e -> enc(e.getKey()) + "=" + enc(e.getValue()))
                 .collect(Collectors.joining("&"));
         return json.readTree(send("POST", url, encoded, "application/x-www-form-urlencoded", auth,
-                Long.MAX_VALUE).body());
+                maxJsonBytes).body());
     }
 
     /** Raw bytes, refusing (TooLarge) anything over {@code maxBytes}. */
@@ -134,24 +144,29 @@ public final class SourceHttp {
 
     private Raw attempt(String method, String url, String body, String contentType, Auth auth, long maxBytes)
             throws ConnectorException {
-        var builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(60))
-                .header("Accept", "application/json");
-        if (auth != null) {
-            builder.header("Authorization", auth.header());
-        }
-        if (body != null) {
-            builder.header("Content-Type", contentType).method(method, HttpRequest.BodyPublishers.ofString(body));
-        } else {
-            builder.method(method, HttpRequest.BodyPublishers.noBody());
-        }
+        URI uri = URI.create(url);
         HttpResponse<InputStream> response;
-        try {
-            response = client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
-        } catch (IOException e) {
-            throw ConnectorException.transientFailure(describe(method, url) + " failed: " + e.getClass().getSimpleName(), e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw ConnectorException.transientFailure("interrupted", e);
+        for (int hop = 0; ; hop++) {
+            response = exchange(method, uri, body, contentType, auth, url);
+            int status = response.statusCode();
+            if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
+                break;
+            }
+            closeQuietly(response);
+            // never follow a source to another host: credentials would go with it, and a redirect
+            // to an internal address would make this server fetch it (SSRF)
+            URI next = response.headers().firstValue("Location").map(uri::resolve).orElse(null);
+            if (next == null || !sameOrigin(uri, next)) {
+                throw ConnectorException.permanent(describe(method, url) + " redirected to another host; not followed");
+            }
+            if (hop + 1 >= MAX_REDIRECTS) {
+                throw ConnectorException.permanent(describe(method, url) + " redirected too many times");
+            }
+            if (status == 303 || ((status == 301 || status == 302) && !"GET".equals(method))) {
+                method = "GET";
+                body = null;
+            }
+            uri = next;
         }
         int status = response.statusCode();
         byte[] bytes = read(response, maxBytes, method, url);
@@ -178,6 +193,47 @@ public final class SourceHttp {
             throw new NotFound(what);
         }
         throw ConnectorException.permanent(what);
+    }
+
+    private HttpResponse<InputStream> exchange(String method, URI uri, String body, String contentType, Auth auth,
+            String url) throws ConnectorException {
+        var builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(60))
+                .header("Accept", "application/json");
+        if (auth != null) {
+            builder.header("Authorization", auth.header());
+        }
+        if (body != null) {
+            builder.header("Content-Type", contentType).method(method, HttpRequest.BodyPublishers.ofString(body));
+        } else {
+            builder.method(method, HttpRequest.BodyPublishers.noBody());
+        }
+        try {
+            return client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+        } catch (IOException e) {
+            throw ConnectorException.transientFailure(describe(method, url) + " failed: " + e.getClass().getSimpleName(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw ConnectorException.transientFailure("interrupted", e);
+        }
+    }
+
+    /** Same scheme, host and port. */
+    public static boolean sameOrigin(URI a, URI b) {
+        return a.getScheme() != null && a.getScheme().equalsIgnoreCase(b.getScheme())
+                && a.getHost() != null && a.getHost().equalsIgnoreCase(b.getHost())
+                && port(a) == port(b);
+    }
+
+    private static int port(URI u) {
+        return u.getPort() != -1 ? u.getPort() : "https".equalsIgnoreCase(u.getScheme()) ? 443 : 80;
+    }
+
+    private static void closeQuietly(HttpResponse<InputStream> response) {
+        try {
+            response.body().close();
+        } catch (IOException ignored) {
+            // nothing to do
+        }
     }
 
     private static byte[] read(HttpResponse<InputStream> response, long maxBytes, String method, String url)

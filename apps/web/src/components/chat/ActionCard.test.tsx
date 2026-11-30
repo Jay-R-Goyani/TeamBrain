@@ -31,12 +31,17 @@ const action: Action = {
 
 function mount(a: Action) {
   const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-  return render(
+  const ui = (x: Action) => (
     <QueryClientProvider client={qc}>
-      <ActionCard action={a} onOpenSource={vi.fn()} />
-    </QueryClientProvider>,
+      <ActionCard action={x} onOpenSource={vi.fn()} />
+    </QueryClientProvider>
   );
+  const view = render(ui(a));
+  return { ...view, qc, update: (x: Action) => view.rerender(ui(x)) };
 }
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -85,5 +90,61 @@ describe("ActionCard", () => {
     expect(String(url)).toBe("/api/v1/agent/actions/a1/payload");
     expect((init as RequestInit).method).toBe("PUT");
     expect(screen.getByText("Awaiting your approval")).toBeInTheDocument();
+  });
+
+  it("lets the requester withdraw a proposal that awaits approval", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(json({ ...action, status: "cancelled", canDecide: false, updatedAt: "2026-11-30T00:05:00Z" }));
+    mount(action);
+    fireEvent.click(screen.getByRole("button", { name: /Withdraw/ }));
+    await waitFor(() => expect(screen.getByText("Cancelled")).toBeInTheDocument());
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("/api/v1/agent/actions/a1/cancel");
+    expect((init as RequestInit).method).toBe("POST");
+    expect(screen.queryByRole("button", { name: /Withdraw/ })).toBeNull();
+  });
+
+  it("shows a newer server copy over its own older result", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(json({ ...action, status: "approved", canDecide: false, updatedAt: "2026-11-30T00:05:00Z" }));
+    const { update } = mount(action);
+    fireEvent.click(screen.getByRole("button", { name: /Approve/ }));
+    await waitFor(() => expect(screen.getByText("Approved")).toBeInTheDocument());
+    // the list refetched after execution finished
+    update({ ...action, status: "completed", canDecide: false, result: { issueKey: "SIM-2" }, updatedAt: "2026-11-30T00:06:00Z" });
+    expect(screen.getByText("Completed")).toBeInTheDocument();
+    // a stale copy (older than the approval) doesn't undo it
+    update({ ...action, updatedAt: "2026-11-30T00:00:00Z" });
+    expect(screen.getByText("Approved")).toBeInTheDocument();
+  });
+
+  it("offers a reload for a stale decision, and a later success clears the error", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(json({ detail: "the action is no longer awaiting approval" }, 409))
+      .mockResolvedValue(json({ ...action, status: "rejected", canDecide: false, updatedAt: "2026-11-30T00:05:00Z" }));
+    const { qc } = mount(action);
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    fireEvent.click(screen.getByRole("button", { name: /Approve/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/already decided/);
+    fireEvent.click(screen.getByRole("button", { name: /Reload/ }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["u1", "actions"] }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Reject/ }));
+    await waitFor(() => expect(screen.getByText("Rejected")).toBeInTheDocument());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives every field its own id, even with two cards open", () => {
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <ActionCard action={action} />
+        <ActionCard action={{ ...action, id: "a2" }} />
+      </QueryClientProvider>,
+    );
+    screen.getAllByRole("button", { name: /Edit/ }).forEach((b) => fireEvent.click(b));
+    const summaries = screen.getAllByLabelText("Summary");
+    expect(summaries).toHaveLength(2);
+    expect(summaries[0].id).not.toBe(summaries[1].id);
   });
 });

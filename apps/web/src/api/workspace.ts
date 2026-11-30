@@ -87,12 +87,50 @@ export const useOverview = () => useQuery({ queryKey: [...KEY, "overview"], quer
 export const useIntegrations = () =>
   useQuery({ queryKey: [...KEY, "integrations"], queryFn: () => api("/api/v1/workspace/integrations", Integration.array()), staleTime: 5 * 60_000 });
 
+// After "Sync now" the run can take a moment to show as syncing; until it does (or for a minute at
+// most) the list keeps checking. Keyed by connector id, shared by every view of the list.
+const WATCH_MS = 60_000;
+const watching = new Map<string, number>();
+
+export function watchSync(id: string, now = Date.now()) {
+  watching.set(id, now + WATCH_MS);
+}
+
+/** How often to refresh the connector list: while anything syncs, or a requested sync hasn't shown up yet. */
+export function connectorsRefetchInterval(data: Connector[] | undefined, now = Date.now()): number | false {
+  for (const c of data ?? []) if (c.status === "syncing") watching.delete(c.id);
+  for (const [id, until] of watching) if (until <= now) watching.delete(id);
+  return data?.some((c) => c.status === "syncing") || watching.size > 0 ? 3000 : false;
+}
+
 // while anything is syncing, keep the list fresh so progress shows without reloading
 export const useConnectors = () =>
   useQuery({
     queryKey: [...KEY, "connectors"],
     queryFn: () => api("/api/v1/workspace/connectors", Connector.array()),
-    refetchInterval: (q) => (q.state.data?.some((c) => c.status === "syncing") ? 3000 : false),
+    refetchInterval: (q) => connectorsRefetchInterval(q.state.data),
+  });
+
+export const SyncRun = z.object({
+  id: z.string(),
+  mode: z.string().nullish(),
+  trigger: z.string().nullish(),
+  status: z.string(),
+  startedAt: z.string().nullish(),
+  finishedAt: z.string().nullish(),
+  durationMs: z.number().nullish(),
+  stats: z.record(z.string(), z.unknown()).nullish(),
+  error: z.string().nullish(),
+});
+export type SyncRun = z.infer<typeof SyncRun>;
+
+// recent syncs of one source; refreshed with the list while it syncs
+export const useConnectorRuns = (id: string, enabled: boolean, syncing: boolean) =>
+  useQuery({
+    queryKey: [...KEY, "runs", id],
+    queryFn: () => api(`/api/v1/workspace/connectors/${encodeURIComponent(id)}/runs?limit=10`, SyncRun.array()),
+    enabled,
+    refetchInterval: syncing ? 5000 : false,
   });
 
 export const useUsers = (q: string) =>
@@ -114,9 +152,11 @@ export const useConnect = () =>
   );
 
 export const useSyncNow = () =>
-  useWorkspaceMutation((id: string) =>
-    api(`/api/v1/workspace/connectors/${encodeURIComponent(id)}/sync`, Ack.partial().optional(), { method: "POST" }),
-  );
+  useWorkspaceMutation(async (id: string) => {
+    const ack = await api(`/api/v1/workspace/connectors/${encodeURIComponent(id)}/sync`, Ack.partial().optional(), { method: "POST" });
+    watchSync(id);
+    return ack;
+  });
 
 export const useAuthorize = () =>
   useWorkspaceMutation((id: string) =>
@@ -193,3 +233,26 @@ export const useAudit = (category: string) =>
     queryKey: [...KEY, "audit", category],
     queryFn: () => api(`/api/v1/workspace/audit?category=${encodeURIComponent(category)}&limit=200`, AuditEntry.array()),
   });
+
+// model calls and tokens over the last days; counts only, never questions or answers
+export const Usage = z.object({
+  since: z.string(),
+  calls: z.number(),
+  promptTokens: z.number(),
+  completionTokens: z.number(),
+  activeUsers: z.number(),
+  byModel: z
+    .object({
+      model: z.string(),
+      calls: z.number(),
+      promptTokens: z.number(),
+      completionTokens: z.number(),
+      estimatedCalls: z.number(),
+      averageLatencyMs: z.number(),
+    })
+    .array(),
+});
+export type Usage = z.infer<typeof Usage>;
+
+export const useUsage = (days = 30) =>
+  useQuery({ queryKey: [...KEY, "usage", days], queryFn: () => api(`/api/v1/workspace/usage?days=${days}`, Usage) });

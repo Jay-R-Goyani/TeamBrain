@@ -143,4 +143,24 @@ class AgentApiTests {
         assertThat(mvc.get().uri("/api/v1/workspace/audit?category=agent").with(other).exchange()).hasStatusOk().bodyJson()
                 .extractingPath("$").asArray().isEmpty();
     }
+
+    @Test
+    void workspaceAdminsSeeTheirAiUsageAndOnlyTheirs() {
+        mvc.post().uri("/api/v1/agent/tasks").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"request\":\"Why is the reporting pipeline delayed?\"}").with(as(w.a, "aadi")).exchange();
+        var admin = AdminTokens.workspaceAdmin(w.a.slug, w.a.ref("isha").userId().toString());
+        var usage = mvc.get().uri("/api/v1/workspace/usage?days=7").with(admin).exchange();
+        assertThat(usage).hasStatusOk().bodyJson().extractingPath("$.calls").asNumber()
+                .satisfies(n -> assertThat(n.intValue()).isPositive());
+        assertThat(usage).bodyJson().extractingPath("$.promptTokens").asNumber().satisfies(n -> assertThat(n.longValue()).isPositive());
+        // the extractive test model reports no counts: they are estimated, and say so
+        assertThat(usage).bodyJson().extractingPath("$.byModel[0].estimatedCalls").asNumber()
+                .satisfies(n -> assertThat(n.intValue()).isPositive());
+        // no question or answer text in the usage data
+        assertThat(usage).body().asString().doesNotContain("reporting pipeline");
+        assertThat(mvc.get().uri("/api/v1/workspace/usage").with(as(w.a, "aadi")).exchange()).hasStatus(HttpStatus.FORBIDDEN);
+        var other = AdminTokens.workspaceAdmin(w.b.slug, w.b.ref("bea").userId().toString());
+        assertThat(mvc.get().uri("/api/v1/workspace/usage").with(other).exchange()).hasStatusOk().bodyJson()
+                .extractingPath("$.calls").asNumber().satisfies(n -> assertThat(n.intValue()).isZero());
+    }
 }

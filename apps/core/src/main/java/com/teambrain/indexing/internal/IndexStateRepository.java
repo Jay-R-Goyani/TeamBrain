@@ -58,13 +58,29 @@ public class IndexStateRepository {
         return missing + requeued;
     }
 
-    /** Live documents that were never queued (stored before indexing existed, or a lost event). */
+    /**
+     * Live documents the index lost track of: never queued (stored before indexing existed, or a
+     * lost event), indexed or failed at an older version than the document has now (a lost
+     * UPDATED, or a version bump without new content), or marked deleted although the document is
+     * live again (a revived tombstone whose DELETED listener ran late). Indexing a document records
+     * the version it read, so a document caught here once isn't caught again until it changes.
+     * Jobs pending or in progress are left alone.
+     */
     public int enqueueMissing() {
-        return jdbc.sql("""
+        int missing = jdbc.sql("""
                 INSERT INTO document_index (document_id, tenant_id, status, target_version)
                 SELECT d.id, d.tenant_id, 'pending', d.source_version FROM document d
                 WHERE d.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM document_index i WHERE i.document_id = d.id)
                 ON CONFLICT (document_id) DO NOTHING""").update();
+        int behind = jdbc.sql("""
+                UPDATE document_index i SET status = 'pending', attempts = 0, next_attempt_at = now(), last_error = NULL,
+                    target_version = d.source_version, queued_at = now(), updated_at = now()
+                FROM document d
+                WHERE d.id = i.document_id AND d.tenant_id = i.tenant_id AND d.deleted_at IS NULL AND (
+                    i.status = 'deleted'
+                    OR (i.status = 'indexed' AND i.indexed_version IS DISTINCT FROM d.source_version)
+                    OR (i.status = 'failed' AND i.target_version < d.source_version))""").update();
+        return missing + behind;
     }
 
     public void markDeleted(UUID tenantId, UUID documentId) {

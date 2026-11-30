@@ -36,11 +36,17 @@ public class AgentRepository {
             Map<String, Object> summary, Integer durationMs, String error) {
     }
 
-    public UUID create(UUID tenantId, UUID userId, UUID conversationId, String request, String intent) {
-        return jdbc.sql("""
-                INSERT INTO agent_task (tenant_id, user_id, conversation_id, request, intent, status)
-                VALUES (?, ?, ?, ?, ?, 'running') RETURNING id""")
-                .params(tenantId, userId, conversationId, request, intent).query(UUID.class).single();
+    public void create(UUID tenantId, UUID id, UUID userId, UUID conversationId, String request, String intent) {
+        jdbc.sql("""
+                INSERT INTO agent_task (id, tenant_id, user_id, conversation_id, request, intent, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'running')""")
+                .params(id, tenantId, userId, conversationId, request, intent).update();
+    }
+
+    /** Runs older than the retention: their steps and proposals go with them (cascade). */
+    public int purgeOlderThan(java.time.Instant cutoff) {
+        return jdbc.sql("DELETE FROM agent_task WHERE started_at < ? AND status <> 'running'")
+                .param(java.sql.Timestamp.from(cutoff)).update();
     }
 
     public void step(UUID tenantId, UUID taskId, Step step) {

@@ -17,10 +17,10 @@ export function SourceChips({ citations, onOpen }: { citations: Citation[]; onOp
         {[...byDocument.values()].map((group) => {
           const c = group[0];
           return (
-            <li key={c.documentId}>
+            <li key={c.documentId} className="min-w-0 max-w-full">
               <button
                 onClick={() => onOpen(c)}
-                className="flex max-w-[22rem] items-center gap-2 rounded-full border border-border bg-surface py-1.5 pl-2 pr-3 text-left text-sm transition-colors hover:border-muted/40 hover:bg-surface-2"
+                className="flex max-w-full items-center sm:max-w-[22rem] gap-2 rounded-full border border-border bg-surface py-1.5 pl-2 pr-3 text-left text-sm transition-colors hover:border-muted/40 hover:bg-surface-2"
                 title={c.section ? `${c.title} › ${c.section}` : (c.title ?? undefined)}
               >
                 <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-surface-3 px-1.5 text-[11px] font-semibold text-muted">

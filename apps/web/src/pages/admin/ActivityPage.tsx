@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { useAgentsStatus, useAudit, type AuditEntry } from "@/api/workspace";
 import { ErrorState } from "@/components/States";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -42,13 +42,36 @@ export function ActivityPage() {
   const audit = useAudit(category);
   const agents = useAgentsStatus();
   const a = agents.data;
+  const ids = useId();
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const tabId = (key: string) => `${ids}-tab-${key}`;
+  const panelId = `${ids}-panel`;
+
+  // arrow keys move between categories (and select them), as in any tab strip
+  const onTabKey = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const last = CATEGORIES.length - 1;
+    const next =
+      e.key === "ArrowRight" ? (index === last ? 0 : index + 1)
+      : e.key === "ArrowLeft" ? (index === 0 ? last : index - 1)
+      : e.key === "Home" ? 0
+      : e.key === "End" ? last
+      : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    setCategory(CATEGORIES[next].key);
+    tabs.current[next]?.focus();
+  };
 
   return (
     <>
       <PageTitle title="Activity" description="Agent runs, proposed actions and their approvals, and security events in this workspace." />
 
       <section className="mb-8 grid gap-4 sm:grid-cols-3" aria-label="Agents">
-        {!a ? (
+        {agents.error ? (
+          <div className="sm:col-span-3">
+            <ErrorState error={agents.error} onRetry={() => agents.refetch()} />
+          </div>
+        ) : !a ? (
           [0, 1, 2].map((i) => <Skeleton key={i} className="h-24 rounded-2xl" />)
         ) : (
           <>
@@ -60,12 +83,19 @@ export function ActivityPage() {
       </section>
 
       <div className="mb-3 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Category">
-        {CATEGORIES.map((c) => (
+        {CATEGORIES.map((c, i) => (
           <button
             key={c.key}
+            ref={(el) => {
+              tabs.current[i] = el;
+            }}
+            id={tabId(c.key)}
             role="tab"
             aria-selected={category === c.key}
+            aria-controls={panelId}
+            tabIndex={category === c.key ? 0 : -1}
             onClick={() => setCategory(c.key)}
+            onKeyDown={(e) => onTabKey(e, i)}
             className={cn("rounded-full border px-3 py-1 text-sm", category === c.key ? "border-ink bg-ink text-ink-contrast" : "border-border text-muted hover:bg-surface-2")}
           >
             {c.label}
@@ -73,6 +103,7 @@ export function ActivityPage() {
         ))}
       </div>
 
+      <div role="tabpanel" id={panelId} aria-labelledby={tabId(category)}>
       {audit.isPending && <Skeleton className="h-64 rounded-2xl" />}
       {audit.error && <ErrorState error={audit.error} onRetry={() => audit.refetch()} />}
       {audit.data && audit.data.length === 0 && (
@@ -97,6 +128,7 @@ export function ActivityPage() {
           </table>
         </div>
       )}
+      </div>
       <p className="mt-3 text-xs text-muted">The trail records ids, statuses and counts, never document or ticket text.</p>
     </>
   );

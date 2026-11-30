@@ -43,6 +43,25 @@ class SecretCipherTests {
         assertThatThrownBy(() -> cipher("k2", KEY).decrypt("x", enc)).hasMessageContaining("k1");
     }
 
+    static final String NEW_KEY = "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=";
+
+    @Test
+    void afterARotationOldValuesStillDecryptAndAreMarkedForReEncryption() throws Exception {
+        var old = cipher("k1", KEY).encrypt("conn:token", "hunter2");
+        Constructor<SecretCipher> c = SecretCipher.class.getDeclaredConstructor(SecretsProperties.class);
+        c.setAccessible(true);
+        var rotated = c.newInstance(new SecretsProperties("k2", NEW_KEY, "k1=" + KEY));
+        assertThat(rotated.stale(old)).isTrue();
+        assertThat(rotated.decrypt("conn:token", old)).isEqualTo("hunter2");
+        var fresh = rotated.encrypt("conn:token", "hunter2");
+        assertThat(fresh.keyId()).isEqualTo("k2");
+        assertThat(rotated.stale(fresh)).isFalse();
+        // the active id can't also be a previous one
+        assertThatThrownBy(() -> c.newInstance(new SecretsProperties("k1", KEY, "k1=" + KEY)))
+                .rootCause().hasMessageContaining("active key id");
+        assertThat(new SecretsProperties("k2", NEW_KEY, "k1=" + KEY).toString()).doesNotContain(KEY);
+    }
+
     @Test
     void missingOrBadKey() throws Exception {
         assertThat(cipher("k", "").configured()).isFalse();

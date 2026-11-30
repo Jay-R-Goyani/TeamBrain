@@ -192,8 +192,19 @@ class ConnectorAdminApiTests {
     @Test
     void webhookEndpointNeedsNoLoginButRefusesUnsupportedTypes() {
         UUID id = createFake("{\"tenant\": \"%s\", \"type\": \"fake\", \"name\": \"w\"}".formatted(tenant.slug()));
+        // same answer as for a connector that doesn't exist or a bad signature: nothing to learn
         assertThat(mvc.post().uri("/api/v1/webhooks/{id}", id).contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .hasStatus(HttpStatus.NOT_FOUND);
+                .hasStatus(HttpStatus.UNAUTHORIZED).bodyText().isEqualTo("invalid webhook");
+        assertThat(mvc.post().uri("/api/v1/webhooks/{id}", UUID.randomUUID()).contentType(MediaType.APPLICATION_JSON)
+                .content("{}")).hasStatus(HttpStatus.UNAUTHORIZED).bodyText().isEqualTo("invalid webhook");
+    }
+
+    @Test
+    void webhookBodiesOverOneMegabyteAreRefusedUnread() {
+        UUID id = createFake("{\"tenant\": \"%s\", \"type\": \"fake\", \"name\": \"big\"}".formatted(tenant.slug()));
+        byte[] big = new byte[1024 * 1024 + 1];
+        assertThat(mvc.post().uri("/api/v1/webhooks/{id}", id).contentType(MediaType.APPLICATION_JSON).content(big))
+                .hasStatus(HttpStatus.CONTENT_TOO_LARGE);
     }
 
     @Test

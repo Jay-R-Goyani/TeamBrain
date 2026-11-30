@@ -85,7 +85,26 @@ status = succeeded | failed (+ sanitised error, consecutive_failures)
 - **Errors** are stored as `ExceptionType: message`, with any decrypted secret values replaced
   by `****`, capped at 500 characters.
 - **Cancellation**: the engine stops between pages when its thread is interrupted (e.g. on
-  shutdown) and records the run as failed; the cursor stays at the last completed page.
+  shutdown, which waits up to 10 s) and records the run as failed; the cursor stays at the last
+  completed page. Runs still marked `running` after a crash are marked failed (`interrupted
+  (instance stopped)`) on the next start, for connectors whose advisory lock nobody holds.
+- **Reconcile backoff**: after n failed reconciles in a row the next waits min(reconcile interval,
+  sync interval × 2^n), and incremental syncs run meanwhile; after
+  `reconcile-restart-after-failures` (3) the pass starts over instead of resuming.
+- **Rejected credentials**: `reauthorization_required` stops scheduled, webhook and late-check
+  calls for every connector (not only OAuth ones); new secrets, a config change or a successful
+  manual sync clear it.
+- **Limits**: `scheduler.max-concurrent-syncs` counts every sync the instance runs; a manual sync
+  beyond it gets 409 ("try again"), a webhook's hint waits for the next tick. Suspended workspaces
+  aren't synced.
+- **Malformed items**: an item a connector can't map (bad date, missing field, broken JSON line) is
+  skipped and counted as `rejected`; a reconcile treats it as seen, so its stored copy isn't swept.
+- **Housekeeping** (daily, `teambrain.connectors.purge`): expired `oauth_state`, webhook events
+  processed over 30 days ago, runs older than 90 days beyond each connector's latest 20.
+- **Outbound safety**: Atlassian `siteUrl` must be `https://<name>.atlassian.net`
+  (`allowed-site-suffixes`); redirects are followed only within the same host; JSON responses are
+  capped (`max-response-bytes`, 32 MB); webhook bodies over 1 MB get 413; every webhook rejection
+  (unknown connector, wrong type, bad signature) is the same 401.
 
 Counters per run: `pages`, `created`, `updated`, `permissionsUpdated`, `deleted`, `unchanged`,
 `stale`, `rejected`, `quarantined`, `identities`, `retries`, `rateLimited`.
@@ -106,6 +125,13 @@ Counters per run: `pages`, `created`, `updated`, `permissionsUpdated`, `deleted`
 
 `Documents.delete` sets `deleted_at` + version (`DELETED` event). Deleting an unknown document
 leaves a tombstone row (no event) so an older create can't bring it back.
+
+A deletion *without* a version (`UNKNOWN_VERSION`: reconcile sweeps, connector removal, the late
+permission check, Drive "removed", webhook hints for items that are gone) keeps the stored version
+and sets `document.deleted_unversioned`. Writing that version (or a newer one) again revives the
+document (`UPDATED` event, so indexing and the graph pick it up again): removing a connector and
+adding it back, or a sweep that deleted something by mistake, loses nothing. A deletion that
+carries a version still rejects every version up to it. (V16 converted older tombstones this way.)
 
 Old object versions are not deleted (a new version gets a new key).
 

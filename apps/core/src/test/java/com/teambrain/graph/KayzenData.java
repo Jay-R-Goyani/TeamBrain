@@ -17,20 +17,21 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** The generated Kayzen dataset loaded into a fresh tenant through the production import and connector. */
-final class KayzenData {
+public final class KayzenData {
 
-    final UUID tenant;
-    final Map<String, UUID> userIds = new HashMap<>();
-    final Map<String, String> names = new HashMap<>();
+    public final UUID tenant;
+    public final String slug;
+    public final Map<String, UUID> userIds = new HashMap<>();
+    public final Map<String, String> names = new HashMap<>();
 
-    static Path dir() {
+    public static Path dir() {
         String env = System.getenv("KAYZEN_DATA_DIR");
         return Path.of(env != null ? env : "../../kayzen/generated/kayzen-technology").toAbsolutePath().normalize();
     }
 
-    KayzenData(Path dir, String prefix, IdentityImport identity, ConnectorService connectors, JsonMapper json)
+    public KayzenData(Path dir, String prefix, IdentityImport identity, ConnectorService connectors, JsonMapper json)
             throws IOException {
-        String slug = prefix + "-" + UUID.randomUUID().toString().substring(0, 6);
+        slug = prefix + "-" + UUID.randomUUID().toString().substring(0, 6);
         var users = new ArrayList<IdentitySnapshot.User>();
         for (JsonNode u : json.readTree(dir.resolve("users.json").toFile())) {
             // fresh ids: user ids are global, and the dataset's may already exist in another tenant

@@ -24,7 +24,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class SummarizeProject implements Tool<EntityId, SummarizeProject.Summary> {
 
-    public record Fact(EntityRef entity, Strength strength) {
+    /** {@code latest}: the newest source behind the fact, so an outdated one can be told apart (null: undated). */
+    public record Fact(EntityRef entity, Strength strength, java.time.Instant latest) {
     }
 
     public record Summary(EntityRef project, List<Fact> owners, List<Fact> teams, List<Fact> technologies, List<Fact> people,
@@ -76,7 +77,9 @@ public class SummarizeProject implements Tool<EntityId, SummarizeProject.Summary
         var decisions = new ArrayList<Fact>();
         var evidence = new LinkedHashSet<PassageAddress>();
         for (var r : view.relationships()) {
-            var fact = new Fact(r.other(), r.strength());
+            var latest = r.evidence().stream().map(v -> v.updatedAt()).filter(java.util.Objects::nonNull)
+                    .max(java.util.Comparator.naturalOrder()).orElse(null);
+            var fact = new Fact(r.other(), r.strength(), latest);
             switch (r.type()) {
                 case OWNS -> owners.add(fact);
                 case OWNED_BY -> teams.add(fact);

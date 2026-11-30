@@ -1,11 +1,13 @@
-import { Check, CheckCircle2, CircleAlert, Clock, Pencil, ShieldAlert, X } from "lucide-react";
-import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Check, CheckCircle2, CircleAlert, Clock, Pencil, RotateCcw, ShieldAlert, Undo2, X } from "lucide-react";
+import { useId, useState } from "react";
 import { type Action, useApprove, useCancelAction, useEditPayload, useReject } from "@/api/agent";
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/auth/context";
 import type { SourceRef } from "@/components/people/ExpertCard";
 import { Button } from "@/components/ui/button";
 import { cn, formatDate } from "@/lib/utils";
+import { freshest, latest } from "./actionState";
 
 const STATUS: Record<Action["status"], { label: string; className: string }> = {
   awaiting_approval: { label: "Awaiting your approval", className: "bg-warn-soft text-warn" },
@@ -45,18 +47,31 @@ const FIELDS: Record<string, Field[]> = {
 export function ActionCard({ action, onOpenSource }: { action: Action; onOpenSource?: (s: SourceRef) => void }) {
   const { user } = useAuth();
   const sub = user?.profile.sub ?? "";
+  const qc = useQueryClient();
   const approve = useApprove(sub);
   const reject = useReject(sub);
   const cancel = useCancelAction(sub);
   const edit = useEditPayload(sub);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, unknown>>(action.payload);
-  // the latest server state wins over the prop (approving updates the card in place)
-  const current = approve.data ?? reject.data ?? cancel.data ?? edit.data ?? action;
+  const mutations = [approve, reject, cancel, edit];
+  // deciding updates the card in place; a newer copy from the server takes over again
+  const current = freshest(action, mutations);
   const status = STATUS[current.status];
   const fields: Field[] = FIELDS[current.type] ?? Object.keys(current.payload).map((key) => ({ key, label: key }));
-  const busy = approve.isPending || reject.isPending || cancel.isPending || edit.isPending;
-  const error = [approve, reject, cancel, edit].map((m) => m.error).find(Boolean);
+  const busy = mutations.some((m) => m.isPending);
+  // only the last attempt's error: a later success clears an earlier failure
+  const error = latest(mutations)?.error ?? undefined;
+  const stale = error instanceof ApiError && error.status === 409;
+
+  const reload = async () => {
+    mutations.forEach((m) => m.reset());
+    setEditing(false);
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: [sub, "actions"] }),
+      qc.invalidateQueries({ queryKey: [sub, "conversation"] }),
+    ]);
+  };
   const simulated = current.executionMode === "simulated" || /simulated/i.test(current.impact ?? "");
 
   return (
@@ -154,12 +169,15 @@ export function ActionCard({ action, onOpenSource }: { action: Action; onOpenSou
             Execution failed: {current.error ?? "unknown error"}
           </p>
         )}
-        {error !== undefined && (
-          <p role="alert" className="text-danger">
-            {error instanceof ApiError && error.status === 409
-              ? "This proposal changed or was already decided. Reload to see its current state."
-              : "That didn't work. Try again."}
-          </p>
+        {error !== undefined && error !== null && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
+            <p>{stale ? "This proposal changed or was already decided. Reload to see its current state." : "That didn't work. Try again."}</p>
+            {stale && (
+              <Button size="sm" variant="secondary" onClick={reload}>
+                <RotateCcw /> Reload
+              </Button>
+            )}
+          </div>
         )}
 
         {current.canDecide && current.status === "awaiting_approval" && (
@@ -206,6 +224,9 @@ export function ActionCard({ action, onOpenSource }: { action: Action; onOpenSou
                 <Button variant="secondary" size="sm" disabled={busy} onClick={() => reject.mutate({ id: current.id })}>
                   <X /> Reject
                 </Button>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => cancel.mutate(current.id)}>
+                  <Undo2 /> Withdraw
+                </Button>
                 <span className="ml-auto text-xs text-muted">Approving runs exactly what is shown above.</span>
               </>
             )}
@@ -224,7 +245,8 @@ function FieldRow({ label, value, long, editing, onChange }: {
   onChange: (v: string) => void;
 }) {
   const text = value === null || value === undefined ? "" : String(value);
-  const id = `field-${label.replace(/\s+/g, "-").toLowerCase()}`;
+  // several cards can be open at once, each with a "Summary"
+  const id = useId();
   return (
     <>
       <dt className="text-muted">

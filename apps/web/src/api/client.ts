@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { userManager } from "@/auth/oidc";
+import { renewSession } from "@/auth/renew";
 
 /** An error the UI can explain: status 0 means the network or server didn't answer. */
 export class ApiError extends Error {
@@ -27,15 +28,23 @@ async function failure(res: Response): Promise<ApiError> {
   return new ApiError(res.status, detail);
 }
 
+const UNREACHABLE = "TeamBrain can't be reached. Check your connection and try again.";
+
+/** fetch with the signed-in user's token; a 401 gets one silent token renewal and one retry. */
+async function send(path: string, init: RequestInit, headers: Record<string, string>): Promise<Response> {
+  const once = async () => fetch(path, { ...init, headers: { ...headers, ...(await authHeader()), ...(init.headers as Record<string, string>) } });
+  const res = await once();
+  if (res.status !== 401 || init.signal?.aborted) return res;
+  const renewed = await renewSession();
+  return renewed && !renewed.expired ? once() : res;
+}
+
 export async function api<T>(path: string, schema: z.ZodType<T>, init: RequestInit = {}): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, {
-      ...init,
-      headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(await authHeader()), ...init.headers },
-    });
+    res = await send(path, init, { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) });
   } catch {
-    throw new ApiError(0, "TeamBrain can't be reached. Check your connection and try again.");
+    throw new ApiError(0, UNREACHABLE);
   }
   if (!res.ok) throw await failure(res);
   // 202/204 and other empty answers have no body to check
@@ -53,31 +62,41 @@ export type StreamEvent =
   | { type: "cancelled"; detail: string }
   | { type: "error"; status: number; detail: string };
 
+/** How long an answer may go without sending anything before it's given up on. */
+export const STREAM_IDLE_MS = 150_000;
+
 /**
  * POSTs and reads Server-Sent Events (EventSource can't send a body or an Authorization header).
  */
-export async function stream(path: string, body: unknown, onEvent: (e: StreamEvent) => void, signal?: AbortSignal) {
+export async function stream(path: string, body: unknown, onEvent: (e: StreamEvent) => void, signal?: AbortSignal, idleMs = STREAM_IDLE_MS) {
   let res: Response;
   try {
-    res = await fetch(path, {
-      method: "POST",
-      headers: { Accept: "text/event-stream", "Content-Type": "application/json", ...(await authHeader()) },
-      body: JSON.stringify(body),
-      signal,
-    });
+    res = await send(path, { method: "POST", body: JSON.stringify(body), signal }, { Accept: "text/event-stream", "Content-Type": "application/json" });
   } catch (e) {
     if ((e as Error).name === "AbortError") return;
-    throw new ApiError(0, "TeamBrain can't be reached. Check your connection and try again.");
+    throw new ApiError(0, UNREACHABLE);
   }
   if (!res.ok || !res.body) throw await failure(res);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   let finished = false;
+  // a connection that stays open but silent (a stuck proxy, a hung server) would otherwise spin forever
+  let idle = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      idle = true;
+      reader.cancel().catch(() => undefined);
+    }, idleMs);
+  };
   for (;;) {
     let chunk: ReadableStreamReadResult<string>;
+    arm();
     try {
       chunk = await reader.read();
     } catch (e) {
+      clearTimeout(timer);
       if ((e as Error).name === "AbortError") return;
       break;
     }
@@ -112,8 +131,15 @@ export async function stream(path: string, body: unknown, onEvent: (e: StreamEve
       }
     }
   }
+  clearTimeout(timer);
   // the connection ended without a final answer (server restart, proxy timeout)
   if (!finished && !signal?.aborted) {
-    onEvent({ type: "error", status: 0, detail: "The answer stopped before it finished. Try again." });
+    onEvent({
+      type: "error",
+      status: 0,
+      detail: idle
+        ? `TeamBrain stopped responding for over ${Math.round(idleMs / 1000)} seconds, so the answer was given up on. Try again.`
+        : "The answer stopped before it finished. Try again.",
+    });
   }
 }

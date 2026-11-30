@@ -5,6 +5,8 @@ import com.teambrain.connectors.ConnectorService;
 import com.teambrain.connectors.Webhooks;
 import com.teambrain.platform.ApiPaths;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -23,7 +25,6 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -31,6 +32,9 @@ import org.springframework.web.bind.annotation.RestController;
 // Endpoints the sources call. No login: each request is checked by signature or OAuth state.
 @RestController
 class CallbackControllers {
+
+    // Slack, Jira and Confluence events are a few KB
+    static final int MAX_WEBHOOK_BYTES = 1024 * 1024;
 
     private final ConnectorService connectors;
     private final Webhooks webhooks;
@@ -62,7 +66,11 @@ class CallbackControllers {
             }
             var view = connectors.completeAuthorization(state, code);
             if (browser) {
-                connectors.startSync(view.id(), false, "authorized");
+                try {
+                    connectors.startSync(view.id(), false, "authorized");
+                } catch (ConnectorErrors.Conflict busy) {
+                    // already running, or the server is at its sync limit: the scheduler starts it shortly
+                }
                 return backToConnections("connected=" + view.id());
             }
             return ResponseEntity.ok(Map.of("connectorId", view.id(), "authState", view.authState(),
@@ -81,8 +89,18 @@ class CallbackControllers {
     }
 
     @PostMapping(path = ApiPaths.V1 + "/webhooks/{connectorId}", produces = MediaType.TEXT_PLAIN_VALUE)
-    ResponseEntity<String> webhook(@PathVariable UUID connectorId, @RequestBody byte[] body,
-            HttpServletRequest request) {
+    ResponseEntity<String> webhook(@PathVariable UUID connectorId, HttpServletRequest request) throws IOException {
+        // anyone can call this: read at most MAX_WEBHOOK_BYTES, whatever the sender claims
+        if (request.getContentLengthLong() > MAX_WEBHOOK_BYTES) {
+            return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE).body("payload too large");
+        }
+        byte[] body;
+        try (InputStream in = request.getInputStream()) {
+            body = in.readNBytes(MAX_WEBHOOK_BYTES + 1);
+        }
+        if (body.length > MAX_WEBHOOK_BYTES) {
+            return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE).body("payload too large");
+        }
         var headers = new HashMap<String, String>();
         for (String name : Collections.list(request.getHeaderNames())) {
             headers.put(name.toLowerCase(Locale.ROOT), request.getHeader(name));

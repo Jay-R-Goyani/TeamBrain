@@ -86,6 +86,29 @@ class UserApiTests {
     }
 
     @Test
+    void aSuspendedWorkspaceIsLockedOutOfTheWholeApiAndBackOnReactivation() {
+        assertThat(mvc.get().uri("/api/v1/me").with(as(w.b, "bea")).exchange()).hasStatusOk();
+        jdbc.sql("UPDATE tenant SET status = 'suspended' WHERE slug = ?").param(w.b.slug).update();
+        for (String uri : java.util.List.of("/api/v1/me", "/api/v1/search?q=travel", "/api/v1/conversations",
+                "/api/v1/agent/tools", "/api/v1/graph/entities?q=x")) {
+            assertThat(mvc.get().uri(uri).with(as(w.b, "bea")).exchange()).as(uri).hasStatus(HttpStatus.FORBIDDEN);
+        }
+        assertThat(mvc.get().uri("/api/v1/workspace/overview").with(AdminTokens.workspaceAdmin(w.b.slug,
+                w.b.ref("bea").userId().toString())).exchange()).hasStatus(HttpStatus.FORBIDDEN);
+        jdbc.sql("UPDATE tenant SET status = 'active' WHERE slug = ?").param(w.b.slug).update();
+        assertThat(mvc.get().uri("/api/v1/me").with(as(w.b, "bea")).exchange()).hasStatusOk();
+    }
+
+    @Test
+    void thePlatformAdminApiOnlyTakesTokensOfTheAdminClient() {
+        assertThat(mvc.get().uri("/api/v1/admin/indexing/status?tenant=" + w.a.slug).with(AdminTokens.admin()).exchange()).hasStatusOk();
+        // the same role issued through another client of the realm (admin-cli allows password grants)
+        assertThat(mvc.get().uri("/api/v1/admin/indexing/status?tenant=" + w.a.slug).with(AdminTokens.adminRoleFromAnotherClient()).exchange())
+                .hasStatus(HttpStatus.FORBIDDEN);
+        assertThat(mvc.get().uri("/api/v1/admin/indexing/status?tenant=" + w.a.slug).with(as(w.a, "ana")).exchange()).hasStatus(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
     void searchSuggestFiltersAndPreviewOverHttp() throws Exception {
         var result = mvc.get().uri("/api/v1/search?q=daily allowance&size=5").with(as(w.a, "ana")).exchange();
         assertThat(result).hasStatusOk().bodyJson().extractingPath("$.results[0].title").isEqualTo(SearchWorld.TRAVEL);

@@ -109,6 +109,19 @@ public class ActionRepository {
                 .params(mode, AgentRepository.clip(error), tenantId, id).update();
     }
 
+    /**
+     * Approved or executing for longer than any execution may take: the instance running it stopped.
+     * Marked failed with an error that says the outcome is unknown (simulated actions did nothing).
+     */
+    public List<UUID> failStuck(java.time.Duration olderThan) {
+        return jdbc.sql("""
+                UPDATE agent_action SET status = 'failed', executed_at = now(), updated_at = now(),
+                    error = 'interrupted: TeamBrain stopped while this action was being executed'
+                WHERE status IN ('approved', 'executing') AND updated_at < now() - make_interval(secs => ?)
+                RETURNING tenant_id""")
+                .param((double) olderThan.toSeconds()).query(UUID.class).list();
+    }
+
     /** rejected or cancelled, from awaiting approval only. */
     public boolean close(UUID tenantId, UUID id, String status, String error) {
         return jdbc.sql("""

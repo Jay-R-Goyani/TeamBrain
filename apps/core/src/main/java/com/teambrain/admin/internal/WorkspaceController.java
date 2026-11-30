@@ -6,6 +6,7 @@ import com.teambrain.connectors.ConnectorView;
 import com.teambrain.connectors.CreateConnector;
 import com.teambrain.connectors.UpdateConnector;
 import com.teambrain.agents.AgentService;
+import com.teambrain.answers.AiUsage;
 import com.teambrain.audit.AuditLog;
 import com.teambrain.documents.DocumentSearch;
 import com.teambrain.graph.GraphProcessing;
@@ -81,11 +82,12 @@ class WorkspaceController {
     private final GraphProcessing graph;
     private final DocumentSearch documents;
     private final AgentService agents;
+    private final AiUsage usage;
     private final AuditLog audit;
 
     WorkspaceController(CurrentUsers currentUsers, Tenants tenants, Users users, ConnectorService connectors,
             IndexingService indexing, Embeddings embeddings, JsonMapper json, GraphProcessing graph,
-            DocumentSearch documents, AgentService agents, AuditLog audit,
+            DocumentSearch documents, AgentService agents, AuditLog audit, AiUsage usage,
             // strings, not Path: in a web app Spring would resolve a relative Path against the servlet context
             @Value("${teambrain.kayzen.data-dir}") String kayzenDir, @Value("${teambrain.handbook.repo-path}") String handbookRepo,
             @Value("${teambrain.answers.provider}") String answerProvider,
@@ -104,6 +106,7 @@ class WorkspaceController {
         this.graph = graph;
         this.documents = documents;
         this.agents = agents;
+        this.usage = usage;
         this.audit = audit;
     }
 
@@ -285,7 +288,11 @@ class WorkspaceController {
         if ("pending".equals(view.authState())) {
             authorizeUrl = connectors.authorizationUrl(view.id());
         } else {
-            connectors.startSync(view.id(), false, "manual");
+            try {
+                connectors.startSync(view.id(), false, "manual");
+            } catch (ConnectorErrors.Busy busy) {
+                // the server is at its sync limit; the scheduler starts the first sync shortly
+            }
         }
         var created = connectors.get(view.id());
         return ResponseEntity.created(URI.create(ApiPaths.V1 + "/workspace/connectors/" + view.id()))
@@ -465,6 +472,17 @@ class WorkspaceController {
         var a = admin(auth);
         int queued = graph.reprocess(a.tenant().id());
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("queued", queued));
+    }
+
+    // --- AI usage ----------------------------------------------------------------------------
+
+    /** Model calls, tokens and active users of this workspace over the last {@code days} (1-90). */
+    @Operation(summary = "AI usage of this workspace: model calls, prompt and completion tokens, by model")
+    @GetMapping("/usage")
+    AiUsage.Summary usage(Authentication auth, @RequestParam(defaultValue = "30") int days) {
+        var a = admin(auth);
+        int d = Math.min(Math.max(days, 1), 90);
+        return usage.summary(a.tenant().id(), Instant.now().minus(java.time.Duration.ofDays(d)));
     }
 
     // --- agents and audit ------------------------------------------------------------------

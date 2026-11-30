@@ -23,6 +23,11 @@ import java.util.stream.Collectors;
  *       to a provided passage that clearly supports the sentence. Models cite the wrong source far
  *       more often than they invent facts, and this cheap word-overlap check fixes much of it (in
  *       Amazon's CiteFix study it beat asking an LLM to match citations, at a fraction of the cost).</li>
+ *   <li>A sentence that states something no provided passage supports is removed, cited or not: a
+ *       sentence that cited sources none of which hold it, and an uncited sentence that no passage
+ *       clearly supports (one that does gets its citation). Kept uncited: statements that the sources
+ *       don't say something, questions back to the user, and short lead-ins ("Here is what I found:").
+ *       Figures in any kept sentence must appear in the evidence.</li>
  *   <li>If no valid citation remains, or the model said the evidence is insufficient, the answer
  *       becomes an insufficient-evidence reply.</li>
  * </ul>
@@ -47,6 +52,18 @@ public final class CitationValidator {
     private static final Pattern AFTER_STOP = Pattern.compile("([.!?])((?:[ \\t]*\\[S\\d{1,3}(?:\\s*,\\s*S\\d{1,3})*])+)");
     private static final Pattern MARKERS_ONLY = Pattern.compile("^\\s*(\\[S\\d{1,3}(?:\\s*,\\s*S\\d{1,3})*]\\s*)+$");
     private static final Pattern END = Pattern.compile("\\s*([.!?:;]*)\\s*$");
+    // "The sources don't mention a release date", "I couldn't find...", "...is not specified": these
+    // say what the evidence lacks, which is exactly what an answer should be allowed to say uncited
+    private static final Pattern ABSENCE = Pattern.compile("(?i)(\\b(sources?|documents?|context|information provided)\\b"
+            + ".{0,40}\\b(don't|do not|doesn't|does not|didn't|did not|no|not|never|only)\\b)"
+            + "|(\\b(i|we)\\s+(couldn't|could not|can't|cannot|didn't|did not|was unable|were unable|found no)\\b)"
+            + "|(\\b(isn't|is not|aren't|are not|wasn't|was not|weren't|were not|not)\\s+(clearly\\s+)?(mentioned|specified|stated"
+            + "|documented|given|listed|available|provided|known|covered|recorded)\\b)"
+            + "|(\\bno (information|mention|details?|record|date|evidence)\\b)");
+    // a line that only introduces what follows: "Here is what I found:", "## Owners", "**Next steps**"
+    private static final Pattern LEAD_IN = Pattern.compile("(:\\s*$)|(^\\s*#)|(^\\s*\\*\\*[^*]+\\*\\*:?\\s*$)");
+    // content words above which an uncited sentence is a claim that needs a source
+    static final int CLAIM_TERMS = 3;
 
     // a cited passage must contain this share of the sentence's content words (or at least SHARED of them)
     static final double SUPPORTED = 0.25;
@@ -58,7 +75,7 @@ public final class CitationValidator {
     }
 
     public record Validated(String text, boolean insufficient, List<String> citedIds, int droppedMarkers,
-            int correctedCitations, int droppedFigures) {
+            int correctedCitations, int droppedFigures, int droppedClaims) {
     }
 
     /** {@code sources}: each provided source id ("S1") and the text the model was shown for it. */
@@ -66,7 +83,7 @@ public final class CitationValidator {
         String text = THINK.matcher(raw == null ? "" : raw).replaceAll("").strip();
         text = withoutRepeats(attachStrayMarkers(BARE_NUMBER.matcher(text).replaceAll("")));
         if (text.isEmpty() || text.toUpperCase(Locale.ROOT).contains(PromptBuilder.INSUFFICIENT)) {
-            return new Validated("", true, List.of(), 0, 0, 0);
+            return new Validated("", true, List.of(), 0, 0, 0, 0);
         }
         var sourceTerms = new LinkedHashMap<String, Set<String>>();
         var sourceNumbers = new LinkedHashMap<String, Set<String>>();
@@ -74,7 +91,9 @@ public final class CitationValidator {
             sourceTerms.put(id, ExtractiveProvider.terms(body));
             sourceNumbers.put(id, numbers(body, true));
         });
+        var allIds = List.copyOf(sources.keySet());
         int droppedFigures = 0;
+        int droppedClaims = 0;
 
         var cited = new LinkedHashSet<String>();
         int dropped = 0;
@@ -92,20 +111,47 @@ public final class CitationValidator {
                         dropped++;
                     }
                 }
+                String bare = MARKER.matcher(sentence).replaceAll("").replaceAll(" +([.!?])", "$1");
+                var claim = ExtractiveProvider.terms(bare);
                 if (given.isEmpty()) {
-                    sentences.add(MARKER.matcher(sentence).replaceAll("").replaceAll(" +([.!?])", "$1"));
-                    continue;
+                    if (WRAP_UP.matcher(bare).find() && !bare.isBlank()) {
+                        // an uncited "Overall, ..." restates what was said (rule 6 asks for none)
+                        continue;
+                    }
+                    if (bare.isBlank() || bare.contains(InjectionGuard.IGNORED_NOTE) || ABSENCE.matcher(bare).find() || bare.strip().endsWith("?")
+                            || LEAD_IN.matcher(bare).find() || claim.size() < CLAIM_TERMS) {
+                        // nothing asserted that needs a source; a figure still has to come from the evidence
+                        if (!figuresBacked(bare, allIds, sourceNumbers)) {
+                            droppedFigures++;
+                            continue;
+                        }
+                        sentences.add(bare);
+                        continue;
+                    }
+                    var support = best(claim, sourceTerms);
+                    if (support.isEmpty()) {
+                        // a claim no passage holds: the model's own words, not the company's sources
+                        droppedClaims++;
+                        continue;
+                    }
+                    given = new ArrayList<>(List.of(support.get()));
+                    corrected++;
                 }
 
-                var claim = ExtractiveProvider.terms(MARKER.matcher(sentence).replaceAll(""));
                 var kept = given.stream().distinct().filter(id -> supports(claim, sourceTerms.get(id))).toList();
                 if (kept.isEmpty()) {
                     kept = best(claim, sourceTerms).map(List::of).orElse(List.of());
                 }
+                if (kept.isEmpty()) {
+                    // it cited sources, and none of them (or any other) says it
+                    droppedClaims++;
+                    corrected++;
+                    continue;
+                }
                 if (!kept.equals(given.stream().distinct().toList())) {
                     corrected++;
                 }
-                if (!kept.isEmpty() && !figuresBacked(sentence, kept, sourceNumbers)) {
+                if (!figuresBacked(sentence, kept, sourceNumbers)) {
                     // a number the cited passages don't contain ("50%" where the source says 5%) is worse
                     // than no sentence: the citation would vouch for it
                     droppedFigures++;
@@ -118,13 +164,21 @@ public final class CitationValidator {
         }
         if (cited.isEmpty()) {
             // an uncited answer isn't grounded in anything we can show: don't present it as an answer
-            return new Validated("", true, List.of(), dropped, corrected, droppedFigures);
+            return new Validated("", true, List.of(), dropped, corrected, droppedFigures, droppedClaims);
         }
         dropWrapUp(lines);
         // a citation taken out mid-sentence leaves "Service , and"
         String tidy = String.join("\n", lines).replaceAll("[ \t]+([,.;:!?])", "$1").replaceAll("[ \t]{2,}", " ")
                 .replaceAll("\n{3,}", "\n\n").strip();
-        return new Validated(tidy, false, List.copyOf(cited), dropped, corrected, droppedFigures);
+        return new Validated(tidy, false, List.copyOf(cited), dropped, corrected, droppedFigures, droppedClaims);
+    }
+
+    /** Whether a sentence may be shown without a citation (it asserts nothing a source must back). */
+    public static boolean mayStandUncited(String sentence) {
+        String bare = MARKER.matcher(sentence).replaceAll("").strip();
+        return bare.isEmpty() || bare.contains(InjectionGuard.IGNORED_NOTE) || ABSENCE.matcher(bare).find()
+                || bare.endsWith("?") || LEAD_IN.matcher(bare).find()
+                || ExtractiveProvider.terms(bare).size() < CLAIM_TERMS;
     }
 
     // markers after a sentence's full stop move before it; a line of only markers joins the line above

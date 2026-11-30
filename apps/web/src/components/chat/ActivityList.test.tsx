@@ -5,7 +5,9 @@ import { ActivityList } from "./AssistantMessage";
 describe("ActivityList", () => {
   it("falls back to the stage text when the agent hasn't reported anything yet", () => {
     render(<ActivityList activities={[]} fallback="Searching your company's sources…" />);
-    expect(screen.getByRole("status")).toHaveTextContent("Searching your company's sources…");
+    expect(screen.getByText("Searching your company's sources…")).toBeInTheDocument();
+    // the chat page announces progress once; the list itself isn't a live region
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("shows one concise line per step with its state, never tool internals", () => {

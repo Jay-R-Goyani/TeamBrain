@@ -35,6 +35,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
@@ -42,6 +43,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -68,9 +70,15 @@ public class AnswerService {
     // "who knows Kafka?", "who worked on Atlas?", "who can help with…", "our Kubernetes expert"
     private static final Pattern PEOPLE = Pattern.compile("(?i)\\bwho(?:m)?\\b[^?]*\\b(?:knows?|worked|works|working|"
             + "can help|could help|owns?|owned|leads?|led|built|maintains?|understands?|has experience|is responsible|"
-            + "should i (?:ask|contact|talk to)|can i ask|to ask|to contact)\\b|\\b(?:experts?|best person|go-to person|"
+            + "should i (?:ask|contact|talk to|message|email|reach out to|send (?:a message|this|it) to)|can i ask|to ask|to contact)\\b|\\b(?:experts?|best person|go-to person|"
             + "point of contact|people who)\\b");
     private static final int EXPERT_EVIDENCE = 6;
+    private static final Pattern OWNERSHIP = Pattern.compile("(?i)\\b(who owns|owner of|owned by|which team owns|what team owns|"
+            + "who is responsible for|who maintains)\\b");
+    // prompt parts besides the sources: an earlier question, and TeamBrain's own notes
+    private static final int EARLIER_CHARS = 400;
+    private static final int NOTES_CHARS = 3000;
+    private static final Duration GENERATION_WAIT = Duration.ofSeconds(20);
 
     private final SearchService search;
     private final ExpertFinder experts;
@@ -81,6 +89,9 @@ public class AnswerService {
     private final MeterRegistry meters;
     private final Clock clock;
     private final ExecutorService models = Executors.newVirtualThreadPerTaskExecutor();
+    // model calls in flight on this instance, across users: per-user rate limits alone don't bound it
+    private final Semaphore generations;
+    private final AiUsage usage;
 
     @PreDestroy
     void close() {
@@ -89,6 +100,15 @@ public class AnswerService {
 
     public AnswerService(SearchService search, ExpertFinder experts, KnowledgeGraph graph, ChatProvider provider,
             ConversationRepository conversations, AnswerProperties props, MeterRegistry meters, Clock clock) {
+        this(search, experts, graph, provider, conversations, props, meters, clock, null);
+    }
+
+    @Autowired
+    public AnswerService(SearchService search, ExpertFinder experts, KnowledgeGraph graph, ChatProvider provider,
+            ConversationRepository conversations, AnswerProperties props, MeterRegistry meters, Clock clock,
+            AiUsage usage) {
+        this.usage = usage;
+        this.generations = new Semaphore(props.maxConcurrentGenerations(), true);
         this.search = search;
         this.experts = experts;
         this.graph = graph;
@@ -123,6 +143,13 @@ public class AnswerService {
     public static class NotFound extends RuntimeException {
         public NotFound(String what) {
             super(what + " not found");
+        }
+    }
+
+    /** Every model slot on this instance is taken; the caller should try again shortly (HTTP 429). */
+    public static class Busy extends RuntimeException {
+        public Busy() {
+            super("TeamBrain is answering many questions right now; try again in a moment");
         }
     }
 
@@ -176,23 +203,37 @@ public class AnswerService {
         String retrieval = retrievalQuery(asked, earlier);
         // the graph adds evidence: for people questions the passages that rank the experts, for other
         // questions what it knows about the projects and technologies named; search fills the rest
-        var people = gathered.people() != null ? gathered.people() : asksForPeople(asked) ? experts.find(user.ref(), retrieval, 5) : null;
+        // a short follow-up to a people question ("Who knows Kafka?" → "and Redis?") is one too
+        boolean followUp = !earlier.isEmpty() && !retrieval.equals(asked);
+        boolean forPeople = asksForPeople(asked) || (followUp && asksForPeople(earlier.getLast()));
+        var people = gathered.people() != null ? gathered.people() : forPeople ? experts.find(user.ref(), retrieval, 5) : null;
         var found = new ArrayList<Evidence>(search.evidenceAt(user.ref(), gathered.passages()));
         if (people != null) {
             found.addAll(search.evidenceAt(user.ref(), evidenceOf(people.experts())));
-        } else {
+        }
+        // ownership ("Who owns Project Atlas?", "Which team owns...") is also a graph fact about the
+        // project or service, which the people ranking alone doesn't carry
+        if (people == null || OWNERSHIP.matcher(asked).find()) {
             found.addAll(search.evidenceAt(user.ref(), graph.contextFor(user.ref(), retrieval, 3)));
         }
         found.addAll(search.evidence(user.ref(), retrieval, props.maxEvidence(), props.perDocument()));
-        var evidence = budget(distinct(found));
+        var evidence = new ArrayList<>(budget(distinct(found)));
+        var promptEarlier = earlier.stream().map(e -> clip(e, EARLIER_CHARS)).toList();
         var sources = new ArrayList<Source>();
         var byId = new LinkedHashMap<String, Evidence>();
-        for (int i = 0; i < evidence.size(); i++) {
-            var e = evidence.get(i);
-            String id = "S" + (i + 1);
-            byId.put(id, e);
-            sources.add(new Source(id, e.title(), e.section(), e.updatedAt() == null ? null : DAY.format(e.updatedAt()),
-                    e.text()));
+        // the whole prompt (rules, sources with titles, notes, history) must fit the model's window:
+        // drop the lowest-ranked passages until it does, rather than let the provider cut it silently
+        while (true) {
+            number(evidence, sources, byId);
+            if (evidence.size() <= 1) {
+                break;
+            }
+            var draft = PromptBuilder.build(user.tenantSlug(), asked, promptEarlier, sources,
+                    clip(notes(people, byId, gathered.notes()), NOTES_CHARS));
+            if (draft.systemPrompt().length() + draft.userPrompt().length() <= props.maxPromptChars()) {
+                break;
+            }
+            evidence.removeLast();
         }
 
         Status status;
@@ -204,18 +245,43 @@ public class AnswerService {
             text = NOT_ENOUGH;
         } else {
             listener.stage("generating");
+            String notes = clip(notes(people, byId, gathered.notes()), NOTES_CHARS);
             var flagged = new ArrayList<String>();
-            evidence.forEach(e -> flagged.addAll(InjectionGuard.flagged(e.text())));
-            var draft = new DraftFilter(flagged, listener::delta);
-            Future<String> generation = models.submit(() -> {
-                var grounding = PromptBuilder.build(user.tenantSlug(), asked, earlier, sources, notes(people, byId, gathered.notes()));
-                String generated = provider.stream(grounding, draft::accept);
-                draft.finish();
-                return generated;
+            evidence.forEach(e -> {
+                flagged.addAll(InjectionGuard.flagged(e.text()));
+                flagged.addAll(InjectionGuard.flagged(Objects.toString(e.title(), "") + ". " + Objects.toString(e.section(), "")));
             });
+            if (notes != null) {
+                // notes repeat entity names and titles taken from documents
+                flagged.addAll(InjectionGuard.flagged(notes));
+            }
+            var draft = new DraftFilter(flagged, listener::delta);
+            acquireGeneration();
+            long modelStarted = System.nanoTime();
+            Future<ChatProvider.Completion> generation;
+            try {
+                generation = models.submit(() -> {
+                    try {
+                        var grounding = PromptBuilder.build(user.tenantSlug(), asked, promptEarlier, sources, notes);
+                        var completion = provider.complete(grounding, draft::accept);
+                        draft.finish();
+                        return completion;
+                    } finally {
+                        generations.release();
+                    }
+                });
+            } catch (RuntimeException e) {
+                generations.release();
+                throw e;
+            }
             try {
                 // the whole generation has a deadline: a stalled stream can't hold the request forever
-                String raw = generation.get(props.timeout().toMillis(), TimeUnit.MILLISECONDS);
+                var completion = generation.get(props.timeout().toMillis(), TimeUnit.MILLISECONDS);
+                if (usage != null) {
+                    usage.record(tenantId, userId, gathered == Gathered.NONE ? "answer" : "agent", model,
+                            completion.usage(), (System.nanoTime() - modelStarted) / 1_000_000);
+                }
+                String raw = completion.text();
                 // drop any restated injected instruction before validating what's left
                 String scrubbed = InjectionGuard.scrub(raw == null ? "" : raw, flagged);
                 if (!scrubbed.equals(raw)) {
@@ -229,6 +295,9 @@ public class AnswerService {
                 }
                 if (validated.droppedFigures() > 0) {
                     meters.counter("teambrain.answers.unsupported_figures").increment(validated.droppedFigures());
+                }
+                if (validated.droppedClaims() > 0) {
+                    meters.counter("teambrain.answers.unsupported_claims").increment(validated.droppedClaims());
                 }
                 if (validated.correctedCitations() > 0) {
                     meters.counter("teambrain.answers.corrected_citations").increment(validated.correctedCitations());
@@ -274,6 +343,11 @@ public class AnswerService {
     }
 
     public record ConversationView(UUID id, String title, Instant createdAt, Instant updatedAt, List<Message> messages) {
+    }
+
+    /** Whether this conversation exists and belongs to the user (nothing else is revealed). */
+    public boolean owns(CurrentUser user, UUID conversationId) {
+        return conversations.find(user.ref().tenantId(), user.ref().userId(), conversationId).isPresent();
     }
 
     /**
@@ -350,12 +424,14 @@ public class AnswerService {
         return questions.subList(Math.max(0, questions.size() - props.historyTurns()), questions.size());
     }
 
-    // a short follow-up ("and for contractors?") is searched together with the previous question
+    // a short follow-up ("and for contractors?") is searched together with the previous question:
+    // the follow-up first and the earlier question shortened, so a long earlier question can't push
+    // the follow-up's own words out of the (length-limited) search query
     static String retrievalQuery(String question, List<String> earlier) {
         if (earlier.isEmpty() || question.split("\\s+").length > 8) {
             return question;
         }
-        return earlier.getLast() + " " + question;
+        return question + " " + clip(earlier.getLast(), EARLIER_CHARS);
     }
 
     /** "Who knows Kafka?", "who worked on Atlas?", "our Kubernetes expert": answered with the Expert Finder. */
@@ -424,6 +500,37 @@ public class AnswerService {
             out.append("None of them has strong or good evidence: say the evidence is limited rather than calling anyone an expert.\n");
         }
         return out.toString();
+    }
+
+    private void acquireGeneration() {
+        try {
+            if (!generations.tryAcquire(GENERATION_WAIT.toMillis(), TimeUnit.MILLISECONDS)) {
+                meters.counter("teambrain.answers.busy").increment();
+                throw new Busy();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Busy();
+        }
+    }
+
+    private static void number(List<Evidence> evidence, List<Source> sources, Map<String, Evidence> byId) {
+        sources.clear();
+        byId.clear();
+        for (int i = 0; i < evidence.size(); i++) {
+            var e = evidence.get(i);
+            String id = "S" + (i + 1);
+            byId.put(id, e);
+            sources.add(new Source(id, e.title(), e.section(), e.updatedAt() == null ? null : DAY.format(e.updatedAt()),
+                    e.text()));
+        }
+    }
+
+    static String clip(String text, int max) {
+        if (text == null || text.length() <= max) {
+            return text;
+        }
+        return text.substring(0, max - 1) + "…";
     }
 
     private List<Evidence> budget(List<Evidence> evidence) {

@@ -13,6 +13,7 @@ import com.teambrain.connectors.spi.SyncContext;
 import com.teambrain.connectors.spi.SyncCursor;
 import com.teambrain.connectors.spi.SyncPage.SweepScope;
 import com.teambrain.connectors.spi.SyncPage;
+import com.teambrain.connectors.support.Malformed;
 import com.teambrain.identity.SourceIdentityBatch;
 import com.teambrain.permissions.Acl;
 import com.teambrain.permissions.Principal;
@@ -267,6 +268,7 @@ class SlackConnector implements Connector {
                     .withSweeps(List.of(new SweepScope(channel + "/", null)));
         }
         String latest = ch.latest();
+        var skipped = new ArrayList<String>();
         for (JsonNode m : page.path("messages")) {
             if (SKIPPED_SUBTYPES.contains(m.path("subtype").asString(""))) {
                 continue;
@@ -275,9 +277,14 @@ class SlackConnector implements Connector {
             if (m.hasNonNull("thread_ts") && !ts.equals(m.path("thread_ts").asString())) {
                 continue; // a reply broadcast to the channel; it's part of its thread's document
             }
-            docs.add(thread(channel, ch, m, c.domain(), ctx));
-            if (latest == null || new BigDecimal(ts).compareTo(new BigDecimal(latest)) > 0) {
-                latest = ts;
+            try {
+                docs.add(thread(channel, ch, m, c.domain(), ctx));
+                if (latest == null || new BigDecimal(ts).compareTo(new BigDecimal(latest)) > 0) {
+                    latest = ts;
+                }
+            } catch (RuntimeException e) {
+                // one malformed message is skipped, not the channel
+                Malformed.skip(log, SlackConnectorFactory.TYPE, channel + "/" + ts, e, skipped);
             }
         }
         String next = page.path("has_more").asBoolean(false)
@@ -288,7 +295,7 @@ class SlackConnector implements Connector {
                 ? new Cursor(c.run(), "history", c.domain(), c.queue(), c.index(), next, known)
                 : new Cursor(c.run(), "history", c.domain(), c.queue(), c.index() + 1, null, known);
         boolean more = next != null || c.index() + 1 < c.queue().size();
-        return new SyncPage(docs, List.of(), cursor(cursor), more).withSweeps(sweeps);
+        return new SyncPage(docs, List.of(), cursor(cursor), more).withSweeps(sweeps).withSkipped(skipped);
     }
 
     private Instant oldest(Channel ch, SyncContext ctx) {

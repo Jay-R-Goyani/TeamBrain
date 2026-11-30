@@ -23,7 +23,14 @@ public class SecretStore {
                 .params(connectorId, name)
                 .query((rs, n) -> new SecretCipher.Encrypted(rs.getString(1), rs.getBytes(2), rs.getBytes(3)))
                 .optional()
-                .map(enc -> cipher.decrypt(connectorId + ":" + name, enc));
+                .map(enc -> {
+                    String value = cipher.decrypt(connectorId + ":" + name, enc);
+                    if (cipher.stale(enc)) {
+                        // key rotation: from now on this value is under the active key
+                        put(connectorId, name, value);
+                    }
+                    return value;
+                });
     }
 
     public void put(UUID connectorId, String name, String value) {

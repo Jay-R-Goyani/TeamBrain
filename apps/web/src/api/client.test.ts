@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { stream, type StreamEvent } from "./client";
+import { z } from "zod";
+import { api, stream, type StreamEvent } from "./client";
 
-vi.mock("@/auth/oidc", () => ({ userManager: { getUser: async () => ({ expired: false, access_token: "tok" }) } }));
+const session = vi.hoisted(() => ({ token: "tok" }));
+const signinSilent = vi.hoisted(() => vi.fn());
+vi.mock("@/auth/oidc", () => ({
+  userManager: { getUser: async () => ({ expired: false, access_token: session.token }), signinSilent },
+}));
 
 function sse(chunks: string[]) {
   const body = new ReadableStream<Uint8Array>({
@@ -47,5 +52,42 @@ describe("stream", () => {
   it("turns HTTP errors into ApiError with the server's detail", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ detail: "too many questions" }), { status: 429 }));
     await expect(stream("/x", {}, () => {})).rejects.toMatchObject({ status: 429, message: "too many questions" });
+  });
+
+  it("gives up on an answer that goes silent, with a readable error", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('event:stage\ndata:{"stage":"generating"}\n\n'));
+        // ...and then nothing, but the connection stays open
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body, { status: 200 }));
+    const events: StreamEvent[] = [];
+    await stream("/x", {}, (e) => events.push(e), undefined, 30);
+    expect(events.at(-1)).toMatchObject({ type: "error", status: 0 });
+    expect((events.at(-1) as { detail: string }).detail).toMatch(/stopped responding/);
+  });
+});
+
+describe("api", () => {
+  it("renews an expired token once and retries", async () => {
+    signinSilent.mockImplementation(async () => {
+      session.token = "fresh";
+      return { expired: false, access_token: "fresh" };
+    });
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("", { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
+    await expect(api("/api/v1/me", z.object({ status: z.string() }))).resolves.toEqual({ status: "ok" });
+    expect(signinSilent).toHaveBeenCalledOnce();
+    expect((fetchMock.mock.calls[1][1]!.headers as Record<string, string>).Authorization).toBe("Bearer fresh");
+    session.token = "tok";
+  });
+
+  it("reports the 401 when the session can't be renewed", async () => {
+    signinSilent.mockRejectedValue(new Error("login_required"));
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 401, statusText: "Unauthorized" }));
+    await expect(api("/api/v1/me", z.object({}))).rejects.toMatchObject({ status: 401 });
   });
 });

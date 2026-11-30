@@ -12,7 +12,13 @@ public final class AdminTokens {
     }
 
     public static RequestPostProcessor admin() {
-        return jwt().jwt(j -> j.claim("preferred_username", "test-admin"))
+        return jwt().jwt(j -> j.claim("preferred_username", "test-admin").claim("azp", "teambrain-admin-cli"))
+                .authorities(new SimpleGrantedAuthority("ROLE_teambrain-admin"));
+    }
+
+    /** The platform admin role in a token from some other client of the realm (e.g. Keycloak's admin-cli). */
+    public static RequestPostProcessor adminRoleFromAnotherClient() {
+        return jwt().jwt(j -> j.claim("preferred_username", "test-admin").claim("azp", "admin-cli"))
                 .authorities(new SimpleGrantedAuthority("ROLE_teambrain-admin"));
     }
 

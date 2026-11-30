@@ -13,6 +13,7 @@ import com.teambrain.connectors.spi.SyncContext;
 import com.teambrain.connectors.spi.SyncCursor;
 import com.teambrain.connectors.spi.SyncPage;
 import com.teambrain.connectors.support.Grants;
+import com.teambrain.connectors.support.Malformed;
 import com.teambrain.identity.SourceIdentityBatch;
 import com.teambrain.permissions.Acl;
 import java.time.Clock;
@@ -69,7 +70,7 @@ class GoogleDriveConnector implements Connector {
 
     @SuppressWarnings("unchecked")
     GoogleDriveConnector(ConnectorDefinition def, Credentials credentials, SourceHttp http, String api, JsonMapper json,
-            Clock clock) {
+            Clock clock, long maxFileBytesLimit) {
         this.def = def;
         this.http = http;
         this.api = api;
@@ -88,7 +89,9 @@ class GoogleDriveConnector implements Connector {
         });
         this.corpus = (String) def.config().getOrDefault("corpus", "user");
         this.driveId = (String) def.config().get("driveId");
-        this.maxBytes = ((Number) def.config().getOrDefault("maxFileBytes", 10_000_000)).longValue();
+        // never above what indexing would take anyway (the config may predate the check in the factory)
+        this.maxBytes = Math.min(((Number) def.config().getOrDefault("maxFileBytes", 10_000_000)).longValue(),
+                maxFileBytesLimit);
         this.tenantDomains = ((List<String>) def.config().getOrDefault("tenantDomains", List.of())).stream()
                 .map(String::toLowerCase).toList();
         this.pageSize = def.intOr("pageSize", 100);
@@ -135,15 +138,16 @@ class GoogleDriveConnector implements Connector {
         JsonNode page = http.getJson(url, auth);
         var docs = new ArrayList<SourceDocument>();
         var identities = new Identities();
+        var skipped = new ArrayList<String>();
         for (JsonNode file : page.path("files")) {
-            docs.add(document(file, ctx, identities));
+            add(file, ctx, identities, docs, skipped);
         }
         String next = page.path("nextPageToken").asString(null);
         Cursor cursor = next != null
                 ? new Cursor("list", next, null, startToken)
                 : new Cursor("changes", null, startToken, null);
         var result = new SyncPage(docs, List.of(), new SyncCursor(json.writeValueAsString(cursor)), next != null)
-                .withIdentities(identities.batch());
+                .withIdentities(identities.batch()).withSkipped(skipped);
         return reconcile ? result.withSweeps(List.of(SyncPage.SweepScope.everything())) : result;
     }
 
@@ -156,6 +160,7 @@ class GoogleDriveConnector implements Connector {
         var docs = new ArrayList<SourceDocument>();
         var deletions = new ArrayList<DeletedDocument>();
         var identities = new Identities();
+        var skipped = new ArrayList<String>();
         for (JsonNode change : page.path("changes")) {
             if (!"file".equals(change.path("changeType").asString("file"))) {
                 continue;
@@ -167,14 +172,24 @@ class GoogleDriveConnector implements Connector {
             } else if (file.path("trashed").asBoolean(false)) {
                 deletions.add(new DeletedDocument(file.path("id").asString(), file.path("version").asLong()));
             } else {
-                docs.add(document(file, ctx, identities));
+                add(file, ctx, identities, docs, skipped);
             }
         }
         String next = page.path("nextPageToken").asString(null);
         String fresh = page.path("newStartPageToken").asString(null);
         var cursor = new Cursor("changes", null, next != null ? next : fresh, null);
         return new SyncPage(docs, deletions, new SyncCursor(json.writeValueAsString(cursor)), next != null)
-                .withIdentities(identities.batch());
+                .withIdentities(identities.batch()).withSkipped(skipped);
+    }
+
+    // a file with malformed metadata (say, a modifiedTime that doesn't parse) is skipped, not the page
+    private void add(JsonNode file, SyncContext ctx, Identities identities, List<SourceDocument> docs,
+            List<String> skipped) throws ConnectorException {
+        try {
+            docs.add(document(file, ctx, identities));
+        } catch (RuntimeException e) {
+            Malformed.skip(log, GoogleDriveConnectorFactory.TYPE, file.path("id").asString(null), e, skipped);
+        }
     }
 
     private SourceDocument document(JsonNode file, SyncContext ctx, Identities identities) throws ConnectorException {

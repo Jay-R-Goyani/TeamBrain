@@ -1,6 +1,7 @@
 package com.teambrain.connectors.jira;
 
 import com.teambrain.connectors.atlassian.AtlassianClient;
+import com.teambrain.connectors.atlassian.AtlassianSites;
 import com.teambrain.connectors.http.ConnectorEndpoints;
 import com.teambrain.connectors.http.SourceHttp;
 import com.teambrain.connectors.spi.Connector;
@@ -25,9 +26,11 @@ class JiraConnectorFactory implements ConnectorFactory {
 
     private final SourceHttp http;
     private final ConnectorEndpoints endpoints;
+    private final AtlassianSites sites;
     private final JsonMapper json;
 
-    JiraConnectorFactory(SourceHttp http, ConnectorEndpoints endpoints, JsonMapper json) {
+    JiraConnectorFactory(SourceHttp http, ConnectorEndpoints endpoints, AtlassianSites sites, JsonMapper json) {
+        this.sites = sites;
         this.http = http;
         this.endpoints = endpoints;
         this.json = json;
@@ -40,7 +43,7 @@ class JiraConnectorFactory implements ConnectorFactory {
 
     @Override
     public void validate(Map<String, Object> config) {
-        AtlassianClient.validate(config);
+        AtlassianClient.validate(config, sites);
         if (config.containsKey("projects") && !(config.get("projects") instanceof List)) {
             throw new IllegalArgumentException("config.projects must be a list of project keys");
         }
@@ -52,7 +55,7 @@ class JiraConnectorFactory implements ConnectorFactory {
 
     @Override
     public Connector create(ConnectorDefinition definition, Credentials credentials) {
-        return new JiraConnector(definition, credentials, http, endpoints.atlassianApi(), json);
+        return new JiraConnector(definition, credentials, http, endpoints.atlassianApi(), sites, json);
     }
 
     @Override

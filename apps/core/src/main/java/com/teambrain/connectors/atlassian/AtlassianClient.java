@@ -4,6 +4,7 @@ import com.teambrain.connectors.http.SourceHttp;
 import com.teambrain.connectors.spi.ConnectorDefinition;
 import com.teambrain.connectors.spi.ConnectorException;
 import com.teambrain.connectors.spi.Credentials;
+import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import tools.jackson.databind.JsonNode;
@@ -26,7 +27,13 @@ public final class AtlassianClient {
     }
 
     public static AtlassianClient create(ConnectorDefinition def, Credentials credentials, SourceHttp http,
-            String apiGateway, String product) throws ConnectorException {
+            String apiGateway, String product, AtlassianSites sites) throws ConnectorException {
+        try {
+            // checked again here: the config may predate the rule, or have been written around the API
+            sites.check(def.config().get("siteUrl"));
+        } catch (IllegalArgumentException e) {
+            throw ConnectorException.permanent(e.getMessage());
+        }
         String site = trimSlash(def.requireString("siteUrl"));
         if (!isOAuth(def.config())) {
             String email = def.requireString("email");
@@ -64,12 +71,8 @@ public final class AtlassianClient {
         return "oauth".equals(config.getOrDefault("authMode", "api_token"));
     }
 
-    public static void validate(Map<String, Object> config) {
-        // plain http only for local test doubles
-        if (!(config.get("siteUrl") instanceof String s) || !(s.startsWith("https://")
-                || s.startsWith("http://localhost") || s.startsWith("http://127.0.0.1"))) {
-            throw new IllegalArgumentException("config.siteUrl is required, e.g. https://kayzen.atlassian.net");
-        }
+    public static void validate(Map<String, Object> config, AtlassianSites sites) {
+        sites.check(config.get("siteUrl"));
         Object mode = config.getOrDefault("authMode", "api_token");
         if ("api_token".equals(mode)) {
             if (!(config.get("email") instanceof String)) {
@@ -94,7 +97,18 @@ public final class AtlassianClient {
 
     /** Follows a "next" link returned by the API (relative to the site/gateway base). */
     public JsonNode next(String link) throws ConnectorException {
-        return http.getJson(link.startsWith("http") ? link : base + link, auth);
+        if (!link.startsWith("http")) {
+            return http.getJson(base + link, auth);
+        }
+        // an absolute link from the response: only followed to the host we're already talking to
+        try {
+            if (!SourceHttp.sameOrigin(URI.create(base), URI.create(link))) {
+                throw ConnectorException.permanent("the API returned a next link to another host; not followed");
+            }
+        } catch (IllegalArgumentException e) {
+            throw ConnectorException.permanent("the API returned an invalid next link");
+        }
+        return http.getJson(link, auth);
     }
 
     public String base() {

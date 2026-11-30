@@ -109,3 +109,4 @@ apps/web/playwright-report/
 apps/web/.env.local
 # real people added to the demo company locally (your own Slack/Google accounts)
 kayzen/local-people.json
+backups/

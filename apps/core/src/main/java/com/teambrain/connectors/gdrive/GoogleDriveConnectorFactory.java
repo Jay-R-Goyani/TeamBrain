@@ -11,6 +11,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -25,12 +26,16 @@ class GoogleDriveConnectorFactory implements ConnectorFactory {
     private final ConnectorEndpoints endpoints;
     private final JsonMapper json;
     private final Clock clock;
+    // a file is downloaded into memory: no larger than indexing would take
+    private final long maxFileBytesLimit;
 
-    GoogleDriveConnectorFactory(SourceHttp http, ConnectorEndpoints endpoints, JsonMapper json, Clock clock) {
+    GoogleDriveConnectorFactory(SourceHttp http, ConnectorEndpoints endpoints, JsonMapper json, Clock clock,
+            @Value("${teambrain.indexing.max-document-bytes:25000000}") long maxFileBytesLimit) {
         this.http = http;
         this.endpoints = endpoints;
         this.json = json;
         this.clock = clock;
+        this.maxFileBytesLimit = maxFileBytesLimit;
     }
 
     @Override
@@ -53,11 +58,17 @@ class GoogleDriveConnectorFactory implements ConnectorFactory {
         if (config.containsKey("tenantDomains") && !(config.get("tenantDomains") instanceof List)) {
             throw new IllegalArgumentException("config.tenantDomains must be a list of domains");
         }
+        if (config.containsKey("maxFileBytes") && !(config.get("maxFileBytes") instanceof Number n
+                && n.longValue() > 0 && n.longValue() <= maxFileBytesLimit)) {
+            throw new IllegalArgumentException("config.maxFileBytes must be a number between 1 and "
+                    + maxFileBytesLimit);
+        }
     }
 
     @Override
     public Connector create(ConnectorDefinition definition, Credentials credentials) {
-        return new GoogleDriveConnector(definition, credentials, http, endpoints.googleApi(), json, clock);
+        return new GoogleDriveConnector(definition, credentials, http, endpoints.googleApi(), json, clock,
+                maxFileBytesLimit);
     }
 
     @Override

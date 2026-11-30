@@ -15,6 +15,7 @@ import com.teambrain.permissions.Principal;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -150,6 +151,90 @@ class DocumentsVersionGuardTests {
                 .param(tenant.id()).query(Boolean.class).single();
         assertThat(deleted).isFalse();
         assertThat(changes()).containsExactly(ChangeType.CREATED, ChangeType.DELETED, ChangeType.UPDATED);
+    }
+
+    boolean deleted(String id) {
+        return jdbc.sql("SELECT deleted_at IS NOT NULL FROM document WHERE tenant_id = ? AND external_id = ?")
+                .params(tenant.id(), id).query(Boolean.class).single();
+    }
+
+    DocumentDeletion unversioned(String id) {
+        return new DocumentDeletion(tenant.id(), null, "test", id, DocumentDeletion.UNKNOWN_VERSION);
+    }
+
+    @Test
+    void deletionWithoutVersionKeepsTheVersionAndTheSameVersionRevives() {
+        documents.upsert(write("a", 3, "v3"));
+        // a sweep, a connector removal or the late check: the source didn't say at which version
+        assertThat(documents.delete(unversioned("a"))).isEqualTo(WriteOutcome.DELETED);
+        assertThat(storedVersion("a")).isEqualTo(3);
+        assertThat(deleted("a")).isTrue();
+        assertThat(documents.delete(unversioned("a"))).isEqualTo(WriteOutcome.UNCHANGED);
+        assertThat(documents.upsert(write("a", 2, "older"))).isEqualTo(WriteOutcome.STALE);
+        assertThat(deleted("a")).isTrue();
+
+        // the source lists the unchanged document again (reconnect, a sweep that was wrong)
+        assertThat(documents.upsert(write("a", 3, "v3"))).isEqualTo(WriteOutcome.UPDATED);
+        assertThat(deleted("a")).isFalse();
+        assertThat(storedText("a")).isEqualTo("v3");
+        assertThat(storedVersion("a")).isEqualTo(3);
+        // live again: the version guard is back to normal
+        assertThat(documents.upsert(write("a", 3, "v3 again"))).isEqualTo(WriteOutcome.STALE);
+        assertThat(changes()).containsExactly(ChangeType.CREATED, ChangeType.DELETED, ChangeType.UPDATED);
+    }
+
+    @Test
+    void deletionWithoutVersionThenNewerVersionRevivesToo() {
+        documents.upsert(write("a", 3, "v3"));
+        documents.delete(unversioned("a"));
+        assertThat(documents.upsert(write("a", 4, "v4"))).isEqualTo(WriteOutcome.UPDATED);
+        assertThat(storedText("a")).isEqualTo("v4");
+        assertThat(deleted("a")).isFalse();
+    }
+
+    @Test
+    void versionedDeletionStillRejectsSameAndOlderVersions() {
+        documents.upsert(write("a", 3, "v3"));
+        assertThat(documents.delete(new DocumentDeletion(tenant.id(), null, "test", "a", 4)))
+                .isEqualTo(WriteOutcome.DELETED);
+        assertThat(documents.upsert(write("a", 4, "v4"))).isEqualTo(WriteOutcome.STALE);
+        assertThat(documents.upsert(write("a", 3, "v3"))).isEqualTo(WriteOutcome.STALE);
+        assertThat(deleted("a")).isTrue();
+        // a later unversioned deletion (sweep) doesn't weaken it
+        assertThat(documents.delete(unversioned("a"))).isEqualTo(WriteOutcome.UNCHANGED);
+        assertThat(documents.upsert(write("a", 4, "v4"))).isEqualTo(WriteOutcome.STALE);
+        assertThat(documents.upsert(write("a", 5, "v5"))).isEqualTo(WriteOutcome.UPDATED);
+        assertThat(deleted("a")).isFalse();
+    }
+
+    @Test
+    void versionedDeletionOfAnUnversionedTombstonePinsItsVersion() {
+        documents.upsert(write("a", 3, "v3"));
+        documents.delete(unversioned("a"));
+        // the source now says: deleted at version 3
+        assertThat(documents.delete(new DocumentDeletion(tenant.id(), null, "test", "a", 3)))
+                .isEqualTo(WriteOutcome.UNCHANGED);
+        assertThat(documents.upsert(write("a", 3, "v3"))).isEqualTo(WriteOutcome.STALE);
+        assertThat(documents.upsert(write("a", 4, "v4"))).isEqualTo(WriteOutcome.UPDATED);
+    }
+
+    @Test
+    void deletionWithoutVersionOfAnUnknownDocumentDoesNotBlockIt() {
+        assertThat(documents.delete(unversioned("ghost"))).isEqualTo(WriteOutcome.UNCHANGED);
+        assertThat(deleted("ghost")).isTrue();
+        assertThat(documents.upsert(write("ghost", 1, "exists after all"))).isEqualTo(WriteOutcome.UPDATED);
+        assertThat(deleted("ghost")).isFalse();
+        assertThat(storedText("ghost")).isEqualTo("exists after all");
+    }
+
+    @Test
+    void lateCheckDeletionCanBeUndoneByTheSource() {
+        documents.upsert(write("a", 2, "v2"));
+        UUID id = jdbc.sql("SELECT id FROM document WHERE tenant_id = ? AND external_id = 'a'")
+                .param(tenant.id()).query(UUID.class).single();
+        assertThat(documents.deleteChecked(tenant.id(), id)).isEqualTo(WriteOutcome.DELETED);
+        assertThat(documents.upsert(write("a", 2, "v2"))).isEqualTo(WriteOutcome.UPDATED);
+        assertThat(deleted("a")).isFalse();
     }
 
     @Test

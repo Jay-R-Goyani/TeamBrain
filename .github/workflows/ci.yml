@@ -50,8 +50,9 @@ jobs:
           TB_REQUIRE_KAYZEN_DATA: "true"
       # deterministic models (hashing embedder, extractive answers): fails on any security failure
       # (unauthorized retrieval/context/citation, cross-tenant leak, prompt injection) or on quality
-      # below the recorded floors
-      - name: Search and answer evaluation
+      # below the recorded floors. Includes the Kayzen product evaluation (ownership, experts,
+      # incidents, restricted HR content, injection, planner intent; evals/results/kayzen-<run>).
+      - name: Search, answer and Kayzen product evaluation
         run: ./gradlew evaluation --no-daemon
       - name: Upload evaluation report
         if: always()
@@ -99,6 +100,9 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
+      # known vulnerabilities in what ships to browsers (dev tooling excluded)
+      - name: Dependency audit (runtime)
+        run: npm audit --omit=dev --audit-level=high
       - name: Generated API types match docs/api/openapi.json
         run: npm run gen:api && git diff --exit-code src/api/schema.d.ts
       - run: npm run typecheck
@@ -126,14 +130,55 @@ jobs:
       - run: python -m pytest -q
 
   config:
-    name: Compose, scripts and config files
+    name: Compose, scripts, config files and secrets scan
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - name: Validate docker compose file with the example env
-        run: cp .env.example .env && docker compose -f infra/docker-compose.yml config --quiet
+        with:
+          fetch-depth: 0  # the secrets scan reads the whole history
+      - name: Validate docker compose files with the example envs
+        run: |
+          cp .env.example .env && docker compose -f infra/docker-compose.yml config --quiet
+          docker compose -f infra/deploy/docker-compose.yml --env-file infra/deploy/.env.example config --quiet
       - name: Shell syntax
-        run: bash -n infra/scripts/*.sh apps/core/scripts/*.sh
+        run: bash -n infra/scripts/*.sh apps/core/scripts/*.sh infra/deploy/scripts/*.sh infra/deploy/postgres/*.sh \
+          apps/web/docker/*.envsh
+      # committed credentials (tokens, keys, passwords) anywhere in the tree
+      - name: Secrets scan
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --config /repo/.gitleaks.toml --redact --no-banner
       - name: Keycloak realm is valid JSON
         run: python3 -m json.tool infra/keycloak/teambrain-realm.json > /dev/null
+
+  images:
+    name: Container images (core, web)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build core
+        uses: docker/build-push-action@v7
+        with:
+          context: apps/core
+          push: false
+          tags: teambrain/core:ci
+          cache-from: type=gha,scope=core
+          cache-to: type=gha,mode=max,scope=core
+      - name: Build web
+        uses: docker/build-push-action@v7
+        with:
+          context: apps/web
+          push: false
+          load: true
+          tags: teambrain/web:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+      # the web image refuses to start without its runtime settings, and serves them when given
+      - name: Web image starts and serves its runtime config
+        run: |
+          ! docker run --rm teambrain/web:ci 2>/dev/null
+          docker run -d --name web -p 8080:8080 -e OIDC_AUTHORITY=https://auth.example.com/realms/teambrain teambrain/web:ci
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8080/config.js | grep -q auth.example.com
+          curl -fsSI http://127.0.0.1:8080/ | grep -qi "content-security-policy: .*auth.example.com"

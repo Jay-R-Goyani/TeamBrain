@@ -65,9 +65,18 @@ public final class Planner {
         }
     }
 
-    private static final Pattern JIRA = Pattern.compile("(?i)\\b(?:create|open|file|raise|log|make)\\b.{0,40}\\b(?:jira|ticket|issue|task)\\b"
-            + "|\\bjira (?:ticket|issue|task)\\b");
-    private static final Pattern SLACK = Pattern.compile("(?i)\\b(?:draft|write|post|send|prepare)\\b.{0,40}\\b(?:slack|message|announcement)\\b");
+    // an action only when the request asks for one: an instruction at its start ("Create a Jira task
+    // for...", "Please draft a Slack message..."), never a question about the tool ("How do I log in
+    // to Jira?", "Who should I send a message to?")
+    private static final String POLITE = "^\\s*(?:(?:please|pls|kindly|can you|could you|would you|will you|go ahead and|let's|"
+            + "i(?:'d| would) like you to|i want you to|i need you to|help me)\\s+)*";
+    private static final Pattern JIRA = Pattern.compile("(?i)" + POLITE + "(?:(?:create|open|file|raise|log|make|add)\\b.{0,40}"
+            + "\\b(?:jira|ticket|issue|task)\\b|(?:a\\s+|new\\s+)?jira (?:ticket|issue|task)\\b)");
+    private static final Pattern SLACK = Pattern.compile("(?i)" + POLITE + "(?:draft|write|post|send|prepare|compose)\\b.{0,40}"
+            + "\\b(?:slack|message|announcement|update)\\b");
+    // "Who owns the slow checkout API?" is about ownership even though it says "slow"
+    private static final Pattern OWNERSHIP_LEAD = Pattern.compile("(?i)^\\s*(?:who owns|which team owns|what team owns|"
+            + "which team is responsible|who is responsible|who maintains|who leads|owner of)\\b");
     private static final Pattern CHANNEL = Pattern.compile("#([a-z0-9][a-z0-9._-]{0,79})");
     private static final Pattern INCIDENT = Pattern.compile("(?i)\\b(incident|outage|rca|post-?mortem|root cause)\\b");
     private static final Pattern INVESTIGATE = Pattern.compile("(?i)\\b(investigate|why is|why are|why was|why were|delayed|delay|"
@@ -119,8 +128,8 @@ public final class Planner {
                     })), null);
         }
         boolean people = AnswerService.asksForPeople(q);
-        boolean incident = INCIDENT.matcher(q).find();
-        boolean investigate = INVESTIGATE.matcher(q).find();
+        boolean incident = INCIDENT.matcher(q).find() && !OWNERSHIP_LEAD.matcher(q).find();
+        boolean investigate = INVESTIGATE.matcher(q).find() && !OWNERSHIP_LEAD.matcher(q).find();
         if (incident) {
             var calls = new ArrayList<Call>();
             calls.add(Call.of("RetrieveIncident", new Query(subject, 6)));

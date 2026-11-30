@@ -22,7 +22,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
 // Authorization-code flow plus refresh. Tokens live in connector_secret under oauth.*.
@@ -44,7 +46,11 @@ public class OAuthTokens {
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
-    OAuthTokens(JdbcClient jdbc, SecretStore secrets, SourceHttp http, ConnectorEndpoints endpoints, Clock clock) {
+    private final TransactionTemplate tx;
+
+    OAuthTokens(JdbcClient jdbc, SecretStore secrets, SourceHttp http, ConnectorEndpoints endpoints, Clock clock,
+            PlatformTransactionManager transactions) {
+        this.tx = new TransactionTemplate(transactions);
         this.jdbc = jdbc;
         this.secrets = secrets;
         this.http = http;
@@ -102,16 +108,57 @@ public class OAuthTokens {
         return token;
     }
 
+    // a refresh failure carried out of the transaction (which rolls back); reauthorize = the provider refused it
+    private static final class RefreshFailed extends RuntimeException {
+        final transient ConnectorException cause;
+        final boolean reauthorize;
+
+        RefreshFailed(ConnectorException cause, boolean reauthorize) {
+            super(cause.getMessage(), null, false, false);
+            this.cause = cause;
+            this.reauthorize = reauthorize;
+        }
+    }
+
+    // advisory locks with two keys live apart from the one-key session locks of syncs (ConnectorLocks)
+    private static final int REFRESH_LOCK_CLASS = 0x0A07;
+
+    /**
+     * A valid access token, refreshed when it is about to expire. The refresh runs under a
+     * per-connector transaction lock shared by every instance, re-reads the token first (another
+     * instance may just have refreshed it), and stores access token, rotated refresh token and expiry
+     * in one transaction: a race or a crash can't lose the refresh token Atlassian rotates.
+     */
     public synchronized String accessToken(ConnectorDefinition def, OAuthSpec spec) throws ConnectorException {
+        String valid = valid(def);
+        if (valid != null) {
+            return valid;
+        }
+        try {
+            return tx.execute(status -> {
+                jdbc.sql("SELECT 1 FROM pg_advisory_xact_lock(?, ?)").params(REFRESH_LOCK_CLASS, def.id().hashCode())
+                        .query(Integer.class).single();
+                String again = valid(def);
+                return again != null ? again : refresh(def, spec);
+            });
+        } catch (RefreshFailed e) {
+            if (e.reauthorize) {
+                markReauthorize(def.id());
+            }
+            throw e.cause;
+        }
+    }
+
+    private String valid(ConnectorDefinition def) {
         var access = secrets.get(def.id(), ACCESS);
         var expires = secrets.get(def.id(), EXPIRES).map(Instant::parse);
-        if (access.isPresent() && (expires.isEmpty() || expires.get().minus(EXPIRY_SKEW).isAfter(clock.instant()))) {
-            return access.get();
-        }
-        String refresh = secrets.get(def.id(), REFRESH).orElseThrow(() -> {
-            markReauthorize(def.id());
-            return ConnectorException.auth("access token expired and there is no refresh token; reauthorize");
-        });
+        return access.isPresent() && (expires.isEmpty() || expires.get().minus(EXPIRY_SKEW).isAfter(clock.instant()))
+                ? access.get() : null;
+    }
+
+    private String refresh(ConnectorDefinition def, OAuthSpec spec) {
+        String refresh = secrets.get(def.id(), REFRESH).orElseThrow(() -> new RefreshFailed(
+                ConnectorException.auth("access token expired and there is no refresh token; reauthorize"), true));
         JsonNode token;
         try {
             token = http.postForm(spec.tokenUrl(), Map.of(
@@ -121,17 +168,20 @@ public class OAuthTokens {
                     "client_secret", secrets.get(def.id(), "clientSecret").orElse("")), null);
         } catch (ConnectorException e) {
             if (e.retryable()) {
-                throw e;
+                throw new RefreshFailed(e, false);
             }
             // invalid_grant and friends: the user revoked access or the token rotated away
-            markReauthorize(def.id());
-            throw ConnectorException.auth("token refresh rejected; reauthorize the connector");
+            throw new RefreshFailed(ConnectorException.auth("token refresh rejected; reauthorize the connector"), true);
         }
         if (token.has("ok") && !token.path("ok").asBoolean()) {
-            markReauthorize(def.id());
-            throw ConnectorException.auth("token refresh rejected: " + token.path("error").asString("unknown"));
+            throw new RefreshFailed(ConnectorException.auth("token refresh rejected: " + token.path("error").asString("unknown")),
+                    true);
         }
-        store(def, token);
+        try {
+            store(def, token);
+        } catch (ConnectorException e) {
+            throw new RefreshFailed(e, false);
+        }
         log.debug("Refreshed access token for connector {}", def.id());
         return token.path("access_token").asString();
     }

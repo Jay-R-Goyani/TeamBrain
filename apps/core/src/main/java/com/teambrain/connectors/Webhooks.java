@@ -34,6 +34,9 @@ public class Webhooks {
 
     private static final Logger log = LoggerFactory.getLogger(Webhooks.class);
     private static final Duration SLACK_MAX_AGE = Duration.ofMinutes(5);
+    // one answer for every rejection (unknown connector, wrong type, no secret, bad or stale signature),
+    // so a caller without the secret learns nothing about which connectors exist or what they are
+    private static final Reply REJECTED = new Reply(401, "invalid webhook");
 
     public record Reply(int status, String body) {
     }
@@ -61,13 +64,13 @@ public class Webhooks {
     public Reply receive(UUID connectorId, Map<String, String> headers, byte[] body) {
         var row = connectors.find(connectorId).orElse(null);
         if (row == null) {
-            return count("unknown", new Reply(404, "unknown connector"));
+            return count("unknown", REJECTED);
         }
         String type = row.definition().type();
         Reply reply = switch (type) {
             case "slack" -> slack(row.definition().id(), row.definition().tenantId(), headers, body);
             case "jira", "confluence" -> atlassian(row.definition().id(), row.definition().tenantId(), type, headers, body);
-            default -> new Reply(404, "this connector type doesn't take webhooks");
+            default -> REJECTED;
         };
         return count(type, reply);
     }
@@ -75,7 +78,7 @@ public class Webhooks {
     private Reply slack(UUID id, UUID tenantId, Map<String, String> headers, byte[] body) {
         String secret = secrets.get(id, "signingSecret").orElse(null);
         if (secret == null) {
-            return new Reply(403, "no signing secret configured");
+            return REJECTED;
         }
         String ts = headers.get("x-slack-request-timestamp");
         String signature = headers.get("x-slack-signature");
@@ -83,14 +86,14 @@ public class Webhooks {
         try {
             seconds = Long.parseLong(ts);
         } catch (RuntimeException e) {
-            return new Reply(401, "missing timestamp");
+            return REJECTED;
         }
         if (Duration.between(Instant.ofEpochSecond(seconds), clock.instant()).abs().compareTo(SLACK_MAX_AGE) > 0) {
-            return new Reply(401, "stale request");
+            return REJECTED;
         }
         String expected = "v0=" + hmac(secret, "v0:" + ts + ":" + new String(body, StandardCharsets.UTF_8));
         if (!constantTimeEquals(expected, signature)) {
-            return new Reply(401, "bad signature");
+            return REJECTED;
         }
         JsonNode payload = json.readTree(body);
         if ("url_verification".equals(payload.path("type").asString())) {
@@ -120,11 +123,11 @@ public class Webhooks {
     private Reply atlassian(UUID id, UUID tenantId, String type, Map<String, String> headers, byte[] body) {
         String secret = secrets.get(id, "webhookSecret").orElse(null);
         if (secret == null) {
-            return new Reply(403, "no webhook secret configured");
+            return REJECTED;
         }
         String expected = "sha256=" + hmac(secret, body);
         if (!constantTimeEquals(expected, headers.get("x-hub-signature"))) {
-            return new Reply(401, "bad signature");
+            return REJECTED;
         }
         JsonNode payload = json.readTree(body);
         String eventType = payload.path("webhookEvent").asString(payload.path("eventType").asString("unknown"));

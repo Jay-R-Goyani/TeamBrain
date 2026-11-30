@@ -4,9 +4,11 @@ import static com.teambrain.connectors.fakes.ConnectorFixtures.doc;
 import static com.teambrain.connectors.fakes.ConnectorFixtures.live;
 import static com.teambrain.connectors.fakes.FakeConfluence.read;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.teambrain.IntegrationTest;
 import com.teambrain.connectors.ConnectorTestSupport.EventLog;
+import com.teambrain.connectors.atlassian.AtlassianSites;
 import com.teambrain.connectors.fakes.FakeConfluence;
 import com.teambrain.connectors.fakes.FakeSources;
 import com.teambrain.documents.DocumentChanged.ChangeType;
@@ -192,7 +194,39 @@ class ConfluenceConnectorTests {
         assertThat(webhooks.receive(connector.id(), Map.of(), bytes(body)).status()).isEqualTo(401);
         assertThat(webhook(body, "same-id").body()).isEqualTo("ok");
         assertThat(webhook(body, "same-id").body()).isEqualTo("duplicate");
-        assertThat(webhooks.receive(UUID.randomUUID(), Map.of(), bytes(body)).status()).isEqualTo(404);
+        // an unknown connector looks exactly like a bad signature: nothing to learn about what exists
+        var unknown = webhooks.receive(UUID.randomUUID(), Map.of(), bytes(body));
+        var unsigned = webhooks.receive(connector.id(), Map.of(), bytes(body));
+        assertThat(unknown).isEqualTo(unsigned);
+        assertThat(unknown.status()).isEqualTo(401);
+    }
+
+    @Test
+    void siteUrlMustBeAnAtlassianCloudSite() {
+        for (String site : List.of("http://169.254.169.254/latest", "https://intranet.example.com",
+                "https://kayzen.atlassian.net.evil.test", "https://evil.test/.atlassian.net", "http://kayzen.atlassian.net",
+                "https://user@kayzen.atlassian.net", "https://kayzen.atlassian.net:8443", "http://localhost.evil.test")) {
+            assertThatThrownBy(() -> connectors.update(connector.id(), new UpdateConnector(null,
+                    Map.of("siteUrl", site, "email", conf.email), null, null, null, false, false)))
+                    .as(site).isInstanceOf(ConnectorErrors.Invalid.class).hasMessageContaining("siteUrl");
+        }
+        var sites = new AtlassianSites(List.of(".atlassian.net"), false);
+        assertThat(sites.check("https://kayzen.atlassian.net").getHost()).isEqualTo("kayzen.atlassian.net");
+        assertThat(sites.check("https://kayzen.atlassian.net/wiki/").getHost()).isEqualTo("kayzen.atlassian.net");
+        // local test doubles only when this server's Atlassian endpoints are local themselves
+        assertThatThrownBy(() -> sites.check("http://127.0.0.1:8080")).isInstanceOf(IllegalArgumentException.class);
+        assertThat(new AtlassianSites(List.of(".atlassian.net"), true)
+                .check("http://127.0.0.1:8080/confluence").getPort()).isEqualTo(8080);
+    }
+
+    @Test
+    void aStoredSiteOutsideTheAllowListIsNotCalled() {
+        // e.g. written before the check existed
+        jdbc.sql("UPDATE connector SET config = config || '{\"siteUrl\": \"https://intranet.example.com\"}'::jsonb "
+                + "WHERE id = ?").param(connector.id()).update();
+        var result = connectors.syncNow(connector.id());
+        assertThat(result.status()).isEqualTo(SyncResult.Status.FAILED);
+        assertThat(result.error()).contains("siteUrl");
     }
 
     @Test

@@ -22,7 +22,9 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ProblemDetail handleUnexpected(Exception ex) {
-        String errorId = UUID.randomUUID().toString();
+        // the request id when there is one, so the caller's quote finds every log line of the request
+        String requestId = RequestIdFilter.current();
+        String errorId = requestId != null ? requestId : UUID.randomUUID().toString();
         log.error("Unhandled exception, errorId={}", errorId, ex);
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(

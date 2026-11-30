@@ -1,0 +1,24 @@
+# TLS termination for TeamBrain. TLS_ISSUER: "internal" (Caddy's own CA, for a rehearsal on
+# *.localhost) or an e-mail address for automatic Let's Encrypt certificates on real domains.
+{
+	admin off
+}
+
+{$TEAMBRAIN_DOMAIN} {
+	tls {$TLS_ISSUER}
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy web:8080 {
+		# streamed answers
+		flush_interval -1
+	}
+}
+
+{$AUTH_DOMAIN} {
+	tls {$TLS_ISSUER}
+	header Strict-Transport-Security "max-age=31536000"
+	# the admin console isn't reachable from outside; use the host-bound port
+	@admin path /admin /admin/*
+	respond @admin 404
+	reverse_proxy keycloak:8080
+}
