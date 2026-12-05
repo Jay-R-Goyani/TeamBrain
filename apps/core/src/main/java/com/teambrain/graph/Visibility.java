@@ -57,9 +57,10 @@ final class Visibility {
             return;
         }
         var infos = search.documents(user, todo);
+        var decisions = access.canReadAll(user, infos.keySet());
         for (UUID id : todo) {
             var info = infos.get(id);
-            boolean ok = info != null && access.canRead(user, id).allowed();
+            boolean ok = info != null && decisions.containsKey(id) && decisions.get(id).allowed();
             checked.put(id, ok);
             if (ok) {
                 readable.put(id, info);

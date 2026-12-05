@@ -9,6 +9,7 @@ import com.teambrain.connectors.spi.ConnectorDefinition;
 import com.teambrain.connectors.spi.ConnectorException;
 import com.teambrain.connectors.spi.Credentials;
 import com.teambrain.connectors.spi.DeletedDocument;
+import com.teambrain.connectors.spi.IssueWriter;
 import com.teambrain.connectors.spi.SourceDocument;
 import com.teambrain.connectors.spi.SourcePermissions;
 import com.teambrain.connectors.spi.SyncContext;
@@ -44,14 +45,14 @@ import tools.jackson.databind.json.JsonMapper;
  * roles, reporter/assignee/project lead, "anyone", or an application role (any licensed user).
  * Application roles only become tenant-wide if config.applicationRoleAccess = "tenant".
  */
-class JiraConnector implements Connector {
+class JiraConnector implements Connector, IssueWriter {
 
     private static final Logger log = LoggerFactory.getLogger(JiraConnector.class);
 
     private static final DateTimeFormatter JQL_TIME = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm").withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter JIRA_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSZ");
-    private static final String FIELDS = "summary,description,status,project,issuetype,labels,assignee,reporter,"
-            + "created,updated,security,comment";
+    private static final String FIELDS = "summary,description,status,project,issuetype,priority,labels,assignee,"
+            + "reporter,created,updated,resolutiondate,security,comment";
 
     private final ConnectorDefinition def;
     private final AtlassianSites sites;
@@ -100,6 +101,65 @@ class JiraConnector implements Connector {
             client = AtlassianClient.create(def, credentials, http, gateway, "jira", sites);
         }
         return client;
+    }
+
+    /**
+     * Creates the approved issue as the connector's account (whatever it may do in Jira). The issue carries
+     * the action's marker label; an issue already carrying it is returned instead, so a retry never creates a
+     * second one. Without a project key in the payload, the connector's only configured project is used.
+     */
+    @Override
+    public CreatedIssue createIssue(NewIssue issue) throws ConnectorException {
+        String marker = issue.marker() == null ? "" : issue.marker().replaceAll("[^A-Za-z0-9_-]", "");
+        if (marker.isEmpty()) {
+            throw ConnectorException.permanent("an approved action needs its marker label");
+        }
+        String project = issue.projectKey() != null && !issue.projectKey().isBlank() ? issue.projectKey()
+                : projects.size() == 1 ? projects.getFirst() : null;
+        if (project == null) {
+            throw ConnectorException.permanent("no Jira project chosen: edit the proposal's project key before approving");
+        }
+        JsonNode found = client().get("/rest/api/3/search/jql?maxResults=1&fields=summary&jql="
+                + SourceHttp.enc("labels = \"" + marker + "\""));
+        for (JsonNode existing : found.path("issues")) {
+            String key = existing.path("key").asString();
+            return new CreatedIssue(key, site + "/browse/" + key, true);
+        }
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("project", Map.of("key", project));
+        fields.put("issuetype", Map.of("name", issue.issueType() == null ? "Task" : issue.issueType()));
+        fields.put("summary", issue.summary());
+        fields.put("description", adf(issue.description() == null ? "" : issue.description()));
+        fields.put("labels", List.of(marker, "teambrain"));
+        if (issue.priority() != null) {
+            fields.put("priority", Map.of("name", issue.priority()));
+        }
+        JsonNode created;
+        try {
+            created = client().post("/rest/api/3/issue", Map.of("fields", fields));
+        } catch (ConnectorException e) {
+            if (issue.priority() == null || e.kind() != ConnectorException.Kind.PERMANENT) {
+                throw e;
+            }
+            // some projects don't show the priority field: create without it rather than fail
+            fields.remove("priority");
+            created = client().post("/rest/api/3/issue", Map.of("fields", fields));
+        }
+        String key = created.path("key").asString();
+        if (key.isEmpty()) {
+            throw ConnectorException.permanent("Jira didn't return the new issue's key");
+        }
+        return new CreatedIssue(key, site + "/browse/" + key, false);
+    }
+
+    // Atlassian Document Format: one paragraph per line, plain text
+    private static Map<String, Object> adf(String text) {
+        var content = new ArrayList<Object>();
+        for (String line : text.split("\\n")) {
+            content.add(line.isBlank() ? Map.of("type", "paragraph", "content", List.of())
+                    : Map.of("type", "paragraph", "content", List.of(Map.of("type", "text", "text", line))));
+        }
+        return Map.of("type", "doc", "version", 1, "content", content);
     }
 
     @Override
@@ -207,7 +267,7 @@ class JiraConnector implements Connector {
         if (level != null) {
             sets.add(resolve(level(level, project), reporter, assignee));
         }
-        var resolved = Grants.intersect(sets, ctx.tenantSlug(), JiraConnectorFactory.TYPE, this::groupMembers);
+        var resolved = Grants.intersect(sets, ctx.tenantSlug(), def.sourceKey(), this::groupMembers);
 
         var text = new StringBuilder(key).append(": ").append(f.path("summary").asString("")).append("\n\n")
                 .append("Status: ").append(f.path("status").path("name").asString("")).append('\n')
@@ -234,10 +294,13 @@ class JiraConnector implements Connector {
         metadata.put("project", project);
         metadata.put("status", f.path("status").path("name").asString(""));
         metadata.put("issueType", f.path("issuetype").path("name").asString(""));
+        metadata.put("priority", f.path("priority").path("name").asString(""));
+        metadata.put("statusCategory", f.path("status").path("statusCategory").path("key").asString(""));
         metadata.put("labels", labels(f.path("labels")));
         metadata.put("reporter", reporter == null ? "" : reporter);
         metadata.put("assignee", assignee == null ? "" : assignee);
         metadata.put("created", f.path("created").asString(""));
+        metadata.put("resolved", f.path("resolutiondate").asString(""));
         if (level != null) {
             metadata.put("securityLevel", f.path("security").path("name").asString(level));
         }

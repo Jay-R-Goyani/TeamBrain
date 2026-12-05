@@ -86,3 +86,10 @@ Deletion latency: seconds with webhooks, up to 30 min without.
 | everything quarantined | the account can't read permission schemes: use a Jira admin / add `manage:jira-configuration` |
 | ACLs contain `application-role:any` only | the scheme grants Browse to all licensed users; consider `applicationRoleAccess: tenant` |
 | `rateLimited` in runs | Jira Cloud rate limits; the engine honours Retry-After |
+
+## Creating issues (live actions)
+
+With `TEAMBRAIN_ACTION_MODE=live`, an approved "create Jira issue" proposal is created through this connection.
+API-token connections act with the token owner's rights; OAuth connections need `"allowIssueCreation": true`, which
+adds the `write:jira-work` scope (authorize again after setting it). With one configured `projects` entry, it's the
+default project. Every created issue is labelled `teambrain` and `teambrain-<action id>`.

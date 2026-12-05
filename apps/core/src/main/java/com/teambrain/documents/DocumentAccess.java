@@ -15,6 +15,10 @@ import com.teambrain.permissions.UserRef;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
+import java.time.Duration;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -61,6 +65,8 @@ public class DocumentAccess {
     private final MeterRegistry meters;
     private final Clock clock;
     private final ExecutorService checks = Executors.newVirtualThreadPerTaskExecutor();
+    // late checks of a result page, in parallel (each may wait on a source)
+    private final ExecutorService pages = Executors.newVirtualThreadPerTaskExecutor();
     private final Semaphore checkSlots;
 
     DocumentAccess(AccessPrincipals principals, DocumentReads reads, Documents documents,
@@ -165,7 +171,77 @@ public class DocumentAccess {
 
     // asks the source, then stores what it said: the new ACL, or a tombstone
     private Result askAndApply(DocumentPermissions doc) {
-        Result result = askSource(doc);
+        var checker = sourceCheck.getIfAvailable();
+        if (checker == null || doc.connectorId() == null) {
+            return Result.unsupported();
+        }
+        if (!checkSlots.tryAcquire()) {
+            return Result.unavailable("too many concurrent source checks");
+        }
+        var sample = Timer.start(meters);
+        Future<Result> task;
+        try {
+            // the slot is held until the call really ends, timed out or not, so the cap limits load on the
+            // source. The answer is stored by the task itself: a check that misses the caller's timeout still
+            // refreshes the document for the next request (up to the background limit)
+            task = checks.submit(() -> {
+                try {
+                    return apply(doc, checker.check(doc.tenantId(), doc.connectorId(), doc.externalId()));
+                } finally {
+                    checkSlots.release();
+                }
+            });
+        } catch (RuntimeException e) {
+            checkSlots.release();
+            return Result.unavailable("couldn't start the source check");
+        }
+        var timeout = props.sourceCheckTimeout(doc.source());
+        Result result;
+        try {
+            result = task.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            finishInBackground(task, timeout);
+            result = Result.unavailable("timeout");
+            security.warn("source check failed document={} connector={} detail=timeout", doc.id(), doc.connectorId());
+            events.publishEvent(new SecurityEvent(doc.tenantId(), "system", "permissions.source_check_failed",
+                    "document", doc.id().toString(), Map.of("detail", "timeout")));
+        } catch (ExecutionException e) {
+            result = Result.unavailable(e.getCause().getClass().getSimpleName());
+            security.warn("source check failed document={} connector={} detail={}", doc.id(), doc.connectorId(),
+                    result.detail());
+            events.publishEvent(new SecurityEvent(doc.tenantId(), "system", "permissions.source_check_failed",
+                    "document", doc.id().toString(), Map.of("detail", result.detail())));
+        } catch (InterruptedException e) {
+            task.cancel(true);
+            Thread.currentThread().interrupt();
+            result = Result.unavailable("interrupted");
+        }
+        sample.stop(meters.timer("teambrain.permissions.source_checks", "result",
+                result.status() == Status.UNAVAILABLE && "timeout".equals(result.detail()) ? "timeout"
+                        : result.status().name().toLowerCase()));
+        return result;
+    }
+
+    // lets a slow check finish and store its answer, but no longer than the background limit
+    private void finishInBackground(Future<Result> task, Duration waited) {
+        long left = Math.max(0, props.sourceCheckBackgroundLimit().minus(waited).toMillis());
+        try {
+            checks.submit(() -> {
+                try {
+                    task.get(left, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException | InterruptedException e) {
+                    task.cancel(true);
+                } catch (ExecutionException e) {
+                    // already counted by the caller as a timeout
+                }
+                return null;
+            });
+        } catch (RuntimeException e) {
+            task.cancel(true);
+        }
+    }
+
+    private Result apply(DocumentPermissions doc, Result result) {
         switch (result.status()) {
             case UNAVAILABLE -> {
                 security.warn("source check failed document={} connector={} detail={}", doc.id(), doc.connectorId(),
@@ -191,46 +267,36 @@ public class DocumentAccess {
         return result;
     }
 
-    private Result askSource(DocumentPermissions doc) {
-        var checker = sourceCheck.getIfAvailable();
-        if (checker == null || doc.connectorId() == null) {
-            return Result.unsupported();
+    /**
+     * {@link #canRead} for several documents at once, as a result page needs: documents whose
+     * permissions must be re-checked at their source are checked in parallel, so a page costs one
+     * source round trip rather than one per document. Same rules, same decisions.
+     */
+    public Map<UUID, AccessDecision> canReadAll(UserRef user, Collection<UUID> documentIds) {
+        var ids = new LinkedHashSet<>(documentIds);
+        ids.remove(null);
+        var out = new LinkedHashMap<UUID, AccessDecision>();
+        if (ids.size() <= 1) {
+            ids.forEach(id -> out.put(id, canRead(user, id)));
+            return out;
         }
-        if (!checkSlots.tryAcquire()) {
-            return Result.unavailable("too many concurrent source checks");
+        var futures = new LinkedHashMap<UUID, Future<AccessDecision>>();
+        for (UUID id : ids) {
+            futures.put(id, pages.submit(() -> canRead(user, id)));
         }
-        var sample = Timer.start(meters);
-        Future<Result> task;
-        try {
-            // the slot is held until the call really ends, timed out or not, so the cap limits load on the source
-            task = checks.submit(() -> {
-                try {
-                    return checker.check(doc.tenantId(), doc.connectorId(), doc.externalId());
-                } finally {
-                    checkSlots.release();
-                }
-            });
-        } catch (RuntimeException e) {
-            checkSlots.release();
-            return Result.unavailable("couldn't start the source check");
+        for (var e : futures.entrySet()) {
+            try {
+                out.put(e.getKey(), e.getValue().get());
+            } catch (ExecutionException ex) {
+                out.put(e.getKey(), AccessDecision.deny(Reason.ERROR));
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                futures.values().forEach(f -> f.cancel(true));
+                ids.forEach(id -> out.putIfAbsent(id, AccessDecision.deny(Reason.ERROR)));
+                return out;
+            }
         }
-        Result result;
-        try {
-            result = task.get(props.sourceCheckTimeout().toMillis(), TimeUnit.MILLISECONDS);
-        } catch (TimeoutException e) {
-            task.cancel(true);
-            result = Result.unavailable("timeout");
-        } catch (ExecutionException e) {
-            result = Result.unavailable(e.getCause().getClass().getSimpleName());
-        } catch (InterruptedException e) {
-            task.cancel(true);
-            Thread.currentThread().interrupt();
-            result = Result.unavailable("interrupted");
-        }
-        sample.stop(meters.timer("teambrain.permissions.source_checks", "result",
-                result.status() == Status.UNAVAILABLE && "timeout".equals(result.detail()) ? "timeout"
-                        : result.status().name().toLowerCase()));
-        return result;
+        return out;
     }
 
     /** Admin: permission metadata of a document (no content). */

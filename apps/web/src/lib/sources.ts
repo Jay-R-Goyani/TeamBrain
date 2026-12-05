@@ -8,8 +8,16 @@ const LABELS: Record<string, string> = {
   "gitlab-handbook": "GitLab Handbook",
 };
 
+/** The connector type behind a source: a workspace's second Jira site is "jira.eu". */
+export function sourceType(source: string) {
+  const dot = source.indexOf(".");
+  return dot < 0 ? source : source.slice(0, dot);
+}
+
 export function sourceLabel(source: string) {
-  return LABELS[source] ?? source;
+  const type = sourceType(source);
+  const label = LABELS[type] ?? type;
+  return type === source ? label : `${label} (${source.slice(type.length + 1)})`;
 }
 
 /** What kind of thing a document is, from its type: drives the icon and the label on source chips. */

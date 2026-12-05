@@ -128,10 +128,12 @@ public class SearchService {
         // never shifts the next page onto a result already shown
         int index = request.offset() != null ? Math.max(0, request.offset()) : page * size;
         var window = new ArrayList<DocCandidate>();
-        // walk the ranking from the page start, skipping anything the late check refuses
+        // walk the ranking from the page start, skipping anything the late check refuses; checked a page at a
+        // time in parallel, so documents waiting on their source don't add up
+        var late = new LateChecks(user, ranked.stream().map(c -> c.documentId).toList(), size);
         while (index < ranked.size() && window.size() < size) {
             var c = ranked.get(index++);
-            if (access.canRead(user, c.documentId).allowed()) {
+            if (late.allowed(c.documentId)) {
                 window.add(c);
             }
         }
@@ -171,14 +173,15 @@ public class SearchService {
         for (var c : chunks) {
             byDoc.computeIfAbsent(c.hit.documentId(), d -> new ArrayList<>()).add(c);
         }
-        var allowed = new HashMap<UUID, Boolean>();
         var picked = new ArrayList<FusedChunk>();
         var perDoc = new HashMap<UUID, Integer>();
-        for (var d : rankDocuments(user, q, chunks)) {
+        var ranking = rankDocuments(user, q, chunks);
+        var late = new LateChecks(user, ranking.stream().map(d -> d.documentId).toList(), Math.max(1, max));
+        for (var d : ranking) {
             if (picked.size() >= max) {
                 break;
             }
-            if (!allowed.computeIfAbsent(d.documentId, id -> access.canRead(user, id).allowed())) {
+            if (!late.allowed(d.documentId)) {
                 continue;
             }
             for (var c : byDoc.getOrDefault(d.documentId, List.of())) {
@@ -219,13 +222,13 @@ public class SearchService {
                 .map(a -> new DocumentSearch.PassageRef(a.documentId(), a.ordinal())).toList());
         var docs = passages.keySet().stream().map(DocumentSearch.PassageRef::documentId).distinct().toList();
         var infos = retrieval.documents(user, docs);
-        var allowed = new HashMap<UUID, Boolean>();
+        var allowed = access.canReadAll(user, infos.keySet());
         var out = new ArrayList<Evidence>();
         for (var a : addresses) {
             Passage p = passages.get(new DocumentSearch.PassageRef(a.documentId(), a.ordinal()));
             DocumentInfo info = infos.get(a.documentId());
-            if (p != null && info != null
-                    && allowed.computeIfAbsent(a.documentId(), d -> access.canRead(user, d).allowed())) {
+            if (p != null && info != null && allowed.containsKey(a.documentId())
+                    && allowed.get(a.documentId()).allowed()) {
                 out.add(new Evidence(info.id(), p.chunkId(), p.ordinal(), info.title(), safeUrl(info.url()), info.source(),
                         info.docType(), p.heading(), p.content(), info.updatedAt(), 0));
             }
@@ -236,12 +239,63 @@ public class SearchService {
     /** Which of these documents the user may still read right now (late check each). */
     public Set<UUID> stillReadable(UserRef user, Collection<UUID> documentIds) {
         var out = new HashSet<UUID>();
-        for (UUID id : new HashSet<>(documentIds)) {
-            if (access.canRead(user, id).allowed()) {
+        access.canReadAll(user, documentIds).forEach((id, decision) -> {
+            if (decision.allowed()) {
                 out.add(id);
             }
-        }
+        });
         return out;
+    }
+
+    /** How many readable documents match, overall and per group, with a few examples. */
+    public record Tally(long total, Map<String, Long> groups, String groupBy, boolean partial, List<UUID> examples) {
+    }
+
+    /** Stale documents re-checked at their source per count; beyond this the count is marked partial. */
+    static final int MAX_LATE_CHECKED_FOR_COUNT = 300;
+
+    /** What to count (see {@link DocumentSearch.CountQuery}): kinds, field filters, creation dates, words, grouping. */
+    public record CountFilter(List<String> docTypes, Map<String, List<String>> where, Instant createdAfter,
+            Instant createdBefore, String text, String groupBy) {
+    }
+
+    /**
+     * Counts what the user can read, never more: fresh documents are counted in SQL under the same
+     * permission predicate as search; documents whose permissions are stale only count once the late
+     * check (asking their source) confirms them, up to {@link #MAX_LATE_CHECKED_FOR_COUNT}; beyond that
+     * the result says it's partial. Examples are late-checked too.
+     */
+    public Tally count(UserRef user, CountFilter filter, int examples) {
+        var query = new DocumentSearch.CountQuery(filter.docTypes(), filter.where(), filter.createdAfter(),
+                filter.createdBefore(), filter.text(), filter.groupBy());
+        var groups = new LinkedHashMap<>(retrieval.countFresh(user, query, permissions.maxStaleness()));
+        var stale = retrieval.countStale(user, query, permissions.maxStaleness(), MAX_LATE_CHECKED_FOR_COUNT + 1);
+        boolean partial = stale.size() > MAX_LATE_CHECKED_FOR_COUNT;
+        var checked = stale.subList(0, Math.min(stale.size(), MAX_LATE_CHECKED_FOR_COUNT));
+        var allowed = access.canReadAll(user, checked.stream().map(DocumentSearch.CountCandidate::documentId).toList());
+        for (var c : checked) {
+            var decision = allowed.get(c.documentId());
+            if (decision != null && decision.allowed()) {
+                groups.merge(c.group(), 1L, Long::sum);
+            }
+        }
+        var sorted = new LinkedHashMap<String, Long>();
+        groups.entrySet().stream().filter(e -> e.getValue() > 0)
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+                .forEach(e -> sorted.put(e.getKey(), e.getValue()));
+        long total = sorted.values().stream().mapToLong(Long::longValue).sum();
+        var picked = new ArrayList<UUID>();
+        if (examples > 0 && total > 0) {
+            var candidates = retrieval.countExamples(user, query, examples * 3);
+            var ok = access.canReadAll(user, candidates);
+            for (UUID id : candidates) {
+                if (picked.size() < examples && ok.get(id) != null && ok.get(id).allowed()) {
+                    picked.add(id);
+                }
+            }
+        }
+        meters.counter("teambrain.search.counts", "partial", String.valueOf(partial)).increment();
+        return new Tally(total, query.groupBy() == null ? Map.of() : sorted, query.groupBy(), partial, picked);
     }
 
     /** Titles of readable documents; each passes the late check, like a search result. */
@@ -251,8 +305,10 @@ public class SearchService {
             return List.of();
         }
         int n = Math.max(1, Math.min(limit, 10));
-        return retrieval.titleSuggestions(user, q.text(), n * 2).stream()
-                .filter(s -> access.canRead(user, s.documentId()).allowed())
+        var suggestions = retrieval.titleSuggestions(user, q.text(), n * 2);
+        var allowed = access.canReadAll(user, suggestions.stream().map(DocumentSearch.Suggestion::documentId).toList());
+        return suggestions.stream()
+                .filter(s -> allowed.containsKey(s.documentId()) && allowed.get(s.documentId()).allowed())
                 .map(DocumentSearch.Suggestion::title).limit(n).toList();
     }
 
@@ -472,5 +528,40 @@ public class SearchService {
 
     private String rerankerName() {
         return reranker == null ? "none" : reranker.name();
+    }
+
+    /** Late checks along a ranking: asked for one document, it checks it and the next ones in parallel. */
+    private final class LateChecks {
+
+        private final UserRef user;
+        private final List<UUID> order;
+        private final Map<UUID, Integer> position = new HashMap<>();
+        private final Map<UUID, Boolean> known = new HashMap<>();
+        private final int batch;
+
+        LateChecks(UserRef user, List<UUID> order, int batch) {
+            this.user = user;
+            this.order = order;
+            this.batch = Math.max(1, batch);
+            for (int i = 0; i < order.size(); i++) {
+                position.putIfAbsent(order.get(i), i);
+            }
+        }
+
+        boolean allowed(UUID id) {
+            Boolean k = known.get(id);
+            if (k != null) {
+                return k;
+            }
+            var next = new ArrayList<UUID>();
+            next.add(id);
+            for (int i = position.getOrDefault(id, order.size()) + 1; i < order.size() && next.size() < batch; i++) {
+                if (!known.containsKey(order.get(i)) && !next.contains(order.get(i))) {
+                    next.add(order.get(i));
+                }
+            }
+            access.canReadAll(user, next).forEach((d, decision) -> known.put(d, decision.allowed()));
+            return known.getOrDefault(id, false);
+        }
     }
 }

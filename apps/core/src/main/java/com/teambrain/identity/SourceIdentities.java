@@ -316,6 +316,24 @@ public class SourceIdentities {
         return changed;
     }
 
+    /** {@link #remap} for the accounts carrying one email only: a user who just joined, or changed address. */
+    @Transactional
+    public int remapEmail(UUID tenantId, String email) {
+        var accounts = jdbc.sql("""
+                SELECT source, source_id FROM source_identity
+                WHERE tenant_id = ? AND kind = 'user' AND status <> 'deleted' AND NOT mapping_locked AND email = lower(?)""")
+                .params(tenantId, email).query((rs, n) -> new String[] {rs.getString(1), rs.getString(2)}).list();
+        int changed = 0;
+        for (String[] a : accounts) {
+            var m = map(tenantId, a[0], a[1]);
+            if (!Objects.equals(m.before(), m.after())) {
+                publish(tenantId, a[0], m, "mapping_changed");
+                changed++;
+            }
+        }
+        return changed;
+    }
+
     /** After a full pass: identities not seen in it are marked deleted and lose their memberships. */
     @Transactional
     public int sweep(UUID tenantId, String source, UUID runId) {

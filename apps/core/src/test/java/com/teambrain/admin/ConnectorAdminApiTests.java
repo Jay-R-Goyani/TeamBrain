@@ -105,10 +105,13 @@ class ConnectorAdminApiTests {
     }
 
     @Test
-    void secondConnectorOfSameTypeConflicts() {
+    void aSecondConnectorOfATypeGetsItsOwnSourceButNotTheSameName() {
         String body = "{\"tenant\": \"%s\", \"type\": \"fake\", \"name\": \"one\"}".formatted(tenant.slug());
         assertThat(create(body)).hasStatus(HttpStatus.CREATED);
-        assertThat(create(body.replace("one", "two"))).hasStatus(HttpStatus.CONFLICT);
+        assertThat(create(body.replace("one", "two"))).hasStatus(HttpStatus.CREATED);
+        assertThat(jdbc.sql("SELECT source_key FROM connector WHERE tenant_id = ? ORDER BY created_at")
+                .param(tenant.id()).query(String.class).list()).containsExactly("fake", "fake.two");
+        assertThat(create(body)).hasStatus(HttpStatus.CONFLICT);
     }
 
     @Test

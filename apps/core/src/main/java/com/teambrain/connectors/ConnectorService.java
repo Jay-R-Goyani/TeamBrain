@@ -12,6 +12,7 @@ import com.teambrain.connectors.spi.ConnectorDefinition;
 import com.teambrain.connectors.spi.ConnectorException;
 import com.teambrain.connectors.spi.ConnectorFactory;
 import com.teambrain.connectors.spi.Credentials;
+import com.teambrain.connectors.spi.IssueWriter;
 import com.teambrain.connectors.spi.SourcePermissions;
 import com.teambrain.connectors.spi.SyncContext;
 import com.teambrain.documents.Documents;
@@ -81,23 +82,46 @@ public class ConnectorService {
 
     // --- registration ---------------------------------------------------------------------
 
+    /** The type for the workspace's first connector of a type; then {@code <type>.<name>}, made unique. */
+    static String sourceKey(java.util.Set<String> taken, String type, String name) {
+        if (!taken.contains(type)) {
+            return type;
+        }
+        String base = name == null ? "" : java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFKD)
+                .replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");
+        if (base.startsWith(type + "-")) {
+            base = base.substring(type.length() + 1);
+        }
+        if (base.isEmpty() || base.equals(type)) {
+            base = "2";
+        }
+        base = base.length() > 24 ? base.substring(0, 24).replaceAll("-+$", "") : base;
+        String key = type + "." + base;
+        for (int n = 2; taken.contains(key); n++) {
+            key = type + "." + base + "-" + n;
+        }
+        return key;
+    }
+
     @Transactional
     public ConnectorView create(CreateConnector req) {
         Tenant tenant = tenants.findBySlug(req.tenant())
                 .orElseThrow(() -> new ConnectorErrors.Invalid("unknown tenant '" + req.tenant() + "'"));
         ConnectorFactory factory = factory(req.type());
         validateConfig(factory, req.config());
-        // the type is also the document source, so two connectors of one type would share documents
-        if (repository.existsForType(tenant.id(), req.type())) {
-            throw new ConnectorErrors.Conflict("tenant '" + tenant.slug() + "' already has a '" + req.type()
-                    + "' connector");
-        }
+        // its own source key, so a second connector of a type (another Jira site) never shares documents or ids
+        String sourceKey = sourceKey(repository.sourceKeys(tenant.id()), req.type(), req.name());
         checkSecretNames(req.secrets());
         if (!req.secrets().isEmpty() && !secrets.configured()) {
             throw new ConnectorErrors.Invalid("this server has no TEAMBRAIN_SECRETS_KEY, so it can't store secrets");
         }
-        UUID id = repository.insert(tenant.id(), req.type(), req.name(), req.config(), req.enabled(),
-                req.syncIntervalSeconds(), req.reconcileIntervalSeconds(), "not_required");
+        UUID id;
+        try {
+            id = repository.insert(tenant.id(), req.type(), sourceKey, req.name(), req.config(), req.enabled(),
+                    req.syncIntervalSeconds(), req.reconcileIntervalSeconds(), "not_required");
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            throw new ConnectorErrors.Conflict("this workspace already has a connector named '" + req.name() + "'");
+        }
         req.secrets().forEach((name, value) -> secrets.put(id, name, value));
         var def = row(id).definition();
         if (factory.oauth(def) != null) {
@@ -152,10 +176,10 @@ public class ConnectorService {
         Row row = row(id);
         var lock = locks.tryAcquire(id).orElseThrow(() -> new ConnectorErrors.Conflict("a sync is running; try again"));
         try {
-            int deleted = documents.deleteAll(row.definition().tenantId(), row.definition().type(), id);
+            int deleted = documents.deleteAll(row.definition().tenantId(), row.definition().sourceKey(), id);
             repository.delete(id);
             log.info("Removed connector {} ({}); {} documents deleted", row.definition().name(),
-                    row.definition().type(), deleted);
+                    row.definition().sourceKey(), deleted);
             return deleted;
         } finally {
             lock.close();
@@ -235,6 +259,49 @@ public class ConnectorService {
             return ConnectionTest.failed(redact(e.getMessage(), values));
         } catch (RuntimeException e) {
             return ConnectionTest.failed(redact(e.getClass().getSimpleName() + ": " + e.getMessage(), values));
+        }
+    }
+
+    /** Why an approved issue couldn't be created; the message is safe to show the approver. */
+    public static class WriteRefused extends RuntimeException {
+        public WriteRefused(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * Creates an issue for an approved action through the workspace's own connector of that type (Jira),
+     * as its account. The only write to a source TeamBrain makes; only called when actions run live.
+     */
+    public IssueWriter.CreatedIssue createIssue(UUID tenantId, String type, IssueWriter.NewIssue issue) {
+        var rows = repository.enabled().stream().filter(r -> r.definition().tenantId().equals(tenantId))
+                .filter(r -> r.definition().type().equals(type)).toList();
+        if (rows.isEmpty()) {
+            throw new WriteRefused("this workspace has no enabled " + type + " connection");
+        }
+        var row = rows.getFirst();
+        var def = row.definition();
+        var factory = factories.get(def.type());
+        if (factory == null || (factory.oauth(def) != null && !"authorized".equals(row.authState()))
+                || REAUTHORIZATION_REQUIRED.equals(row.authState())) {
+            throw new WriteRefused("the " + type + " connection needs to be reconnected first");
+        }
+        if (!row.tenantActive()) {
+            throw new WriteRefused("workspace suspended");
+        }
+        var connector = factory.create(def, credentials(def, new CopyOnWriteArrayList<>()));
+        if (!(connector instanceof IssueWriter writer)) {
+            throw new WriteRefused(type + " connections can't create issues");
+        }
+        try {
+            return writer.createIssue(issue);
+        } catch (ConnectorException e) {
+            if (e.kind() == ConnectorException.Kind.AUTH) {
+                throw new WriteRefused("the " + type + " account may not create this issue (check its permissions or "
+                        + "the connection's scopes)");
+            }
+            // the message is the connector's own (no secrets: SourceHttp masks them)
+            throw new WriteRefused(type + " refused the issue: " + e.getMessage());
         }
     }
 

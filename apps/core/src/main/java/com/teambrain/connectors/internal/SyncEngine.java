@@ -127,7 +127,7 @@ public class SyncEngine {
                 SyncPage page = fetchWithRetry(connector, cursor, context, counts, def.type());
 
                 if (page.identities() != null && !page.identities().isEmpty()) {
-                    var r = identities.apply(def.tenantId(), def.type(), page.identities(),
+                    var r = identities.apply(def.tenantId(), def.sourceKey(), page.identities(),
                             reconcile ? start.runId() : null);
                     counts.identities += r.users() + r.groups();
                     sawIdentities = true;
@@ -153,11 +153,11 @@ public class SyncEngine {
                     }
                 }
                 for (DeletedDocument d : page.deletions()) {
-                    counts.outcomes.merge(documents.delete(new DocumentDeletion(def.tenantId(), def.id(), def.type(),
+                    counts.outcomes.merge(documents.delete(new DocumentDeletion(def.tenantId(), def.id(), def.sourceKey(),
                             d.externalId(), d.version())), 1, Integer::sum);
                 }
                 if (reconcile) {
-                    documents.markSeen(def.tenantId(), def.type(), seen, start.runId());
+                    documents.markSeen(def.tenantId(), def.sourceKey(), seen, start.runId());
                 }
                 sweeps.addAll(page.sweeps());
                 counts.pages++;
@@ -171,11 +171,11 @@ public class SyncEngine {
                 }
             }
             for (SweepScope scope : sweeps) {
-                counts.swept += documents.sweep(def.tenantId(), def.type(), def.id(), start.runId(),
+                counts.swept += documents.sweep(def.tenantId(), def.sourceKey(), def.id(), start.runId(),
                         scope.externalIdPrefix(), scope.notBefore());
             }
             if (reconcile && sawIdentities) {
-                identities.sweep(def.tenantId(), def.type(), start.runId());
+                identities.sweep(def.tenantId(), def.sourceKey(), start.runId());
             }
             repository.markProcessed(hints.eventIds());
             // a rejected document kept its old ACL, so the run can't vouch for everything; a resumed
@@ -249,7 +249,7 @@ public class SyncEngine {
     }
 
     private static DocumentWrite toWrite(ConnectorDefinition def, SourceDocument d, Instant observed) {
-        return new DocumentWrite(def.tenantId(), def.tenantSlug(), def.id(), def.type(), d.externalId(), d.version(),
+        return new DocumentWrite(def.tenantId(), def.tenantSlug(), def.id(), def.sourceKey(), d.externalId(), d.version(),
                 d.title(), d.url(), d.docType(), d.updatedAt(), d.metadata(), d.acl(), d.content(), d.contentType(),
                 d.permissionsComplete(), d.permissionNote(), observed);
     }

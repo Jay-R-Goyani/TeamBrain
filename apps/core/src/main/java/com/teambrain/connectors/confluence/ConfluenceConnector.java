@@ -263,8 +263,8 @@ class ConfluenceConnector implements Connector {
                 sets.add(r);
             }
         }
-        var resolved = Grants.intersect(sets, ctx.tenantSlug(), ConfluenceConnectorFactory.TYPE,
-                group -> identities.userMembers(def.tenantId(), ConfluenceConnectorFactory.TYPE, group));
+        var resolved = Grants.intersect(sets, ctx.tenantSlug(), def.sourceKey(),
+                group -> identities.userMembers(def.tenantId(), def.sourceKey(), group));
 
         var metadata = new LinkedHashMap<String, Object>();
         metadata.put("spaceId", spaceId);

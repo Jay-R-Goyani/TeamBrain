@@ -1,5 +1,6 @@
 package com.teambrain.agents.internal;
 
+import com.teambrain.agents.ActionExecutor;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -10,13 +11,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * SIMULATED executors for the demo environment: they produce the record a real execution would,
- * labelled {@code mode: simulated}, and send nothing anywhere. Live execution needs the target's
- * connector credentials with write scope, which TeamBrain's connectors don't request (they're
- * read-only); it isn't implemented, and the mode setting refuses anything but {@code simulated}.
+ * SIMULATED executors: they produce the record a real execution would, labelled {@code mode: simulated},
+ * and send nothing anywhere. The Jira one runs while {@code teambrain.agents.action-mode} is
+ * {@code simulated} (the default); with {@code live}, the admin module's live executor creates the issue
+ * through the workspace's Jira connection instead. A Slack draft is only ever saved, never posted.
  */
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = "teambrain.agents.action-mode", havingValue = "simulated", matchIfMissing = true)
 class SimulatedExecutors {
 
     static final String MODE = "simulated";
@@ -26,6 +26,7 @@ class SimulatedExecutors {
     private final Map<UUID, AtomicInteger> issueNumbers = new ConcurrentHashMap<>();
 
     @Bean
+    @ConditionalOnProperty(name = "teambrain.agents.action-mode", havingValue = "simulated", matchIfMissing = true)
     ActionExecutor simulatedJira() {
         return new ActionExecutor() {
             @Override

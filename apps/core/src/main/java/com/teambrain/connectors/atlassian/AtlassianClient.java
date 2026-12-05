@@ -95,6 +95,10 @@ public final class AtlassianClient {
         return http.getJson(base + pathAndQuery, auth);
     }
 
+    public JsonNode post(String path, Object body) throws ConnectorException {
+        return http.postJson(base + path, body, auth);
+    }
+
     /** Follows a "next" link returned by the API (relative to the site/gateway base). */
     public JsonNode next(String link) throws ConnectorException {
         if (!link.startsWith("http")) {

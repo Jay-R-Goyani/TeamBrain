@@ -181,6 +181,27 @@ export const useSetUserStatus = () =>
     }),
   );
 
+export const DirectoryResult = z.object({
+  people: z.number(),
+  created: z.number(),
+  teams: z.number(),
+  memberships: z.number(),
+  membershipsAdded: z.number(),
+  membershipsRemoved: z.number(),
+  disabled: z.number(),
+});
+export type DirectoryResult = z.infer<typeof DirectoryResult>;
+
+/** Uploads the company directory (CSV with email, name, title, teams); returns what changed. */
+export const useImportDirectory = () =>
+  useWorkspaceMutation((v: { csv: string; disableMissing: boolean }) =>
+    api(`/api/v1/workspace/directory?disableMissing=${v.disableMissing}`, DirectoryResult, {
+      method: "POST",
+      body: v.csv,
+      headers: { "Content-Type": "text/csv" },
+    }),
+  );
+
 export const GraphStatus = z.object({
   entities: z.record(z.string(), z.number()),
   relationships: z.number(),

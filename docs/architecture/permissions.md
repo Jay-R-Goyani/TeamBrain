@@ -148,8 +148,11 @@ deny too much until the next read).
 
 `SourcePermissionCheck` (interface in `documents`, implemented by `connectors`) asks the
 document's connector for that one document's current permissions, on a virtual thread, with a
-**200 ms** timeout (`source-check-timeout`); the thread is interrupted on timeout. At most 32
-checks run at once; more are denied, not queued.
+**200 ms** timeout (`source-check-timeout`), **1.5 s** for Confluence and Jira (`source-check-timeouts`, they need
+several calls). A check that misses its timeout is denied for this request but keeps running in the background (up to
+`source-check-background-limit`, 10 s) and stores the source's answer, so the next request finds fresh permissions.
+A result page is checked in parallel (`DocumentAccess.canReadAll`). At most 32 checks run at once; more are denied,
+not queued.
 
 | Connector | What it calls | Notes |
 |-----------|---------------|-------|
@@ -227,7 +230,7 @@ Measured numbers: [tracker](../project-progress.md#m3-measured-results).
 - **Membership freshness**: the late check re-reads a document's ACL at the source, but group
   memberships come from the last sync. Someone removed from a group at the source keeps that
   group's access until the connector's next sync (Slack/Confluence/Jira: every incremental run;
-  Drive: group members aren't synced at all, so Drive groups grant nobody).
+  Drive: only with `syncGroupMembers`, every 30 minutes and on reconcile; without it Drive groups grant nobody).
 - **Cross-instance cache**: if Redis is unreachable during an invalidation and comes back before the
   retry, other instances may serve a set up to the TTL (5 min) old.
 - **Admins are global**: `teambrain-admin` can inspect and change every tenant (as ADR 0003).

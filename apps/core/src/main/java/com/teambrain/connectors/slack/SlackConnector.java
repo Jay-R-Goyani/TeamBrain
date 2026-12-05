@@ -335,7 +335,7 @@ class SlackConnector implements Connector {
                 return SourcePermissions.gone();
             }
             return new SourcePermissions(true,
-                    Acl.of(List.of(Principal.sourceGroup(ctx.tenantSlug(), SlackConnectorFactory.TYPE, channel))), true, null);
+                    Acl.of(List.of(Principal.sourceGroup(ctx.tenantSlug(), def.sourceKey(), channel))), true, null);
         } catch (SourceHttp.NotFound e) {
             return SourcePermissions.gone();
         }
@@ -378,7 +378,7 @@ class SlackConnector implements Connector {
         metadata.put("private", ch.isPrivate());
         metadata.put("author", root.path("user").asString(""));
         metadata.put("replyCount", messages.size() - 1);
-        var acl = Acl.of(List.of(Principal.sourceGroup(ctx.tenantSlug(), SlackConnectorFactory.TYPE, channel)));
+        var acl = Acl.of(List.of(Principal.sourceGroup(ctx.tenantSlug(), def.sourceKey(), channel)));
         return new SourceDocument(channel + "/" + ts, version.movePointRight(6).longValue(),
                 "#" + ch.name() + ": " + (first.length() > 80 ? first.substring(0, 80) + "…" : first),
                 domain == null ? null : "https://" + domain + "/archives/" + channel + "/p" + ts.replace(".", ""),

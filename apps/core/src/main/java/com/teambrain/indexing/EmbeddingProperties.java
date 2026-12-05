@@ -11,7 +11,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param dimensions        must equal the chunk.embedding column (checked at startup)
  * @param baseUrl           provider endpoint
  * @param apiKey            OpenAI-compatible providers only; from the environment, never logged
- * @param documentPrefix    text prepended to documents (nomic-embed-text wants "search_document: ")
+ * @param documentPrefix    text prepended to documents (nomic-embed-text wants "search_document: "); nomic's
+ *                          task prefixes are dropped for other models (e.g. paraphrase-multilingual), which
+ *                          would only embed them as words
  * @param queryPrefix       text prepended to queries ("search_query: ")
  * @param batchSize         texts per request
  * @param timeout           per request
@@ -22,4 +24,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record EmbeddingProperties(String provider, String model, int dimensions, String baseUrl, String apiKey,
         String documentPrefix, String queryPrefix, int batchSize, Duration timeout, int maxRetries,
         double requestsPerSecond) {
+
+    public EmbeddingProperties {
+        boolean nomic = model != null && model.startsWith("nomic-embed");
+        if (!nomic && documentPrefix != null && documentPrefix.startsWith("search_document:")) {
+            documentPrefix = "";
+        }
+        if (!nomic && queryPrefix != null && queryPrefix.startsWith("search_query:")) {
+            queryPrefix = "";
+        }
+    }
 }

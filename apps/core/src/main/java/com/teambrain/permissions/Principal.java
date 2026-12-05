@@ -42,7 +42,7 @@ public record Principal(Kind kind, String tenant, String value) {
     private static final Pattern GROUP = Pattern.compile("[a-z0-9][a-z0-9._-]*");
     private static final Pattern EMAIL = Pattern.compile("[^@\\s:]+@[^@\\s:]+");
     // <source>:<id>; the id is whatever the source uses (case kept), no whitespace
-    private static final Pattern SOURCE_REF = Pattern.compile("[a-z][a-z0-9-]*:\\S+");
+    private static final Pattern SOURCE_REF = Pattern.compile("[a-z][a-z0-9-]*(?:\\.[a-z0-9][a-z0-9-]*)?:\\S+");
 
     public Principal {
         if (!TENANT.matcher(tenant).matches()) {

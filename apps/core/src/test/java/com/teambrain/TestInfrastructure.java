@@ -24,7 +24,9 @@ public class TestInfrastructure {
     public static final String S3_SECRET_KEY = "test-secret-key";
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
-            DockerImageName.parse("pgvector/pgvector:0.8.7-pg17-bookworm").asCompatibleSubstituteFor("postgres"));
+            DockerImageName.parse("pgvector/pgvector:0.8.7-pg17-bookworm").asCompatibleSubstituteFor("postgres"))
+            // every cached test context keeps its own connection pool
+            .withCommand("postgres", "-c", "max_connections=400");
 
     static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse("apache/kafka:4.3.2"));
 

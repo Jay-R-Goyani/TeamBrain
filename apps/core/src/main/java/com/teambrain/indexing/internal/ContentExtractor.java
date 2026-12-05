@@ -1,12 +1,14 @@
 package com.teambrain.indexing.internal;
 
 import com.teambrain.indexing.IndexingProperties;
+import com.teambrain.indexing.OcrProperties;
 import java.io.ByteArrayInputStream;
 import java.io.Writer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -20,7 +22,12 @@ import org.apache.tika.exception.WriteLimitReachedException;
 import org.apache.tika.metadata.Metadata;
 import org.apache.tika.parser.AutoDetectParser;
 import org.apache.tika.parser.ParseContext;
+import org.apache.tika.parser.ocr.TesseractOCRConfig;
+import org.apache.tika.parser.pdf.PDFParserConfig;
 import org.apache.tika.sax.WriteOutContentHandler;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.xml.sax.Attributes;
 import org.xml.sax.SAXException;
@@ -53,7 +60,13 @@ public class ContentExtractor {
     private static final Pattern TRAILING_SPACE = Pattern.compile("[ \\t]+\\n");
     private static final Pattern BLANK_LINES = Pattern.compile("\\n{3,}");
 
+    private static final Logger log = LoggerFactory.getLogger(ContentExtractor.class);
+    private static final Set<String> OCR_IMAGES = Set.of("image/png", "image/jpeg", "image/jpg", "image/tiff",
+            "image/bmp", "image/gif", "image/webp");
+
     private final IndexingProperties props;
+    private final OcrProperties ocr;
+    private final boolean ocrActive;
     private final AutoDetectParser tika = new AutoDetectParser();
     // Two parser threads, no queue: a parse that ignores the interrupt after a timeout keeps its
     // thread, so at most two can run away; further documents fail fast and are retried later
@@ -61,7 +74,37 @@ public class ContentExtractor {
             Thread.ofPlatform().name("tika-", 0).daemon(true).factory());
 
     public ContentExtractor(IndexingProperties props) {
+        this(props, OcrProperties.disabled());
+    }
+
+    @Autowired
+    public ContentExtractor(IndexingProperties props, OcrProperties ocr) {
         this.props = props;
+        this.ocr = ocr;
+        this.ocrActive = ocr.enabled() && tesseractInstalled();
+        if (ocr.enabled()) {
+            log.info(ocrActive ? "OCR on (Tesseract, languages {})"
+                    : "OCR off: the tesseract program isn't installed (scanned PDFs and images are indexed by title)",
+                    ocr.languages());
+        }
+    }
+
+    /** Whether scanned PDFs and images are read with OCR. */
+    public boolean ocrActive() {
+        return ocrActive;
+    }
+
+    private static boolean tesseractInstalled() {
+        try {
+            var p = new ProcessBuilder("tesseract", "--version").redirectErrorStream(true).start();
+            p.getInputStream().transferTo(java.io.OutputStream.nullOutputStream());
+            return p.waitFor(10, TimeUnit.SECONDS) && p.exitValue() == 0;
+        } catch (java.io.IOException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     public Extracted extract(byte[] content, String contentType) {
@@ -70,7 +113,7 @@ public class ContentExtractor {
         if (content.length == 0) {
             return new Extracted("", "empty", false);
         }
-        if (unsupported(mime)) {
+        if (unsupported(mime) && !(ocrActive && OCR_IMAGES.contains(mime))) {
             // no text worth extracting, and archives are never opened (zip bombs, nested files)
             return new Extracted("", "unsupported", false);
         }
@@ -80,10 +123,35 @@ public class ContentExtractor {
             boolean truncated = text.length() > props.maxTextChars();
             return new Extracted(normalize(truncated ? text.substring(0, props.maxTextChars()) : text), "text", truncated);
         }
-        return tika(content, contentType);
+        boolean mayOcr = ocrActive && (OCR_IMAGES.contains(mime) || mime.equals("application/pdf"));
+        if (OCR_IMAGES.contains(mime)) {
+            // an image OCR can't read (corrupt, or no text at all) is indexed by its title, as without OCR
+            try {
+                return tika(content, contentType, true);
+            } catch (ExtractionException e) {
+                return new Extracted("", "unsupported", false);
+            }
+        }
+        return tika(content, contentType, mayOcr);
     }
 
-    private Extracted tika(byte[] content, String contentType) {
+    private ParseContext context(boolean mayOcr) {
+        var context = new ParseContext();
+        var tesseract = new TesseractOCRConfig();
+        tesseract.setSkipOcr(!mayOcr);
+        if (mayOcr) {
+            tesseract.setLanguage(ocr.languages());
+            tesseract.setTimeoutSeconds((int) Math.max(1, ocr.pageTimeout().toSeconds()));
+        }
+        context.set(TesseractOCRConfig.class, tesseract);
+        var pdf = new PDFParserConfig();
+        // AUTO: only pages with (almost) no text layer are rendered and read, so normal PDFs cost nothing extra
+        pdf.setOcrStrategy(mayOcr ? PDFParserConfig.OCR_STRATEGY.AUTO : PDFParserConfig.OCR_STRATEGY.NO_OCR);
+        context.set(PDFParserConfig.class, pdf);
+        return context;
+    }
+
+    private Extracted tika(byte[] content, String contentType, boolean mayOcr) {
         Future<Extracted> job;
         try {
             job = parsers.submit(() -> {
@@ -94,23 +162,24 @@ public class ContentExtractor {
             }
             boolean truncated = false;
             try {
-                tika.parse(new ByteArrayInputStream(content), handler, metadata, new ParseContext());
+                tika.parse(new ByteArrayInputStream(content), handler, metadata, context(mayOcr));
             } catch (Exception e) {
                 if (!WriteLimitReachedException.isWriteLimitReached(e)) {
                     throw e;
                 }
                 truncated = true;
             }
-            return new Extracted(normalize(handler.text()), "tika", truncated);
+            return new Extracted(normalize(handler.text()), mayOcr ? "tika-ocr" : "tika", truncated);
             });
         } catch (RejectedExecutionException e) {
             throw new ExtractionException("all parsers are busy");
         }
+        var timeout = mayOcr ? ocr.documentTimeout() : props.extractionTimeout();
         try {
-            return job.get(props.extractionTimeout().toMillis(), TimeUnit.MILLISECONDS);
+            return job.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             job.cancel(true);
-            throw new ExtractionException("extraction timed out after " + props.extractionTimeout());
+            throw new ExtractionException("extraction timed out after " + timeout);
         } catch (ExecutionException e) {
             throw new ExtractionException("could not parse " + (contentType == null ? "content" : contentType) + ": "
                     + e.getCause().getClass().getSimpleName());

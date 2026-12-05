@@ -9,6 +9,8 @@ import com.teambrain.agents.internal.tools.Inputs.TwoDocuments;
 import com.teambrain.agents.internal.tools.SearchDocuments.Hits;
 import com.teambrain.agents.internal.tools.SearchEntities.Entities;
 import com.teambrain.answers.AnswerService;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -18,6 +20,7 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Turns a request into a plan: an intent and the tool calls to make, in order. The planner is
@@ -29,8 +32,10 @@ import java.util.regex.Pattern;
 public final class Planner {
 
     public enum Intent {
-        QUESTION, FIND_EXPERTS, OWNERSHIP, TECHNOLOGY_USAGE, PROJECT_STATUS, INCIDENT, INVESTIGATE, COMPARE, CREATE_JIRA_ISSUE,
-        DRAFT_SLACK_MESSAGE
+        QUESTION, COUNT, SUMMARIZE, FIND_EXPERTS, OWNERSHIP, TECHNOLOGY_USAGE, PROJECT_STATUS, INCIDENT, INVESTIGATE, COMPARE, CREATE_JIRA_ISSUE,
+        DRAFT_SLACK_MESSAGE,
+        /** chosen by the model planner from read-only tools (the rules didn't recognise the request) */
+        PLANNED
     }
 
     /** Outputs so far, by tool name (the latest of each). */
@@ -77,6 +82,10 @@ public final class Planner {
     // "Who owns the slow checkout API?" is about ownership even though it says "slow"
     private static final Pattern OWNERSHIP_LEAD = Pattern.compile("(?i)^\\s*(?:who owns|which team owns|what team owns|"
             + "which team is responsible|who is responsible|who maintains|who leads|owner of)\\b");
+    // a summary of a topic, from much more material than one answer reads ("Summarize everything about Atlas")
+    private static final Pattern SUMMARY = Pattern.compile("(?i)" + POLITE + "(?:summari[sz]e|give me (?:a |an )?"
+            + "(?:summary|overview|recap|rundown)|(?:write|prepare) (?:a |an )?(?:summary|overview)|overview of|recap|"
+            + "tl;?dr|catch me up on|everything (?:we know|you know|there is to know)? ?about|what do we know about)\\b");
     private static final Pattern CHANNEL = Pattern.compile("#([a-z0-9][a-z0-9._-]{0,79})");
     private static final Pattern INCIDENT = Pattern.compile("(?i)\\b(incident|outage|rca|post-?mortem|root cause)\\b");
     private static final Pattern INVESTIGATE = Pattern.compile("(?i)\\b(investigate|why is|why are|why was|why were|delayed|delay|"
@@ -90,7 +99,8 @@ public final class Planner {
     private static final Pattern COMPARE = Pattern.compile("(?i)\\bcompare\\b\\s+(.+?)\\s+(?:with|and|to|versus|vs\\.?)\\s+(.+?)\\s*\\??$");
     private static final Pattern PROJECT = Pattern.compile("\\b[Pp]roject\\s+(\\p{Lu}[\\w-]+(?:\\s+\\p{Lu}[\\w-]+)?)");
     private static final Pattern SUBJECT_NOISE = Pattern.compile("(?i)^(?:please\\s+|can you\\s+|could you\\s+)?(?:investigate|find out|"
-            + "tell me|explain|summari[sz]e|what is|what are|what's|why is|why are|why was|who owns|who is|who are|who can help (?:me )?(?:with|debug|fix)?|"
+            + "tell me|explain|summari[sz]e(?: everything about| what we know about| all about)?|give me (?:a |an )?(?:summary|overview|"
+            + "recap|rundown) of|overview of|catch me up on|everything (?:we know |you know )?about|what do we know about|what is|what are|what's|why is|why are|why was|who owns|who is|who are|who can help (?:me )?(?:with|debug|fix)?|"
             + "who worked on|who has worked on|who knows|who is familiar with|who is responsible for|which team owns|which teams? (?:are )?"
             + "us(?:e|es|ing)|find people who worked on|find people who|identify|create a jira (?:task|ticket|issue) for|create a jira "
             + "(?:task|ticket|issue) about|create a (?:ticket|task|issue) for|draft a slack message (?:to|for|about)|draft a message "
@@ -104,6 +114,19 @@ public final class Planner {
     private Planner() {
     }
 
+    /** {@link ModelPlanner}: the model's choice of read-only tools, parsed and constrained; empty for no plan. */
+    public static Optional<Plan> fromModel(String reply, String request, JsonMapper json) {
+        return ModelPlanner.parse(reply, subject(request), json);
+    }
+
+    public static String modelPlannerSystem() {
+        return ModelPlanner.SYSTEM;
+    }
+
+    public static String modelPlannerPrompt(String request) {
+        return ModelPlanner.prompt(request);
+    }
+
     public static Plan plan(String request) {
         String q = request.strip();
         String subject = subject(q);
@@ -113,6 +136,13 @@ public final class Planner {
         }
         if (SLACK.matcher(q).find()) {
             return new Plan(Intent.DRAFT_SLACK_MESSAGE, subject, gather(subject, q), Payloads.SLACK);
+        }
+        if (SUMMARY.matcher(q).find() && !AnswerService.asksForPeople(q)) {
+            return new Plan(Intent.SUMMARIZE, subject, List.of(), null);
+        }
+        if (CountParser.asksForCount(q)) {
+            return new Plan(Intent.COUNT, subject, List.of(Call.of("CountDocuments",
+                    CountParser.parse(q, ZonedDateTime.now(ZoneOffset.UTC)))), null);
         }
         if ((m = COMPARE.matcher(q)).find()) {
             String first = m.group(1).strip();

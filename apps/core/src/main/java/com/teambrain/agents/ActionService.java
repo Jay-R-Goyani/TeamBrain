@@ -1,6 +1,5 @@
 package com.teambrain.agents;
 
-import com.teambrain.agents.internal.ActionExecutor;
 import com.teambrain.agents.internal.ActionRepository;
 import com.teambrain.agents.internal.ActionRepository.Action;
 import com.teambrain.agents.internal.ActionRepository.EvidenceRef;
@@ -107,8 +106,8 @@ public class ActionService {
         this.props = props;
         this.meters = meters;
         this.clock = clock;
-        if (!"simulated".equals(props.actionMode())) {
-            throw new IllegalStateException("teambrain.agents.action-mode must be 'simulated': live execution isn't implemented");
+        if (!"simulated".equals(props.actionMode()) && !"live".equals(props.actionMode())) {
+            throw new IllegalStateException("teambrain.agents.action-mode must be 'simulated' or 'live'");
         }
     }
 
@@ -256,8 +255,13 @@ public class ActionService {
             fail(user, tenantId, a, mode, "interrupted");
         } catch (ExecutionException | RuntimeException e) {
             Throwable cause = e instanceof ExecutionException ee ? ee.getCause() : e;
-            fail(user, tenantId, a, mode, cause.getClass().getSimpleName());
+            fail(user, tenantId, a, mode, cause instanceof ActionExecutor.Refused r && r.getMessage() != null
+                    ? clip(r.getMessage()) : cause.getClass().getSimpleName());
         }
+    }
+
+    private static String clip(String message) {
+        return message.length() > 300 ? message.substring(0, 297) + "..." : message;
     }
 
     private void fail(CurrentUser user, UUID tenantId, Action a, String mode, String error) {

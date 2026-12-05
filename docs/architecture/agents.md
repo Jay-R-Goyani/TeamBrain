@@ -38,7 +38,9 @@ flowchart LR
    | "compare A with B" | `COMPARE` | SearchDocuments ×2 → CompareDocuments |
    | "create a Jira task/ticket for …" | `CREATE_JIRA_ISSUE` | gather (SearchDocuments, RetrieveIncident, SearchProjects → SummarizeProject), then ProposeAction |
    | "draft a Slack message to #ch about …" | `DRAFT_SLACK_MESSAGE` | same, then ProposeAction |
-   | anything else | `QUESTION` | none: the request goes straight to the answer pipeline, exactly as before M6 |
+   | "how many / number of / breakdown of … tickets, pages, threads" | `COUNT` | CountDocuments: an exact, permission-checked count written by TeamBrain (no model), with examples cited |
+   | "summarize / overview of / everything about X" | `SUMMARIZE` | none: `AnswerService.summarize` reads up to 40 passages in validated batches |
+   | anything else | `QUESTION` | none: the request goes straight to the answer pipeline; with `model-planner` on, the model may first pick up to 4 read-only tools (`PLANNED`) from the request alone |
 
 2. **Run the tools**, each: input validated against its record's Jakarta constraints; executed on
    a virtual thread with its timeout; a READ tool is retried once on an unexpected failure (never
@@ -239,11 +241,11 @@ Errors are RFC 9457 problem details; a 409 carries the action's current state in
 
 ## Limits and future work
 
-- **Rules, not a model, pick the tools.** Requests outside the patterns above are answered as
-  plain questions (which is what they were before M6). A model-driven planner constrained to the
-  same registry and schemas could be added behind the same `Planner.Plan` contract.
-- **Simulated execution only.** Real Jira/Slack writes need write-scoped credentials and an
-  idempotency key at the target; the lifecycle, hash-bound approval and audit are ready for it.
+- **Rules pick the tools first.** Requests outside the patterns above are answered as plain questions, unless
+  `teambrain.agents.model-planner` is on: then the model may choose from five read-only tools (it sees the request
+  only; never ProposeAction; at most four calls; strictly parsed). Counts and summaries are English patterns.
+- **Execution**: `simulated` by default. `live` creates approved Jira issues through the workspace's Jira connection
+  (labelled per action, so a retry returns the same issue); Slack messages are always drafts only.
 - **Running tasks live in the instance's memory**: a cancel reaches a run on another instance only
   through the database flag, which that run checks between steps.
 - The agent's questions to the answer pipeline are English patterns.

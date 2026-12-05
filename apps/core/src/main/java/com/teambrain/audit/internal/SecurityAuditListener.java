@@ -7,6 +7,7 @@ import com.teambrain.identity.SourceAccountChanged;
 import com.teambrain.identity.TenantStatusChanged;
 import com.teambrain.identity.UserLinked;
 import com.teambrain.identity.UserStatusChanged;
+import com.teambrain.identity.UserProvisioned;
 import com.teambrain.identity.UserUnlinked;
 import com.teambrain.permissions.SecurityEvent;
 import java.util.Map;
@@ -49,6 +50,8 @@ class SecurityAuditListener {
                             "source", e.source(), "status", e.status()));
             case TenantStatusChanged e -> audit.record(e.tenantId(), actor, "tenant.status_changed", "tenant",
                     e.tenantId().toString(), Map.of("status", e.status()));
+            case UserProvisioned e -> audit.record(e.tenantId(), actor, "user.provisioned", "user",
+                    e.userId().toString(), Map.of("method", e.method()));
             case MembershipChanged e -> audit.record(e.tenantId(), actor, "membership.changed", "source",
                     e.source(), Map.of("users", e.affectedUsers().size(), "wholeTenant", e.wholeTenant()));
         }

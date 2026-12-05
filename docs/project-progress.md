@@ -649,6 +649,29 @@ database), then fixes, regression, staging rehearsal and documentation. Report:
 - Tests: backend 458 (from 417), web 39 (from 18), generator 48, e2e 23/23, both evaluation gates.
 - Blocked: live connector accounts. Limitations: simulated actions, rule-based planner.
 
+## Real-company readiness — 2026-12-05
+
+Eleven gaps found when planning to connect a real organisation, fixed with tests; design in
+[ADR 0008](adr/0008-real-company-readiness.md), operator guide in
+[operations/connecting-your-company.md](operations/connecting-your-company.md).
+
+| # | Gap | Fix | Tests |
+|---|---|---|---|
+| 1 | No way to load a real company's people | Workspace directory import (CSV/JSON) and opt-in just-in-time accounts (`TEAMBRAIN_AUTO_PROVISION`) | `DirectoryAndProvisioningTests` (7) |
+| 2 | Live accounts unverified | Live tests extended: source-check timings, Drive groups, one real Jira issue + duplicate guard (opt-in) | `LiveConnectorTests` (not run: no accounts) |
+| 3 | No counting/aggregation | `CountDocuments` tool + `COUNT` intent; exact, permission-checked counts written without a model | `CountTests` (6), `CountParserTests` |
+| 4 | Confluence/Jira late checks time out | Per-source timeouts, parallel page checks, background completion | `LateCheckLatencyTests` (4) |
+| 5 | Drive group shares grant nobody | Optional Admin Directory group members (`syncGroupMembers`) | `DriveGroupMembershipTests` (4) |
+| 6 | Scanned PDFs/images unread | Tesseract OCR via Tika (core image has it) | `OcrExtractionTests` (3, real Tesseract) |
+| 7 | Answers read ≤ 8 passages | `SUMMARIZE` intent: 40 passages in validated batches | `SummaryTests` (3) |
+| 8 | English only | `paraphrase-multilingual` embeddings by configuration; answer-language rule | `MultilingualConfigTests` |
+| 9 | Rule-only planner | Opt-in model planner over read-only tools | `ModelPlannerTests` (5) |
+| 10 | Actions simulated only | `action-mode: live` creates approved Jira issues, duplicate-guarded | `LiveActionTests` (5) |
+| 11 | One connector per type | Per-connector source keys (V17) | `MultipleConnectorsTests` (2) |
+
+Measured: the multilingual model separates a Hindi/Spanish query from unrelated text (0.41–0.50 vs 0.14 cosine);
+`nomic-embed-text` doesn't (0.35–0.45 vs 0.41).
+
 ## M7–M8
 
 Not started.

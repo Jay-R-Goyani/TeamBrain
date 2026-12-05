@@ -3,6 +3,7 @@ package com.teambrain.indexing.internal;
 import com.teambrain.indexing.EmbeddingProperties;
 import com.teambrain.indexing.EmbeddingProvider;
 import com.teambrain.indexing.IndexingProperties;
+import com.teambrain.indexing.OcrProperties;
 import com.teambrain.shared.ModelHttp;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -11,7 +12,7 @@ import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.json.JsonMapper;
 
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({IndexingProperties.class, EmbeddingProperties.class})
+@EnableConfigurationProperties({IndexingProperties.class, EmbeddingProperties.class, OcrProperties.class})
 class IndexingConfiguration {
 
     // no bean for provider "none": Embeddings then runs disabled

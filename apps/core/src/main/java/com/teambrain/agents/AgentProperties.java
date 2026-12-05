@@ -16,8 +16,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param actionExpiry         how long a proposed action waits for approval before it expires
  * @param actionMode           {@code simulated} (nothing leaves TeamBrain; results say so) or {@code live} (not available yet)
  * @param executionTimeout     one action execution
+ * @param modelPlanner         when the rules don't recognise a request, let the model choose read-only tools
+ *                             (it sees only the request, never documents); one extra model call per such request
  */
 @ConfigurationProperties("teambrain.agents")
 public record AgentProperties(int maxToolCalls, Duration toolTimeout, Duration taskTimeout, int maxConcurrentTasks,
-        int requestsPerMinute, Duration actionExpiry, String actionMode, Duration executionTimeout) {
+        int requestsPerMinute, Duration actionExpiry, String actionMode, Duration executionTimeout,
+        boolean modelPlanner) {
 }

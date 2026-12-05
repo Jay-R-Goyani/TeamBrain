@@ -34,7 +34,17 @@ public final class FakeJira {
         public String reporter = "u-rep";
         public String assignee;
         public List<Map<String, Object>> comments = new ArrayList<>();
+        public List<String> labels = new ArrayList<>(List.of("backend"));
+        /** for created issues: the fields as POSTed */
+        public Map<String, Object> created;
     }
+
+    /** issues created through POST /issue, in order */
+    public final List<Issue> createdIssues = new ArrayList<>();
+    /** the create call fails with this status (e.g. 403: the account may not create issues); 0 = succeeds */
+    public int createFailsWith;
+    /** the create call rejects a priority field (as projects without it on their screen do) */
+    public boolean rejectPriority;
 
     public final Map<String, Issue> issues = new LinkedHashMap<>();
     public final Map<String, List<Map<String, Object>>> browseHolders = new LinkedHashMap<>(); // project -> holders
@@ -74,7 +84,7 @@ public final class FakeJira {
         f.put("status", Map.of("name", "In Progress"));
         f.put("project", Map.of("key", i.project));
         f.put("issuetype", Map.of("name", "Bug"));
-        f.put("labels", List.of("backend"));
+        f.put("labels", i.labels);
         f.put("reporter", Map.of("accountId", i.reporter, "displayName", "Reporter", "active", true));
         if (i.assignee != null) {
             f.put("assignee", Map.of("accountId", i.assignee, "displayName", "Assignee", "active", true));
@@ -113,7 +123,9 @@ public final class FakeJira {
             String jql = r.q("jql");
             Instant since = jql.contains("updated >=")
                     ? Instant.from(JQL.parse(jql.replaceAll(".*updated >= \"([^\"]+)\".*", "$1"))) : Instant.EPOCH;
+            String label = jql.matches(".*labels = \"[^\"]+\".*") ? jql.replaceAll(".*labels = \"([^\"]+)\".*", "$1") : null;
             var matching = issues.values().stream().filter(i -> !i.updated.isBefore(since))
+                    .filter(i -> label == null || i.labels.contains(label))
                     .sorted((a, b) -> a.updated.compareTo(b.updated)).toList();
             int size = Integer.parseInt(r.q("maxResults"));
             int offset = r.q("nextPageToken") == null ? 0 : Integer.parseInt(r.q("nextPageToken"));
@@ -126,6 +138,31 @@ public final class FakeJira {
                 body.put("nextPageToken", String.valueOf(offset + size));
             }
             return json(body);
+        });
+        api.on("POST", PREFIX + "/rest/api/3/issue", r -> {
+            var denied = check(r, auth);
+            if (denied != null) {
+                return denied;
+            }
+            if (createFailsWith > 0) {
+                return json(createFailsWith, Map.of("errorMessages", List.of("You do not have permission to create issues")));
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> fields = (Map<String, Object>) tools.jackson.databind.json.JsonMapper.builder().build()
+                    .readValue(r.body(), Map.class).get("fields");
+            if (rejectPriority && fields.containsKey("priority")) {
+                return json(400, Map.of("errors", Map.of("priority", "Field 'priority' cannot be set.")));
+            }
+            @SuppressWarnings("unchecked")
+            String project = (String) ((Map<String, Object>) fields.get("project")).get("key");
+            String id = String.valueOf(20_000 + createdIssues.size());
+            var i = issue(id, project + "-" + (100 + createdIssues.size()), project, (String) fields.get("summary"));
+            @SuppressWarnings("unchecked")
+            var labels = (List<String>) fields.get("labels");
+            i.labels = new ArrayList<>(labels);
+            i.created = fields;
+            createdIssues.add(i);
+            return json(201, Map.of("id", id, "key", i.key));
         });
         api.on("GET", PREFIX + "/rest/api/3/project/*", r -> json(Map.of("key", r.wildcards().getFirst(),
                 "lead", Map.of("accountId", "u-lead", "displayName", "Lead"))));

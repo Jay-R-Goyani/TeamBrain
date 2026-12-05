@@ -158,6 +158,10 @@ teambrain:
     user-clients: ${TEAMBRAIN_USER_CLIENTS:teambrain-web}
     # clients whose tokens may call the platform admin API (/api/v1/admin, role teambrain-admin)
     admin-clients: ${TEAMBRAIN_ADMIN_CLIENTS:teambrain-admin-cli}
+    # Just-in-time accounts: someone signing in for the first time (verified email, tenant claim of an
+    # active workspace) gets a TeamBrain user, or is bound to an imported user with that email. Off by
+    # default: with it off, only imported users (workspace directory import, make seed) can sign in.
+    auto-provision: ${TEAMBRAIN_AUTO_PROVISION:false}
   permissions:
     cache-enabled: ${TEAMBRAIN_PERMISSION_CACHE:true}
     cache-ttl: PT5M
@@ -166,6 +170,14 @@ teambrain:
     # older than this, the late check asks the source before allowing access
     max-staleness: PT10M
     source-check-timeout: PT0.2S
+    # per source type: Confluence and Jira need several API calls per document (page, ancestors,
+    # space permissions, restrictions; issue, scheme, security level), often more than 200 ms
+    source-check-timeouts:
+      confluence: PT1.5S
+      jira: PT1.5S
+    # a check that missed its timeout keeps running this long in the background and stores what the
+    # source said, so the next request finds fresh permissions instead of asking again
+    source-check-background-limit: PT10S
     max-concurrent-source-checks: 32
     max-visible-results: 200
   indexing:
@@ -178,6 +190,12 @@ teambrain:
     max-document-bytes: 25000000
     max-text-chars: 2000000
     extraction-timeout: PT60S
+    # scanned PDFs and images: only when Tesseract is installed (the core image has it, with English)
+    ocr:
+      enabled: ${TEAMBRAIN_OCR_ENABLED:true}
+      languages: ${TEAMBRAIN_OCR_LANGUAGES:eng}
+      page-timeout: PT60S
+      document-timeout: PT3M
     chunk-target-chars: 1200
     chunk-max-chars: 2000
     chunk-overlap-chars: 200
@@ -222,6 +240,9 @@ teambrain:
     # simulated: nothing is sent to Jira or Slack; results are labelled as simulated (the only mode implemented)
     action-mode: ${TEAMBRAIN_ACTION_MODE:simulated}
     execution-timeout: PT20S
+    # requests the planner's rules don't recognise: the model may pick up to 4 read-only tools (it sees the
+    # request only, never document text; its choices are validated like any plan). Costs one model call.
+    model-planner: ${TEAMBRAIN_AGENT_MODEL_PLANNER:false}
     expiry-check: PT60S
     # agent runs (request text, step inputs) and their proposals are deleted after this
     retention: P90D
@@ -231,10 +252,13 @@ teambrain:
   embeddings:
     # ollama (local, default) | openai (any OpenAI-compatible endpoint) | hashing (tests only) | none
     provider: ${TEAMBRAIN_EMBEDDINGS_PROVIDER:ollama}
+    # nomic-embed-text: English. paraphrase-multilingual (also 768 dimensions, 50+ languages): for companies
+    # writing in several languages; switching re-embeds every chunk in the background (keyword search meanwhile)
     model: ${TEAMBRAIN_EMBEDDINGS_MODEL:nomic-embed-text}
     dimensions: 768
     base-url: ${TEAMBRAIN_EMBEDDINGS_URL:http://localhost:11434}
     api-key: ${TEAMBRAIN_EMBEDDINGS_API_KEY:}
+    # nomic-embed-text's task prefixes; ignored for other models
     document-prefix: "search_document: "
     query-prefix: "search_query: "
     batch-size: 16
@@ -247,7 +271,8 @@ teambrain:
     keyword-weight: 1.0
     semantic-weight: 1.0
     # nomic-embed-text cosine similarity; unrelated passages typically score below this
-    semantic-min-score: 0.5
+    # depends on the embedding model: 0.5 for nomic-embed-text, about 0.3 for paraphrase-multilingual
+    semantic-min-score: ${TEAMBRAIN_SEMANTIC_MIN_SCORE:0.5}
     # none | lexical
     reranker: lexical
     rerank-top: 30

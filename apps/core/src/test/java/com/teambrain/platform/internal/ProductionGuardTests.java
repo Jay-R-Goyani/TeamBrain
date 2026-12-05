@@ -27,6 +27,11 @@ class ProductionGuardTests {
     }
 
     @Test
+    void liveActionsAreADeliberateProductionSetting() {
+        assertThat(ProductionGuard.check(good().withProperty("teambrain.agents.action-mode", "live"))).isEmpty();
+    }
+
+    @Test
     void localDevelopmentDefaultsAreRefused() {
         var env = good()
                 .withProperty("teambrain.secrets.key", ProductionGuard.DEV_SECRETS_KEY)
@@ -34,14 +39,14 @@ class ProductionGuardTests {
                 .withProperty("spring.data.redis.password", "")
                 .withProperty("teambrain.auth.user-clients", "teambrain-web, teambrain-dev")
                 .withProperty("teambrain.embeddings.provider", "hashing")
-                .withProperty("teambrain.agents.action-mode", "live");
+                .withProperty("teambrain.agents.action-mode", "autopilot");
         assertThat(ProductionGuard.check(env)).hasSize(6)
                 .anyMatch(p -> p.contains("published development key"))
                 .anyMatch(p -> p.contains("POSTGRES_PASSWORD"))
                 .anyMatch(p -> p.contains("REDIS_PASSWORD"))
                 .anyMatch(p -> p.contains("teambrain-dev"))
                 .anyMatch(p -> p.contains("hashing"))
-                .anyMatch(p -> p.contains("simulated"));
+                .anyMatch(p -> p.contains("simulated or live"));
         assertThatThrownBy(() -> new ProductionGuard(env)).isInstanceOf(IllegalStateException.class)
                 // names the problems, never the values
                 .hasMessageNotContaining("change-me-postgres").hasMessageNotContaining(ProductionGuard.DEV_SECRETS_KEY);

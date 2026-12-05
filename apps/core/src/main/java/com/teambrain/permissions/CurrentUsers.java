@@ -1,6 +1,7 @@
 package com.teambrain.permissions;
 
 import com.teambrain.identity.Tenants;
+import com.teambrain.identity.UserProvisioning;
 import com.teambrain.identity.Users;
 import java.util.List;
 import java.util.Optional;
@@ -25,12 +26,17 @@ public class CurrentUsers {
     private final Tenants tenants;
     private final Users users;
     private final Set<String> clients;
+    private final UserProvisioning provisioning;
+    private final boolean autoProvision;
 
-    CurrentUsers(Tenants tenants, Users users,
-            @Value("${teambrain.auth.user-clients:teambrain-web}") List<String> clients) {
+    CurrentUsers(Tenants tenants, Users users, UserProvisioning provisioning,
+            @Value("${teambrain.auth.user-clients:teambrain-web}") List<String> clients,
+            @Value("${teambrain.auth.auto-provision:false}") boolean autoProvision) {
         this.tenants = tenants;
         this.users = users;
         this.clients = Set.copyOf(clients);
+        this.provisioning = provisioning;
+        this.autoProvision = autoProvision;
     }
 
     public record CurrentUser(UserRef ref, String tenantSlug, String email, String displayName) {
@@ -56,8 +62,17 @@ public class CurrentUsers {
         }
         return tenants.findBySlug(slug)
                 .filter(t -> tenants.isActive(t.id()))
-                .flatMap(t -> users.findBySubject(t.id(), subject))
+                .flatMap(t -> users.findBySubject(t.id(), subject)
+                        .or(() -> autoProvision ? provisioning.provision(t.id(), signIn(token)) : Optional.empty()))
                 .filter(u -> "active".equals(u.status()))
                 .map(u -> new CurrentUser(new UserRef(u.tenantId(), u.id()), slug, u.email(), u.displayName()));
+    }
+
+    private static UserProvisioning.SignIn signIn(JwtAuthenticationToken token) {
+        var jwt = token.getToken();
+        String name = jwt.getClaimAsString("name");
+        return new UserProvisioning.SignIn(jwt.getSubject(), jwt.getClaimAsString("email"),
+                Boolean.TRUE.equals(jwt.getClaimAsBoolean("email_verified")),
+                name != null ? name : jwt.getClaimAsString("preferred_username"));
     }
 }

@@ -23,6 +23,10 @@ RUN --mount=type=cache,target=/home/gradle/.gradle gradle --no-daemon -q bootJar
     && java -Djarmode=tools -jar /app.jar extract --layers --launcher --destination /layers
 
 FROM eclipse-temurin:25-jre
+# Tesseract for scanned PDFs and images (teambrain.indexing.ocr); more languages: tesseract-ocr-<lang>
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 10001 teambrain && useradd --system --uid 10001 --gid teambrain teambrain
 WORKDIR /app
 # layered: libraries change rarely, the application layer every release

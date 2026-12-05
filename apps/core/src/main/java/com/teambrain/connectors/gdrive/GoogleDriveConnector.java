@@ -17,6 +17,7 @@ import com.teambrain.connectors.support.Malformed;
 import com.teambrain.identity.SourceIdentityBatch;
 import com.teambrain.permissions.Acl;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -64,8 +65,19 @@ class GoogleDriveConnector implements Connector {
     private final long maxBytes;
     private final List<String> tenantDomains;
     private final int pageSize;
+    private final boolean syncGroupMembers;
+    private final Duration groupRefresh;
 
-    record Cursor(String phase, String listToken, String changeToken, String startToken) {
+    /**
+     * {@code phase}: list (first listing), changes (change feed), groups (reading group members from the
+     * Admin Directory, then back to the change feed). {@code groupsAt}: when members were last read.
+     */
+    record Cursor(String phase, String listToken, String changeToken, String startToken, String groupsToken,
+            String groupsAt) {
+
+        Cursor(String phase, String listToken, String changeToken, String startToken) {
+            this(phase, listToken, changeToken, startToken, null, null);
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -95,6 +107,8 @@ class GoogleDriveConnector implements Connector {
         this.tenantDomains = ((List<String>) def.config().getOrDefault("tenantDomains", List.of())).stream()
                 .map(String::toLowerCase).toList();
         this.pageSize = def.intOr("pageSize", 100);
+        this.syncGroupMembers = Boolean.TRUE.equals(def.config().get("syncGroupMembers"));
+        this.groupRefresh = Duration.ofMinutes(def.intOr("groupRefreshMinutes", 30));
     }
 
     @Override
@@ -107,6 +121,9 @@ class GoogleDriveConnector implements Connector {
     @Override
     public SyncPage fetch(SyncCursor syncCursor, SyncContext ctx) throws ConnectorException {
         Cursor c = syncCursor.isStart() ? null : json.readValue(syncCursor.value(), Cursor.class);
+        if (c != null && "groups".equals(c.phase())) {
+            return groups(c, ctx);
+        }
         if (ctx.reconcile()) {
             return list(c == null ? null : c.listToken(), null, ctx, true);
         }
@@ -119,8 +136,11 @@ class GoogleDriveConnector implements Connector {
         if ("list".equals(c.phase())) {
             return list(c.listToken(), c.startToken(), ctx, false);
         }
+        if (syncGroupMembers && groupsDue(c)) {
+            return groups(new Cursor("groups", null, c.changeToken(), null, null, c.groupsAt()), ctx);
+        }
         try {
-            return changes(c.changeToken(), ctx);
+            return changes(c.changeToken(), c.groupsAt(), ctx);
         } catch (SourceHttp.NotFound e) {
             log.warn("Drive change token for {} is no longer valid; starting over with a full listing", def.name());
             String start = http.getJson(api + "/drive/v3/changes/startPageToken?supportsAllDrives=true" + driveParam(),
@@ -145,13 +165,17 @@ class GoogleDriveConnector implements Connector {
         String next = page.path("nextPageToken").asString(null);
         Cursor cursor = next != null
                 ? new Cursor("list", next, null, startToken)
+                // after the last file, the groups' members (a reconcile must see them too, or its identity
+                // sweep would drop the accounts only group membership mentions)
+                : syncGroupMembers ? new Cursor("groups", null, startToken, null, null, null)
                 : new Cursor("changes", null, startToken, null);
-        var result = new SyncPage(docs, List.of(), new SyncCursor(json.writeValueAsString(cursor)), next != null)
+        var result = new SyncPage(docs, List.of(), new SyncCursor(json.writeValueAsString(cursor)),
+                next != null || syncGroupMembers)
                 .withIdentities(identities.batch()).withSkipped(skipped);
         return reconcile ? result.withSweeps(List.of(SyncPage.SweepScope.everything())) : result;
     }
 
-    private SyncPage changes(String token, SyncContext ctx) throws ConnectorException {
+    private SyncPage changes(String token, String groupsAt, SyncContext ctx) throws ConnectorException {
         String url = api + "/drive/v3/changes?pageToken=" + SourceHttp.enc(token) + "&pageSize=" + pageSize
                 + "&includeRemoved=true&supportsAllDrives=true" + changeScope()
                 + "&fields=" + SourceHttp.enc("nextPageToken,newStartPageToken,changes(changeType,removed,fileId,time,file("
@@ -177,7 +201,7 @@ class GoogleDriveConnector implements Connector {
         }
         String next = page.path("nextPageToken").asString(null);
         String fresh = page.path("newStartPageToken").asString(null);
-        var cursor = new Cursor("changes", null, next != null ? next : fresh, null);
+        var cursor = new Cursor("changes", null, next != null ? next : fresh, null, null, groupsAt);
         return new SyncPage(docs, deletions, new SyncCursor(json.writeValueAsString(cursor)), next != null)
                 .withIdentities(identities.batch()).withSkipped(skipped);
     }
@@ -214,7 +238,7 @@ class GoogleDriveConnector implements Connector {
                 instant(file.path("modifiedTime").asString(null)), metadata, Acl.nobody(),
                 content.bytes(), content.type());
         Grants grants = permissions(id, identities);
-        var resolved = grants.toAcl(ctx.tenantSlug(), GoogleDriveConnectorFactory.TYPE);
+        var resolved = grants.toAcl(ctx.tenantSlug(), def.sourceKey());
         if (!resolved.complete()) {
             return doc.withIncompletePermissions(resolved.note());
         }
@@ -244,7 +268,7 @@ class GoogleDriveConnector implements Connector {
         if (file.path("trashed").asBoolean(false) || !inScope) {
             return SourcePermissions.gone();
         }
-        var resolved = permissions(externalId, new Identities()).toAcl(ctx.tenantSlug(), GoogleDriveConnectorFactory.TYPE);
+        var resolved = permissions(externalId, new Identities()).toAcl(ctx.tenantSlug(), def.sourceKey());
         return new SourcePermissions(true, resolved.acl(), resolved.complete(), resolved.note());
     }
 
@@ -334,6 +358,88 @@ class GoogleDriveConnector implements Connector {
         return grants.build();
     }
 
+    private boolean groupsDue(Cursor c) {
+        return c.groupsAt() == null || Instant.parse(c.groupsAt()).plus(groupRefresh).isBefore(clock.instant());
+    }
+
+    /*
+     * Members of the workspace's Google Groups (Admin Directory, read-only scope; needs a Workspace admin's
+     * consent). Group and account ids are the ones Drive uses as permission ids, so a file shared with a
+     * group (s:gdrive:<group id>) reaches its members, nested groups included. Each page replaces the
+     * stored member lists of the groups on it. Without the scope (403) nothing changes: group shares keep
+     * granting nobody, and the sync carries on.
+     */
+    private SyncPage groups(Cursor c, SyncContext ctx) throws ConnectorException {
+        String url = api + "/admin/directory/v1/groups?customer=my_customer&maxResults=50"
+                + (c.groupsToken() == null ? "" : "&pageToken=" + SourceHttp.enc(c.groupsToken()));
+        var identities = new Identities();
+        JsonNode page;
+        try {
+            page = http.getJson(url, auth);
+        } catch (SourceHttp.Forbidden | SourceHttp.NotFound e) {
+            log.warn("Drive connector {}: can't read Google Groups (Admin Directory refused); group shares grant "
+                    + "nobody until it can", def.name());
+            return doneWithGroups(c, identities, ctx);
+        }
+        for (JsonNode g : page.path("groups")) {
+            String groupId = g.path("id").asString(null);
+            if (groupId == null) {
+                continue;
+            }
+            identities.group(groupId, g.path("email").asString(null));
+            var members = new ArrayList<SourceIdentityBatch.Member>();
+            String token = null;
+            boolean complete = true;
+            do {
+                JsonNode mp;
+                try {
+                    mp = http.getJson(api + "/admin/directory/v1/groups/" + SourceHttp.enc(groupId)
+                            + "/members?maxResults=200" + (token == null ? "" : "&pageToken=" + SourceHttp.enc(token)), auth);
+                } catch (SourceHttp.Forbidden | SourceHttp.NotFound e) {
+                    complete = false;
+                    break;
+                }
+                for (JsonNode m : mp.path("members")) {
+                    String id = m.path("id").asString(null);
+                    if (id == null) {
+                        continue;
+                    }
+                    switch (m.path("type").asString("")) {
+                        case "USER" -> {
+                            members.add(SourceIdentityBatch.Member.user(id));
+                            identities.member(id, m.path("email").asString(null),
+                                    !"SUSPENDED".equals(m.path("status").asString("ACTIVE")));
+                        }
+                        case "GROUP" -> members.add(SourceIdentityBatch.Member.group(id));
+                        // CUSTOMER (everyone in the organisation) and unknown kinds: not expanded, narrower is safe
+                        default -> {
+                        }
+                    }
+                }
+                token = mp.path("nextPageToken").asString(null);
+            } while (token != null);
+            // a group whose members couldn't all be read keeps its last known list rather than a partial one
+            if (complete) {
+                identities.members(groupId, members);
+            }
+        }
+        String next = page.path("nextPageToken").asString(null);
+        if (next != null) {
+            var cursor = new Cursor("groups", null, c.changeToken(), null, next, c.groupsAt());
+            return new SyncPage(List.of(), List.of(), new SyncCursor(json.writeValueAsString(cursor)), true)
+                    .withIdentities(identities.batch());
+        }
+        return doneWithGroups(c, identities, ctx);
+    }
+
+    private SyncPage doneWithGroups(Cursor c, Identities identities, SyncContext ctx) {
+        var cursor = new Cursor("changes", null, c.changeToken(), null, null, clock.instant().toString());
+        // an incremental run goes on with the change feed; a reconcile pass is complete
+        var page = new SyncPage(List.of(), List.of(), new SyncCursor(json.writeValueAsString(cursor)), !ctx.reconcile())
+                .withIdentities(identities.batch());
+        return ctx.reconcile() ? page.withSweeps(List.of(SyncPage.SweepScope.everything())) : page;
+    }
+
     private boolean expired(String expiration) {
         return expiration != null && Instant.parse(expiration).isBefore(clock.instant());
     }
@@ -376,13 +482,24 @@ class GoogleDriveConnector implements Connector {
             users.putIfAbsent(id, new SourceIdentityBatch.User(id, email, email != null, name, true, Map.of()));
         }
 
+        final List<SourceIdentityBatch.GroupMembers> members = new ArrayList<>();
+
         void group(String id, String email) {
             groups.putIfAbsent(id, new SourceIdentityBatch.Group(id, email,
                     email == null ? Map.of() : Map.of("email", email)));
         }
 
+        // a group member from the Admin Directory (emails there are the accounts' primary, verified addresses)
+        void member(String id, String email, boolean active) {
+            users.put(id, new SourceIdentityBatch.User(id, email, email != null, email, active, Map.of()));
+        }
+
+        void members(String groupId, List<SourceIdentityBatch.Member> list) {
+            members.add(new SourceIdentityBatch.GroupMembers(groupId, list));
+        }
+
         SourceIdentityBatch batch() {
-            return new SourceIdentityBatch(List.copyOf(users.values()), List.copyOf(groups.values()), List.of());
+            return new SourceIdentityBatch(List.copyOf(users.values()), List.copyOf(groups.values()), List.copyOf(members));
         }
     }
 }

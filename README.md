@@ -278,6 +278,10 @@ commit, testing, and AI-assistant conventions.
 - **Release readiness (M1–M6 hardening, 2026-11-30):** security, reliability, AI-quality and
   performance fixes; container images, a staging/single-host deployment with TLS, backups and
   restore, monitoring and operations docs. Report: [docs/reports/release-readiness.md](docs/reports/release-readiness.md).
+- **Real-company readiness (2026-12-05):** directory import and just-in-time accounts, counting and summary
+  questions, OCR, multilingual retrieval, Drive group members, faster Confluence/Jira permission checks, several
+  connectors per type, an opt-in model planner and opt-in live Jira actions. Guide:
+  [docs/operations/connecting-your-company.md](docs/operations/connecting-your-company.md); [ADR 0008](docs/adr/0008-real-company-readiness.md).
 - M7–M8 (Slack bot, MCP server): not started.
 
 Full tracker: [docs/project-progress.md](docs/project-progress.md).

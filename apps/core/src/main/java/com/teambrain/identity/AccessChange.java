@@ -10,7 +10,7 @@ import java.util.UUID;
  */
 public sealed interface AccessChange
         permits UserLinked, UserUnlinked, UserStatusChanged, SourceAccountChanged, MembershipChanged,
-        TenantStatusChanged {
+        TenantStatusChanged, UserProvisioned {
 
     UUID tenantId();
 

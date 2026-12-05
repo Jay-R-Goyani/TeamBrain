@@ -165,18 +165,37 @@ public class AnswerService {
      * what the tools found (shown to the model as context, never as a source to cite), and, for people
      * questions, the ranked people it found instead of a fresh Expert Finder run.
      */
-    public record Gathered(List<PassageAddress> passages, String notes, ExpertFinder.Result people, String focus) {
-        public static final Gathered NONE = new Gathered(List.of(), null, null, null);
+    public record Gathered(List<PassageAddress> passages, String notes, ExpertFinder.Result people, String focus,
+            Computed computed) {
+        public static final Gathered NONE = new Gathered(List.of(), null, null, null, null);
 
         public Gathered {
             passages = passages == null ? List.of() : List.copyOf(passages);
         }
 
         /** {@code focus}: the question to retrieve for and answer when the request itself is a task ("create a ticket for…"). */
+        public Gathered(List<PassageAddress> passages, String notes, ExpertFinder.Result people, String focus) {
+            this(passages, notes, people, focus, null);
+        }
+
         public Gathered(List<PassageAddress> passages, String notes, ExpertFinder.Result people) {
-            this(passages, notes, people, null);
+            this(passages, notes, people, null, null);
         }
     }
+
+    /**
+     * An answer TeamBrain computed itself (a count over the documents the user can read), so no model
+     * writes it: the text is stored as is, and {@code examples} (permission-checked again here) become its
+     * citations. Numbers from a count aren't in any passage, so the model path would rightly drop them.
+     */
+    public record Computed(String text, List<PassageAddress> examples) {
+        public Computed {
+            examples = examples == null ? List.of() : List.copyOf(examples);
+        }
+    }
+
+    /** The model name recorded for computed answers. */
+    public static final String COMPUTED_MODEL = "computed (no model)";
 
     public Answer ask(CurrentUser user, String question, UUID conversationId, Listener listener) {
         return ask(user, question, conversationId, listener, Gathered.NONE);
@@ -200,6 +219,9 @@ public class AnswerService {
         String asked = gathered.focus() == null || gathered.focus().isBlank() ? q : gathered.focus().strip();
 
         listener.stage("retrieving");
+        if (gathered.computed() != null) {
+            return computed(user, q, conversation, askedAt, started, gathered.computed());
+        }
         String retrieval = retrievalQuery(asked, earlier);
         // the graph adds evidence: for people questions the passages that rank the experts, for other
         // questions what it knows about the projects and technologies named; search fills the rest
@@ -340,6 +362,224 @@ public class AnswerService {
         meters.timer("teambrain.answers", "status", status.name().toLowerCase())
                 .record(Duration.ofMillis(latency));
         return new Answer(conversation, messageId, status, text, citations, model, latency, named);
+    }
+
+    /** Passages a summary may read, and how many model calls (batches) it may make to read them. */
+    static final int SUMMARY_PASSAGES = 40;
+    static final int SUMMARY_PER_DOCUMENT = 3;
+    static final int SUMMARY_BATCHES = 5;
+
+    /**
+     * A thorough summary of a topic, from far more material than one answer's eight passages: up to
+     * {@link #SUMMARY_PASSAGES} authorized passages are read in batches that each fit the model's window,
+     * each batch's notes are checked like an answer (injection scrub, citation validation against that
+     * batch), and the checked notes are combined into one summary, validated again against every passage.
+     * If the combining step fails validation, the checked notes themselves are the answer.
+     */
+    public Answer summarize(CurrentUser user, String request, String topic, UUID conversationId, Listener listener) {
+        long started = System.nanoTime();
+        String q = request == null ? "" : request.strip();
+        if (q.isEmpty() || q.length() > 2000) {
+            throw new InvalidQuestion();
+        }
+        String about = topic == null || topic.isBlank() ? q : topic.strip();
+        var tenantId = user.ref().tenantId();
+        var userId = user.ref().userId();
+        UUID conversation = conversationId == null ? null
+                : conversations.find(tenantId, userId, conversationId).map(c -> c.id())
+                        .orElseThrow(() -> new NotFound("conversation"));
+        Instant askedAt = clock.instant();
+        listener.stage("retrieving");
+        var evidence = new ArrayList<>(distinct(search.evidence(user.ref(), about, SUMMARY_PASSAGES, SUMMARY_PER_DOCUMENT)));
+        var sources = new ArrayList<Source>();
+        var byId = new LinkedHashMap<String, Evidence>();
+        number(evidence, sources, byId);
+        var shown = new LinkedHashMap<String, String>();
+        byId.forEach((id, e) -> shown.put(id, Objects.toString(e.title(), "") + "\n" + Objects.toString(e.section(), "")
+                + "\n" + e.text()));
+        var flagged = new ArrayList<String>();
+        evidence.forEach(e -> {
+            flagged.addAll(InjectionGuard.flagged(e.text()));
+            flagged.addAll(InjectionGuard.flagged(Objects.toString(e.title(), "") + ". " + Objects.toString(e.section(), "")));
+        });
+
+        Status status;
+        String text;
+        var citations = new ArrayList<Citation>();
+        String model = provider.model();
+        String batchQuestion = "Summarize what these sources say about: " + about;
+        try {
+            var notes = new ArrayList<String>();
+            if (!sources.isEmpty()) {
+                listener.stage("generating");
+                for (var batch : batches(user.tenantSlug(), batchQuestion, sources)) {
+                    var part = new LinkedHashMap<String, String>();
+                    batch.forEach(src -> part.put(src.id(), shown.get(src.id())));
+                    String raw = generate(PromptBuilder.build(user.tenantSlug(), batchQuestion, List.of(), batch, null, true),
+                            tenantId, userId);
+                    var checked = CitationValidator.validate(InjectionGuard.scrub(raw, flagged), part);
+                    if (!checked.insufficient()) {
+                        notes.add(checked.text());
+                    }
+                }
+            }
+            if (notes.isEmpty()) {
+                status = Status.INSUFFICIENT_EVIDENCE;
+                text = NOT_ENOUGH;
+            } else {
+                CitationValidator.Validated result = CitationValidator.validate(String.join("\n\n", notes), shown);
+                if (notes.size() > 1) {
+                    // combine: the checked notes are the material (as sources N1..Nk), then everything is validated
+                    // against the original passages, which also re-attaches each sentence to the passage behind it
+                    var parts = new ArrayList<Source>();
+                    for (int i = 0; i < notes.size(); i++) {
+                        parts.add(new Source("N" + (i + 1), "Notes on part " + (i + 1) + " of the material", null, null,
+                                notes.get(i)));
+                    }
+                    String raw = generate(PromptBuilder.build(user.tenantSlug(), "Combine these notes into one summary of: "
+                            + about + ". Keep each fact's [S…] source markers exactly as written.", List.of(), parts, null,
+                            true), tenantId, userId);
+                    var combined = CitationValidator.validate(InjectionGuard.scrub(raw, flagged), shown);
+                    if (!combined.insufficient()) {
+                        result = combined;
+                    }
+                }
+                if (result.insufficient()) {
+                    status = Status.INSUFFICIENT_EVIDENCE;
+                    text = NOT_ENOUGH;
+                } else {
+                    status = Status.ANSWERED;
+                    text = renumber(result.text(), result.citedIds(), byId, citations);
+                }
+            }
+        } catch (Busy e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("Summary generation failed ({}): {}", model, e.getClass().getSimpleName());
+            meters.counter("teambrain.answers.errors", "model", model).increment();
+            status = Status.ERROR;
+            text = UNAVAILABLE;
+            citations.clear();
+        }
+        long latency = (System.nanoTime() - started) / 1_000_000;
+        if (conversation == null) {
+            conversation = conversations.create(tenantId, userId, q);
+        }
+        conversations.addMessage(tenantId, conversation, "user", q, null, List.of(), List.of(), List.of(), null, null,
+                askedAt);
+        var documents = new LinkedHashSet<UUID>();
+        evidence.forEach(e -> documents.add(e.documentId()));
+        UUID messageId = conversations.addMessage(tenantId, conversation, "assistant", text,
+                status.name().toLowerCase(), citations, List.copyOf(documents), List.of(), model, (int) latency,
+                clock.instant());
+        meters.timer("teambrain.answers", "status", status.name().toLowerCase()).record(Duration.ofMillis(latency));
+        return new Answer(conversation, messageId, status, text, citations, model, latency, List.of());
+    }
+
+    // passages in rank order, cut into batches that each fit the prompt budget (at most SUMMARY_BATCHES)
+    private List<List<Source>> batches(String tenant, String question, List<Source> sources) {
+        var out = new ArrayList<List<Source>>();
+        var current = new ArrayList<Source>();
+        for (var src : sources) {
+            current.add(src);
+            var g = PromptBuilder.build(tenant, question, List.of(), current, null, true);
+            if (current.size() > 1 && g.systemPrompt().length() + g.userPrompt().length() > props.maxPromptChars()) {
+                current.removeLast();
+                out.add(List.copyOf(current));
+                current = new ArrayList<>(List.of(src));
+                if (out.size() == SUMMARY_BATCHES) {
+                    return out;
+                }
+            }
+        }
+        if (!current.isEmpty() && out.size() < SUMMARY_BATCHES) {
+            out.add(List.copyOf(current));
+        }
+        return out;
+    }
+
+    // one model call under the instance's concurrency limit and the answer timeout; usage is recorded
+    private String generate(ChatProvider.Grounding grounding, UUID tenantId, UUID userId) {
+        return generate(grounding, tenantId, userId, "summary");
+    }
+
+    /**
+     * A short model call that isn't an answer (no sources, nothing stored): the agent's model planner.
+     * Same concurrency limit, timeout and usage accounting as answers.
+     */
+    public String instruct(CurrentUser user, String system, String prompt) {
+        return generate(new ChatProvider.Grounding(system, prompt, prompt, List.of()), user.ref().tenantId(),
+                user.ref().userId(), "planner");
+    }
+
+    /** Whether a real model writes answers (false for the extractive provider, which can't plan). */
+    public boolean usesModel() {
+        return !"extractive".equals(props.provider());
+    }
+
+    private String generate(ChatProvider.Grounding grounding, UUID tenantId, UUID userId, String purpose) {
+        acquireGeneration();
+        long modelStarted = System.nanoTime();
+        Future<ChatProvider.Completion> generation;
+        try {
+            generation = models.submit(() -> {
+                try {
+                    return provider.complete(grounding, delta -> {
+                    });
+                } finally {
+                    generations.release();
+                }
+            });
+        } catch (RuntimeException e) {
+            generations.release();
+            throw e;
+        }
+        try {
+            var completion = generation.get(props.timeout().toMillis(), TimeUnit.MILLISECONDS);
+            if (usage != null) {
+                usage.record(tenantId, userId, purpose, provider.model(), completion.usage(),
+                        (System.nanoTime() - modelStarted) / 1_000_000);
+            }
+            return completion.text() == null ? "" : completion.text();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            generation.cancel(true);
+            throw new IllegalStateException("interrupted");
+        } catch (TimeoutException | ExecutionException e) {
+            generation.cancel(true);
+            throw new IllegalStateException(e.getClass().getSimpleName());
+        }
+    }
+
+    private Answer computed(CurrentUser user, String q, UUID conversationId, Instant askedAt, long started,
+            Computed computed) {
+        var tenantId = user.ref().tenantId();
+        var userId = user.ref().userId();
+        var citations = new ArrayList<Citation>();
+        var shown = new LinkedHashSet<UUID>();
+        var seen = new HashSet<UUID>();
+        var markers = new StringBuilder();
+        for (var e : search.evidenceAt(user.ref(), computed.examples())) {
+            if (!seen.add(e.documentId())) {
+                continue;
+            }
+            int n = citations.size() + 1;
+            String snippet = e.text().length() > 300 ? e.text().substring(0, 297) + "..." : e.text();
+            citations.add(new Citation(n, e.documentId(), e.passage(), e.title(), e.url(), e.source(), e.section(), snippet,
+                    e.docType(), e.updatedAt()));
+            shown.add(e.documentId());
+            markers.append(" [").append(n).append(']');
+        }
+        String text = computed.text().strip() + (citations.isEmpty() ? "" : "\n\nRecent examples:" + markers);
+        long latency = (System.nanoTime() - started) / 1_000_000;
+        UUID conversation = conversationId != null ? conversationId : conversations.create(tenantId, userId, q);
+        conversations.addMessage(tenantId, conversation, "user", q, null, List.of(), List.of(), List.of(), null, null,
+                askedAt);
+        UUID messageId = conversations.addMessage(tenantId, conversation, "assistant", text,
+                Status.ANSWERED.name().toLowerCase(), citations, List.copyOf(shown), List.of(), COMPUTED_MODEL,
+                (int) latency, clock.instant());
+        meters.timer("teambrain.answers", "status", "computed").record(Duration.ofMillis(latency));
+        return new Answer(conversation, messageId, Status.ANSWERED, text, citations, COMPUTED_MODEL, latency, List.of());
     }
 
     public record ConversationView(UUID id, String title, Instant createdAt, Instant updatedAt, List<Message> messages) {

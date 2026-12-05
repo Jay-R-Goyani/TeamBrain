@@ -478,12 +478,12 @@ final class Extractor {
 
     private static boolean isThread(GraphDocument doc) {
         String type = doc.docType() == null ? "" : doc.docType().toLowerCase(Locale.ROOT);
-        return type.contains("thread") || type.contains("chat") || type.contains("message") || "slack".equals(doc.source());
+        return type.contains("thread") || type.contains("chat") || type.contains("message") || "slack".equals(sourceType(doc.source()));
     }
 
     private static boolean isTicket(GraphDocument doc) {
         String type = doc.docType() == null ? "" : doc.docType().toLowerCase(Locale.ROOT);
-        return type.contains("ticket") || type.contains("issue") || "jira".equals(doc.source());
+        return type.contains("ticket") || type.contains("issue") || "jira".equals(sourceType(doc.source()));
     }
 
     private static String metadata(GraphDocument doc, String field) {
@@ -535,5 +535,10 @@ final class Extractor {
                     + "|" + f.snippet(), f);
         }
         return List.copyOf(seen.values());
+    }
+
+    // "jira.eu" (a workspace's second Jira site) is a Jira source too
+    private static String sourceType(String source) {
+        return source == null ? null : source.contains(".") ? source.substring(0, source.indexOf('.')) : source;
     }
 }

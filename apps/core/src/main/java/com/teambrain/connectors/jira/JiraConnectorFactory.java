@@ -23,6 +23,17 @@ class JiraConnectorFactory implements ConnectorFactory {
     // secured issues stay quarantined
     static final List<String> SCOPES = List.of("read:jira-work", "read:jira-user", "manage:jira-configuration",
             "offline_access");
+    // config allowIssueCreation: approved "create Jira issue" actions (action-mode live) need to write
+    static final String WRITE_SCOPE = "write:jira-work";
+
+    static List<String> scopes(Map<String, Object> config) {
+        if (!Boolean.TRUE.equals(config.get("allowIssueCreation"))) {
+            return SCOPES;
+        }
+        var out = new java.util.ArrayList<>(SCOPES);
+        out.add(out.size() - 1, WRITE_SCOPE);
+        return List.copyOf(out);
+    }
 
     private final SourceHttp http;
     private final ConnectorEndpoints endpoints;
@@ -47,6 +58,9 @@ class JiraConnectorFactory implements ConnectorFactory {
         if (config.containsKey("projects") && !(config.get("projects") instanceof List)) {
             throw new IllegalArgumentException("config.projects must be a list of project keys");
         }
+        if (config.containsKey("allowIssueCreation") && !(config.get("allowIssueCreation") instanceof Boolean)) {
+            throw new IllegalArgumentException("config.allowIssueCreation must be true or false");
+        }
         Object appRole = config.getOrDefault("applicationRoleAccess", "none");
         if (!"none".equals(appRole) && !"tenant".equals(appRole)) {
             throw new IllegalArgumentException("config.applicationRoleAccess must be 'none' or 'tenant'");
@@ -64,13 +78,13 @@ class JiraConnectorFactory implements ConnectorFactory {
             return null;
         }
         return new OAuthSpec("atlassian", endpoints.atlassianAuthorize(), endpoints.atlassianToken(),
-                (String) d.config().get("clientId"), SCOPES, Map.of("audience", "api.atlassian.com", "prompt", "consent"),
+                (String) d.config().get("clientId"), scopes(d.config()), Map.of("audience", "api.atlassian.com", "prompt", "consent"),
                 " ");
     }
 
     @Override
     public List<String> requiredScopes(Map<String, Object> config) {
-        return AtlassianClient.isOAuth(config) ? SCOPES
+        return AtlassianClient.isOAuth(config) ? scopes(config)
                 : List.of("API token of a Jira admin (needed to read permission schemes and security levels)");
     }
 

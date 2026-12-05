@@ -23,6 +23,7 @@ import com.teambrain.agents.internal.tools.SummarizeProject.Fact;
 import com.teambrain.agents.internal.tools.SummarizeProject.Summary;
 import com.teambrain.answers.AnswerService;
 import com.teambrain.answers.AnswerService.Answer;
+import com.teambrain.agents.internal.tools.CountDocuments.Counted;
 import com.teambrain.answers.AnswerService.Gathered;
 import com.teambrain.answers.Citation;
 import com.teambrain.audit.AuditLog;
@@ -194,7 +195,10 @@ public class AgentService {
             // checked before anything is recorded against it
             throw new AnswerService.NotFound("conversation");
         }
-        var plan = Planner.plan(q);
+        var ruled = Planner.plan(q);
+        // requests the rules don't recognise: the model may choose read-only tools (it sees only the request)
+        var plan = ruled.intent() == Planner.Intent.QUESTION && props.modelPlanner() && answers.usesModel()
+                && q.split("\\s+").length >= MODEL_PLANNER_MIN_WORDS ? modelPlan(user, q).orElse(ruled) : ruled;
         var state = new Running(userId, Thread.currentThread());
         UUID taskId;
         // check and claim together, so parallel requests can't all pass the limit
@@ -213,7 +217,7 @@ public class AgentService {
         }
         audit.record(tenant, actor(user), "agent.task_created", "agent_task", taskId.toString(), Map.of("intent",
                 plan.intent().name().toLowerCase(Locale.ROOT), "plannedCalls", plan.calls().size(),
-                "proposesAction", plan.proposesAction()));
+                "proposesAction", plan.proposesAction(), "planner", plan == ruled ? "rules" : "model"));
         listener.task(taskId);
         var activities = new ArrayList<Activity>();
         var results = new Results();
@@ -245,8 +249,7 @@ public class AgentService {
             if (state.cancelled) {
                 throw new Cancelled();
             }
-            activity(listener, activities, new Activity("Writing the answer", "running"));
-            var answer = answers.ask(user, q, conversationId, new AnswerService.Listener() {
+            var relay = new AnswerService.Listener() {
                 @Override
                 public void stage(String stage) {
                     listener.stage(stage);
@@ -256,8 +259,17 @@ public class AgentService {
                 public void delta(String text) {
                     listener.delta(text);
                 }
-            }, gather(plan, results));
-            done(activities, "Writing the answer");
+            };
+            Answer answer;
+            if (plan.intent() == Planner.Intent.SUMMARIZE) {
+                activity(listener, activities, new Activity("Reading everything relevant and writing a summary", "running"));
+                answer = answers.summarize(user, q, plan.subject(), conversationId, relay);
+                done(activities, "Reading everything relevant and writing a summary");
+            } else {
+                activity(listener, activities, new Activity("Writing the answer", "running"));
+                answer = answers.ask(user, q, conversationId, relay, gather(plan, results));
+                done(activities, "Writing the answer");
+            }
             var proposals = new ArrayList<ActionView>();
             if (plan.proposesAction() && !state.cancelled && answer.status() != AnswerService.Status.ERROR) {
                 var input = proposal(user, plan, q, answer, results);
@@ -294,6 +306,22 @@ public class AgentService {
             throw e;
         } finally {
             running.remove(taskId);
+        }
+    }
+
+    static final int MODEL_PLANNER_MIN_WORDS = 6;
+
+    private Optional<Plan> modelPlan(CurrentUser user, String request) {
+        try {
+            var plan = Planner.fromModel(answers.instruct(user, Planner.modelPlannerSystem(),
+                    Planner.modelPlannerPrompt(request)), request, json);
+            meters.counter("teambrain.agents.model_plans", "outcome", plan.isPresent() ? "planned" : "none").increment();
+            return plan;
+        } catch (RuntimeException e) {
+            // no plan is the safe default: the request is answered as a plain question
+            log.warn("Model planner failed: {}", e.getClass().getSimpleName());
+            meters.counter("teambrain.agents.model_plans", "outcome", "failed").increment();
+            return Optional.empty();
         }
     }
 
@@ -446,10 +474,57 @@ public class AgentService {
             results.get(tool, Hits.class).ifPresent(h -> h.hits().stream().limit(4)
                     .forEach(x -> passages.add(new PassageAddress(x.documentId(), x.passage()))));
         }
+        var counted = results.get("CountDocuments", Counted.class);
+        if (counted.isPresent()) {
+            return new Gathered(List.of(), null, null, null, new AnswerService.Computed(describe(counted.get()),
+                    counted.get().tally().examples().stream().map(id -> new PassageAddress(id, 0)).toList()));
+        }
         var people = results.get("FindExperts", ExpertFinder.Result.class).orElse(null);
         String text = notes.isEmpty() ? null : "What TeamBrain's knowledge graph found (context only; cite the sources above, "
                 + "which are the documents named here, never this list):\n- " + String.join("\n- ", notes);
         return new Gathered(passages.stream().limit(GATHERED_PASSAGES).toList(), text, people, focus(plan));
+    }
+
+    static final int MAX_COUNT_ROWS = 15;
+
+    // a count written by TeamBrain, not a model: the number(s), what was counted, and how sure it is
+    static String describe(Counted c) {
+        var t = c.tally();
+        String what = c.request().description();
+        if (t.total() == 0) {
+            return "I couldn't find any " + what + " in the sources you can read." + (t.partial()
+                    ? " Some items are still having their permissions confirmed with their source, so try again shortly."
+                    : "");
+        }
+        var out = new StringBuilder("**").append(t.total()).append("** ").append(what)
+                .append(" (counting only what you can read).");
+        if (t.groupBy() != null && !t.groups().isEmpty()) {
+            String heading = switch (t.groupBy()) {
+                case "issueType" -> "Type";
+                case "docType" -> "Kind";
+                default -> Character.toUpperCase(t.groupBy().charAt(0)) + t.groupBy().substring(1);
+            };
+            out.append("\n\n| ").append(heading).append(" | Count |\n|---|---:|\n");
+            long other = 0;
+            int rows = 0;
+            for (var e : t.groups().entrySet()) {
+                if (rows++ < MAX_COUNT_ROWS) {
+                    String key = e.getKey() == null || e.getKey().isBlank() ? "(not set)"
+                            : e.getKey().replace("|", "/").replace("_", " ");
+                    out.append("| ").append(key).append(" | ").append(e.getValue()).append(" |\n");
+                } else {
+                    other += e.getValue();
+                }
+            }
+            if (other > 0) {
+                out.append("| (other) | ").append(other).append(" |\n");
+            }
+        }
+        if (t.partial()) {
+            out.append("\n\nSome matching items are still having their permissions confirmed with their source, so the real "
+                    + "number may be a little higher.");
+        }
+        return out.toString().strip();
     }
 
     // a task ("create a ticket for X") is answered as the question behind it; the request itself is stored as asked
@@ -584,7 +659,9 @@ public class AgentService {
             payload.put("priority", lower.matches(".*\\b(urgent|critical|outage|sev ?1|p1)\\b.*") ? "High" : "Medium");
             return new Inputs.Proposal(Payloads.JIRA.type(), "Create Jira issue: " + subject, reason,
                     "Creates one issue in Jira" + (payload.get("projectKey") == null ? " (choose the project key before approving)" : "")
-                            + ". In this environment execution is simulated: nothing is sent to Jira.", payload, evidence,
+                            + ("live".equals(props.actionMode())
+                                    ? ". Approving creates it in Jira, as the workspace's Jira connection."
+                                    : ". In this environment execution is simulated: nothing is sent to Jira."), payload, evidence,
                     answer.conversationId(), answer.messageId());
         }
         payload.put("channel", Planner.channel(request).orElse("#general"));

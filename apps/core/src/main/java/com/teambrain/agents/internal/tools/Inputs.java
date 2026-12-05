@@ -6,6 +6,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** The tools' input records: small, typed and validated before any tool runs. */
@@ -40,10 +43,23 @@ public final class Inputs {
      */
     public record Proposal(@NotBlank @Pattern(regexp = "create_jira_issue|draft_slack_message") String type,
             @NotBlank @Size(max = 200) String title, @NotBlank @Size(max = 2000) String reason,
-            @Size(max = 500) String impact, @NotNull java.util.Map<String, Object> payload,
-            @NotNull java.util.List<Evidence> evidence, UUID conversationId, UUID messageId) {
+            @Size(max = 500) String impact, @NotNull Map<String, Object> payload,
+            @NotNull List<Evidence> evidence, UUID conversationId, UUID messageId) {
     }
 
     public record Evidence(@NotNull UUID documentId, @Size(max = 300) String title) {
+    }
+
+    /**
+     * What to count: document types, field filters (field → any of these values), when the items were
+     * created, words they must contain, and an optional grouping. {@code description} says in words what
+     * is counted ("open, high-priority tickets created this month") for the answer.
+     */
+    public record CountRequest(@NotNull @Size(max = 8) List<@Pattern(regexp = "[a-z_]{1,40}") String> docTypes,
+            @NotNull @Size(max = 6) Map<@Pattern(regexp = "status|priority|team|project|issueType|assignee|author|source|docType") String,
+                    @Size(min = 1, max = 12) List<@NotBlank @Size(max = 100) String>> where,
+            Instant createdAfter, Instant createdBefore, @Size(max = 200) String text,
+            @Pattern(regexp = "status|priority|team|project|issueType|assignee|author|source|docType") String groupBy,
+            @NotBlank @Size(max = 300) String description) {
     }
 }

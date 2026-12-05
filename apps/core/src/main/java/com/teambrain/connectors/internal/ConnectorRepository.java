@@ -23,7 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class ConnectorRepository {
 
     private static final String SELECT = """
-            SELECT c.id, c.tenant_id, t.slug, c.source_type, c.name, c.config::text AS config, c.enabled,
+            SELECT c.id, c.tenant_id, t.slug, c.source_type, c.source_key, c.name, c.config::text AS config, c.enabled,
                    c.sync_interval_seconds, c.reconcile_interval_seconds, c.auth_state, c.created_at,
                    s.status, s.last_attempt_at, s.last_success_at, s.last_error, s.consecutive_failures,
                    s.last_run_stats::text AS stats, s.last_reconcile_at, s.last_reconcile_success_at,
@@ -31,10 +31,10 @@ public class ConnectorRepository {
                    (SELECT coalesce(array_agg(name ORDER BY name), '{}') FROM connector_secret cs
                      WHERE cs.connector_id = c.id AND cs.name NOT LIKE 'oauth.%') AS secret_names,
                    (SELECT count(*) FILTER (WHERE deleted_at IS NULL) FROM document d
-                     WHERE d.tenant_id = c.tenant_id AND d.source = c.source_type) AS live_docs,
+                     WHERE d.tenant_id = c.tenant_id AND d.source = c.source_key) AS live_docs,
                    (SELECT count(*) FILTER (WHERE deleted_at IS NOT NULL) FROM document d
-                     WHERE d.tenant_id = c.tenant_id AND d.source = c.source_type) AS deleted_docs,
-                   (SELECT count(*) FROM document d WHERE d.tenant_id = c.tenant_id AND d.source = c.source_type
+                     WHERE d.tenant_id = c.tenant_id AND d.source = c.source_key) AS deleted_docs,
+                   (SELECT count(*) FROM document d WHERE d.tenant_id = c.tenant_id AND d.source = c.source_key
                      AND d.deleted_at IS NULL AND d.permission_state = 'incomplete') AS quarantined_docs
             FROM connector c JOIN tenant t ON t.id = c.tenant_id
             LEFT JOIN sync_cursor s ON s.connector_id = c.id
@@ -54,14 +54,14 @@ public class ConnectorRepository {
             boolean tenantActive) {
     }
 
-    public UUID insert(UUID tenantId, String type, String name, Map<String, Object> config, boolean enabled,
-            Integer intervalSeconds, Integer reconcileSeconds, String authState) {
+    public UUID insert(UUID tenantId, String type, String sourceKey, String name, Map<String, Object> config,
+            boolean enabled, Integer intervalSeconds, Integer reconcileSeconds, String authState) {
         UUID id = jdbc.sql("""
-                INSERT INTO connector (tenant_id, source_type, name, config, enabled, sync_interval_seconds,
+                INSERT INTO connector (tenant_id, source_type, source_key, name, config, enabled, sync_interval_seconds,
                     reconcile_interval_seconds, auth_state)
-                VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?) RETURNING id
+                VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?) RETURNING id
                 """)
-                .params(tenantId, type, name, json.writeValueAsString(config), enabled, intervalSeconds,
+                .params(tenantId, type, sourceKey, name, json.writeValueAsString(config), enabled, intervalSeconds,
                         reconcileSeconds, authState)
                 .query(UUID.class).single();
         jdbc.sql("INSERT INTO sync_cursor (connector_id, tenant_id) VALUES (?, ?)").params(id, tenantId).update();
@@ -101,6 +101,12 @@ public class ConnectorRepository {
         jdbc.sql("DELETE FROM connector WHERE id = ?").param(id).update();
     }
 
+    /** Source keys already used in the workspace. */
+    public java.util.Set<String> sourceKeys(UUID tenantId) {
+        return new java.util.HashSet<>(jdbc.sql("SELECT source_key FROM connector WHERE tenant_id = ?").param(tenantId)
+                .query(String.class).list());
+    }
+
     public boolean existsForType(UUID tenantId, String type) {
         return jdbc.sql("SELECT count(*) FROM connector WHERE tenant_id = ? AND source_type = ?")
                 .params(tenantId, type).query(Integer.class).single() > 0;
@@ -111,7 +117,8 @@ public class ConnectorRepository {
     }
 
     public Optional<Row> findByTenantAndType(UUID tenantId, String type) {
-        return jdbc.sql(SELECT + " WHERE c.tenant_id = ? AND c.source_type = ?").params(tenantId, type)
+        // the workspace's first connector of the type (the one whose source key is the type)
+        return jdbc.sql(SELECT + " WHERE c.tenant_id = ? AND c.source_key = ?").params(tenantId, type)
                 .query(this::map).optional();
     }
 
@@ -323,7 +330,7 @@ public class ConnectorRepository {
         Map<String, Object> config = json.readValue(rs.getString("config"), new TypeReference<>() { });
         String stats = rs.getString("stats");
         var definition = new ConnectorDefinition(rs.getObject("id", UUID.class), rs.getObject("tenant_id", UUID.class),
-                rs.getString("slug"), rs.getString("source_type"), rs.getString("name"), config);
+                rs.getString("slug"), rs.getString("source_type"), rs.getString("name"), config, rs.getString("source_key"));
         var sync = new ConnectorView.SyncStatus(rs.getString("status"), instant(rs, "last_attempt_at"),
                 instant(rs, "last_success_at"), rs.getString("last_error"), rs.getInt("consecutive_failures"),
                 stats == null ? Map.of() : json.readValue(stats, new TypeReference<Map<String, Object>>() { }),

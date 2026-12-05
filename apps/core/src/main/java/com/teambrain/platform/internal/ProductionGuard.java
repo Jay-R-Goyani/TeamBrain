@@ -54,8 +54,9 @@ class ProductionGuard {
                 problems.add(provider + " is the test-only hashing provider");
             }
         }
-        if (!"simulated".equals(env.getProperty("teambrain.agents.action-mode", "simulated"))) {
-            problems.add("teambrain.agents.action-mode must be simulated (the only implemented mode)");
+        String actionMode = env.getProperty("teambrain.agents.action-mode", "simulated");
+        if (!"simulated".equals(actionMode) && !"live".equals(actionMode)) {
+            problems.add("teambrain.agents.action-mode must be simulated or live");
         }
         String issuer = env.getProperty("spring.security.oauth2.resourceserver.jwt.issuer-uri", "");
         if (issuer.contains("localhost") || issuer.contains("127.0.0.1")) {

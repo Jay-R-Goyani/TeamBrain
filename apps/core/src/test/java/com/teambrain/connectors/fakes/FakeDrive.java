@@ -27,6 +27,11 @@ public final class FakeDrive {
     }
 
     public final Map<String, File> files = new LinkedHashMap<>();
+    /** Admin Directory: group id -> email, group id -> members ({id, email, type USER|GROUP|CUSTOMER, status}) */
+    public final Map<String, String> groups = new LinkedHashMap<>();
+    public final Map<String, List<Map<String, Object>>> groupMembers = new LinkedHashMap<>();
+    /** the connected account isn't a Workspace admin (or didn't grant the directory scope) */
+    public boolean directoryForbidden;
     // each change is a file id; null file = removed
     public final List<Map<String, Object>> changes = new ArrayList<>();
     public String accessToken = "at-1";
@@ -65,6 +70,14 @@ public final class FakeDrive {
 
     public static Map<String, Object> anyone(boolean discoverable) {
         return Map.of("id", "anyoneWithLink", "type", "anyone", "role", "reader", "allowFileDiscovery", discoverable);
+    }
+
+    public static Map<String, Object> member(String id, String email) {
+        return Map.of("id", id, "email", email, "type", "USER", "status", "ACTIVE");
+    }
+
+    public static Map<String, Object> memberGroup(String id) {
+        return Map.of("id", id, "type", "GROUP");
     }
 
     /** Records a change for the file (after you modified it). */
@@ -178,6 +191,13 @@ public final class FakeDrive {
             }
             return json(Map.of("permissions", f.permissions));
         });
+        api.on("GET", "/google/admin/directory/v1/groups", r -> guarded(r, () -> directoryForbidden
+                ? json(403, Map.of("error", Map.of("code", 403, "message", "Not Authorized to access this resource/api")))
+                : json(Map.of("groups", groups.entrySet().stream().map(e -> Map.of("id", e.getKey(), "email", e.getValue()))
+                        .toList()))));
+        api.on("GET", "/google/admin/directory/v1/groups/*/members", r -> guarded(r, () -> directoryForbidden
+                ? json(403, Map.of())
+                : json(Map.of("members", groupMembers.getOrDefault(r.wildcards().getFirst(), List.of())))));
         api.on("GET", "/google/drive/v3/files/*/export", r -> {
             File f = files.get(r.wildcards().getFirst());
             return guarded(r, () -> FakeApi.text(200, f.content, Map.of("Content-Type", "text/plain")));

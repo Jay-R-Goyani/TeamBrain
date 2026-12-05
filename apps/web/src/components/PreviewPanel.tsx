@@ -6,7 +6,7 @@ import { useAuth } from "@/auth/context";
 import { formatDate, safeUrl } from "@/lib/utils";
 import { Highlight } from "./Highlight";
 import { Markdown } from "./Markdown";
-import { sourceLabel } from "@/lib/sources";
+import { sourceLabel, sourceType } from "@/lib/sources";
 import { SourceIcon } from "./SourceIcon";
 import { EmptyState, ErrorState } from "./States";
 import { Button } from "./ui/button";
@@ -56,7 +56,7 @@ export function PreviewPanel({ documentId, passage, query, showTitle }: { docume
         {d.author && <span>by {d.author}</span>}
         {d.updatedAt && <span>updated {formatDate(d.updatedAt)}</span>}
       </div>
-      {d.source === "kayzen" ? (
+      {sourceType(d.source) === "kayzen" ? (
         // generated sample documents have made-up links; there's no original to open
         <p className="mt-4 text-sm text-muted">Sample document from the demo workspace. There's no original to open.</p>
       ) : safeUrl(d.url) && (

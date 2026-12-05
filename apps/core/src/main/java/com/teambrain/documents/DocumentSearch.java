@@ -328,6 +328,148 @@ public class DocumentSearch {
                         .paramSource(params).query(String.class).list());
     }
 
+    // --- counting ("how many open high-priority tickets…") ---------------------------------------
+
+    /**
+     * Fields a count may filter or group on: metadata the sources share (Kayzen and Jira tickets carry
+     * status/priority/team/project/...), the source and the document type. Values compare case-insensitively.
+     */
+    public static final Map<String, String> COUNT_FIELDS = Map.of(
+            "status", "lower(d.metadata ->> 'status')",
+            "priority", "lower(d.metadata ->> 'priority')",
+            "team", "lower(d.metadata ->> 'team')",
+            "project", "lower(d.metadata ->> 'project')",
+            "issueType", "lower(d.metadata ->> 'issueType')",
+            "assignee", "lower(d.metadata ->> 'assignee')",
+            "author", "lower(d.metadata ->> 'author')",
+            "source", "d.source",
+            "docType", "d.doc_type");
+
+    // when the item was created at its source (ticket created), else when it last changed
+    private static final String CREATED = """
+            coalesce(
+              CASE WHEN d.metadata ->> 'created_at' ~ '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}'
+                   THEN left(d.metadata ->> 'created_at', 19)::timestamp AT TIME ZONE 'UTC' END,
+              CASE WHEN d.metadata ->> 'created' ~ '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}'
+                   THEN left(d.metadata ->> 'created', 19)::timestamp AT TIME ZONE 'UTC' END,
+              d.source_updated_at)""";
+
+    /**
+     * What to count. {@code where}: field → any of these values. {@code text}: every word must occur in
+     * the document (title or text). {@code groupBy}: a {@link #COUNT_FIELDS} key, or null for a total.
+     */
+    public record CountQuery(List<String> docTypes, Map<String, List<String>> where, Instant createdAfter,
+            Instant createdBefore, String text, String groupBy) {
+
+        public CountQuery {
+            docTypes = docTypes == null ? List.of() : List.copyOf(docTypes);
+            where = where == null ? Map.of() : Map.copyOf(where);
+            text = text == null || text.isBlank() ? null : text.strip();
+            for (String field : where.keySet()) {
+                if (!COUNT_FIELDS.containsKey(field)) {
+                    throw new IllegalArgumentException("can't count by " + field);
+                }
+            }
+            if (groupBy != null && !COUNT_FIELDS.containsKey(groupBy)) {
+                throw new IllegalArgumentException("can't group by " + groupBy);
+            }
+        }
+    }
+
+    /** A matching document whose permissions must be confirmed (late check) before it counts. */
+    public record CountCandidate(UUID documentId, String group) {
+    }
+
+    /** Counts per group of matching documents whose permissions are fresh (they need no late check). */
+    public Map<String, Long> countFresh(UserRef user, CountQuery q, Duration maxStaleness) {
+        var params = countParams(user, q, maxStaleness);
+        var out = new LinkedHashMap<String, Long>();
+        if (params == null) {
+            return out;
+        }
+        String group = q.groupBy() == null ? "''" : "coalesce(" + COUNT_FIELDS.get(q.groupBy()) + ", '')";
+        jdbc.sql("SELECT " + group + " AS g, count(*) FROM document d LEFT JOIN sync_cursor sc ON sc.connector_id = d.connector_id"
+                + " WHERE " + countWhere(q) + " AND greatest(d.acl_observed_at, sc.permissions_synced_at) >= :fresh"
+                + " GROUP BY 1 ORDER BY 2 DESC, 1")
+                .paramSource(params).query(rs -> {
+                    out.put(rs.getString(1), rs.getLong(2));
+                });
+        return out;
+    }
+
+    /** Matching documents with stale permissions, at most {@code limit} (most recent first). */
+    public List<CountCandidate> countStale(UserRef user, CountQuery q, Duration maxStaleness, int limit) {
+        var params = countParams(user, q, maxStaleness);
+        if (params == null) {
+            return List.of();
+        }
+        params.addValue("limit", limit);
+        String group = q.groupBy() == null ? "''" : "coalesce(" + COUNT_FIELDS.get(q.groupBy()) + ", '')";
+        return jdbc.sql("SELECT d.id, " + group + " FROM document d LEFT JOIN sync_cursor sc ON sc.connector_id = d.connector_id"
+                + " WHERE " + countWhere(q)
+                + " AND coalesce(greatest(d.acl_observed_at, sc.permissions_synced_at) < :fresh, true)"
+                + " ORDER BY d.source_updated_at DESC NULLS LAST, d.id LIMIT :limit")
+                .paramSource(params)
+                .query((rs, n) -> new CountCandidate(rs.getObject(1, UUID.class), rs.getString(2))).list();
+    }
+
+    /** The most recent matching documents (fresh or not; the caller late-checks them), for examples. */
+    public List<UUID> countExamples(UserRef user, CountQuery q, int limit) {
+        var params = countParams(user, q, Duration.ZERO);
+        if (params == null) {
+            return List.of();
+        }
+        params.addValue("limit", limit);
+        return jdbc.sql("SELECT d.id FROM document d WHERE " + countWhere(q)
+                + " ORDER BY " + CREATED + " DESC, d.id LIMIT :limit").paramSource(params).query(UUID.class).list();
+    }
+
+    private String countWhere(CountQuery q) {
+        var sql = new StringBuilder(READABLE);
+        int i = 0;
+        for (var e : q.where().entrySet()) {
+            String param = "CAST(:w" + i++ + " AS text[])";
+            if (e.getKey().equals("status")) {
+                // Jira's own status names differ per company; its status category (new / indeterminate / done) doesn't
+                sql.append(" AND (").append(COUNT_FIELDS.get("status")).append(" = ANY(").append(param).append(")")
+                        .append(" OR CASE d.metadata ->> 'statusCategory' WHEN 'new' THEN 'open'")
+                        .append(" WHEN 'indeterminate' THEN 'in progress' WHEN 'done' THEN 'done' END = ANY(")
+                        .append(param).append("))");
+            } else {
+                sql.append(" AND ").append(COUNT_FIELDS.get(e.getKey())).append(" = ANY(").append(param).append(")");
+            }
+        }
+        if (q.createdAfter() != null) {
+            sql.append(" AND ").append(CREATED).append(" >= CAST(:createdAfter AS timestamptz)");
+        }
+        if (q.createdBefore() != null) {
+            sql.append(" AND ").append(CREATED).append(" < CAST(:createdBefore AS timestamptz)");
+        }
+        if (q.text() != null) {
+            sql.append("""
+                     AND (to_tsvector('english', coalesce(d.title, '')) @@ websearch_to_tsquery('english', :text)
+                          OR EXISTS (SELECT 1 FROM chunk c WHERE c.tenant_id = :t AND c.document_id = d.id
+                                     AND c.search_tsv @@ websearch_to_tsquery('english', :text)))""");
+        }
+        return sql.toString();
+    }
+
+    private MapSqlParameterSource countParams(UserRef user, CountQuery q, Duration maxStaleness) {
+        var params = params(user, new SearchFilters(List.of(), q.docTypes(), null, null, null));
+        if (params == null) {
+            return null;
+        }
+        int i = 0;
+        for (var e : q.where().entrySet()) {
+            params.addValue("w" + i++, e.getValue().stream().map(v -> v.toLowerCase(Locale.ROOT)).toArray(String[]::new));
+        }
+        params.addValue("createdAfter", q.createdAfter() == null ? null : Timestamp.from(q.createdAfter()));
+        params.addValue("createdBefore", q.createdBefore() == null ? null : Timestamp.from(q.createdBefore()));
+        params.addValue("text", q.text());
+        params.addValue("fresh", Timestamp.from(Instant.now().minus(maxStaleness)));
+        return params;
+    }
+
     // null when the user is inactive/unknown: every query then returns nothing
     private MapSqlParameterSource params(UserRef user, SearchFilters f) {
         EffectivePrincipals who = principals.principalsOf(user);

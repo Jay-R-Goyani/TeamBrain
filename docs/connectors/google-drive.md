@@ -103,12 +103,11 @@ Users are mapped to TeamBrain users by their Google account email (Google verifi
 
 ## Limitations
 
-- **Group members aren't listed** (that needs the Admin SDK Directory API and admin consent), so
-  a file shared only with a Google group is readable by nobody in TeamBrain until group
-  membership sync is added. Fail-closed, but it hides content from legitimate readers.
+- **Group members are listed only with `syncGroupMembers`** (Admin Directory scope, Workspace admin consent; see
+  [Google Groups](#google-groups-optional)). Without it, a file shared only with a Google group is readable by
+  nobody in TeamBrain. Fail-closed, but it hides content from legitimate readers.
 - Link-only sharing is not treated as access.
 - Only what the authorizing account can see is synced.
-- One Drive connector per tenant.
 
 ## Troubleshooting
 
@@ -119,3 +118,10 @@ Users are mapped to TeamBrain users by their Google account email (Google verifi
 | `redirect_uri_mismatch` at Google | add the exact callback URL to the OAuth client |
 | many `quarantined` documents | the account can't see sharing of those files; use an account that can share them |
 | `rateLimited` counts in runs | normal under load; runs back off and resume |
+
+## Google Groups (optional)
+
+`"syncGroupMembers": true` adds the read-only Admin Directory scope `admin.directory.group.readonly` (a Google
+Workspace admin must authorize) and reads every group's members, nested groups included, after the first listing,
+every `groupRefreshMinutes` (default 30, 5–1440) and on each reconcile. Files shared with a group then reach its
+members. If the directory refuses, group shares keep granting nobody and the sync carries on.

@@ -49,3 +49,9 @@ says which variables are missing) unless configured:
 | Slack | `TB_LIVE_SLACK_BOT_TOKEN` |
 
 Never commit these values. CI never runs live tests.
+
+## Several connectors of one type
+
+A workspace may connect, say, two Jira sites. The first connector of a type keeps the type as its source key
+(`jira`); later ones get `<type>.<name>` (`jira.eu`, from the connector's name). Documents, principals and deletion
+sweeps are per source key, so the two never mix, even when their ids collide.
