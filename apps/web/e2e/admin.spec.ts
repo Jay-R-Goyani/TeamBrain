@@ -37,4 +37,25 @@ test.describe("workspace admin", () => {
     await expect(page.getByRole("cell", { name: /aadi\.naik@kayzen\.tech/ })).toBeVisible();
     await signOut(page);
   });
+
+  test("requests: each request down to its model calls", async ({ page }) => {
+    await signIn(page, ADMIN_USER);
+    await page.goto("/admin/requests");
+    await expect(page.getByRole("heading", { level: 1, name: "Requests" })).toBeVisible();
+    await expect(page.getByText("Requests, last 24 h")).toBeVisible();
+    // the admin's own sign-in made requests; "with model calls" is on by default, so show everything
+    await page.getByRole("button", { name: "With model calls" }).click();
+    await expect(page.getByRole("button", { name: "With model calls" })).toHaveAttribute("aria-pressed", "false");
+    const first = page.getByRole("table", { name: "Requests" }).locator("tbody tr").first().getByRole("link");
+    await expect(first).toBeVisible();
+    await page.screenshot({ path: "test-results/requests.png", fullPage: true });
+    await first.click();
+    await expect(page.getByRole("heading", { level: 2, name: "Steps" })).toBeVisible();
+    await expect(page.getByText(/^Trace /)).toBeVisible();
+    // a step opens to what it recorded
+    await page.getByRole("listitem").first().getByRole("button").click();
+    await expect(page.getByText("starts at")).toBeVisible();
+    await page.screenshot({ path: "test-results/request-trace.png", fullPage: true });
+    await signOut(page);
+  });
 });

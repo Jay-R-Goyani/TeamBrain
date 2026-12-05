@@ -672,6 +672,21 @@ Eleven gaps found when planning to connect a real organisation, fixed with tests
 Measured: the multilingual model separates a Hindi/Spanish query from unrelated text (0.41–0.50 vs 0.14 cosine);
 `nomic-embed-text` doesn't (0.35–0.45 vs 0.41).
 
+## Observability — 2026-12-05
+
+Request tracing down to each model call, in the product and in standard tools; design in
+[ADR 0009](adr/0009-request-tracing.md), operations in [operations/monitoring.md](operations/monitoring.md).
+
+| Area | What | Tests |
+|---|---|---|
+| Tracing | Micrometer Tracing over OpenTelemetry; spans for answer, retrieval, search, query embedding, permission checks, source checks, every `llm call` (model, purpose, tokens, time to first token, outcome), model HTTP attempts, agent runs/plans/tools, summaries, counts, live Jira, directory import | `TracesTests` (5, real OTel SDK) |
+| Admin → Requests | `trace_span` (V18) per workspace, 7 days; list with filters and 24 h stats by model; waterfall per request | `RequestTracesTests` (4); web `lib/traces.test.ts` |
+| Metrics | `teambrain.llm.call` / `first_token` histograms; extractions (OCR), provisioning, directory imports, live actions, trace store | full suite |
+| Stack | `make observability-up`: Prometheus (12 alert rules), Tempo, Grafana dashboard (24 panels, exemplars → traces) | `promtool check rules` |
+| Fix | `ai_usage` refused `summary`/`planner` usage rows (tokens of summaries and the model planner weren't recorded) | V18 |
+| Coverage | Agent runs, model planner, summaries (`AgentTracesTests` 3, with a fake LLM); live Jira step and metrics (`LiveActionTests`); provisioning and directory metrics and trace (`DirectoryAndProvisioningTests`); store limits, exclusion, retention, on/off (`TraceStoreTests` 2, `ObservabilityConfigurationTests`, `RequestTracesTests` 5); dashboard histograms (`DashboardMetricsTests`); alert rules (`alerts.test.yml`, 7 cases); browser `admin.spec.ts` | 524 backend, 24/24 e2e, staging smoke + e2e |
+| Found by those tests | action execution lost its trace on the executor thread (fixed: `execute action` step, wrapped); search and source-check timers had no histogram buckets, so two dashboard panels could never draw (fixed) | |
+
 ## M7–M8
 
 Not started.

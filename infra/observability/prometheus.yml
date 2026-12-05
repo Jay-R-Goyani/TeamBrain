@@ -1,0 +1,16 @@
+# Local Prometheus for TeamBrain (make observability-up). Scrapes the app's management port on the host;
+# rules in alerts.yml. Deployment: point the target at core:8081 on the internal network.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: teambrain-core
+    metrics_path: /actuator/prometheus
+    # OpenMetrics carries exemplars: a latency bucket links to a trace in Tempo
+    scrape_protocols: [OpenMetricsText1.0.0, PrometheusText0.0.4]
+    static_configs:
+      - targets: ["host.docker.internal:8081"]

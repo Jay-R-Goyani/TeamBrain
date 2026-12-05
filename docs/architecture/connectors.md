@@ -201,8 +201,9 @@ won't decrypt. Key: `TEAMBRAIN_SECRETS_KEY` (base64, 32 bytes) + `TEAMBRAIN_SECR
 
 **Local-dev limitation:** the key sits in `.env`, and `.env.example` ships a placeholder
 value. Anyone with the `.env` and a database dump can decrypt. A deployment must use a real
-secret manager/KMS and its own key. Rotation would re-encrypt rows with a new `key_id`
-(not built yet).
+secret manager/KMS and its own key. Rotation: set a new active key and list the old one in
+`TEAMBRAIN_SECRETS_PREVIOUS_KEYS` (`id=base64,...`); values written with it are re-encrypted with
+the active key when next read.
 
 The API never returns secret values (only `secretNames`), and rejects credential-looking keys
 in `config`.

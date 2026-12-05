@@ -3,6 +3,8 @@ package com.teambrain.admin.internal;
 import com.teambrain.agents.ActionExecutor;
 import com.teambrain.connectors.ConnectorService;
 import com.teambrain.connectors.spi.IssueWriter;
+import com.teambrain.shared.Traces;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -30,7 +32,7 @@ class LiveActionExecutors {
     }
 
     @Bean
-    ActionExecutor liveJira(ConnectorService connectors) {
+    ActionExecutor liveJira(ConnectorService connectors, MeterRegistry meters, Traces traces) {
         return new ActionExecutor() {
             @Override
             public String type() {
@@ -45,13 +47,25 @@ class LiveActionExecutors {
             @Override
             public Outcome execute(UUID tenantId, UUID actionId, Map<String, Object> payload) {
                 IssueWriter.CreatedIssue created;
-                try {
-                    created = connectors.createIssue(tenantId, "jira", new IssueWriter.NewIssue(
-                            (String) payload.get("projectKey"), (String) payload.get("issueType"),
-                            (String) payload.get("summary"), (String) payload.get("description"),
-                            (String) payload.get("priority"), marker(actionId)));
-                } catch (ConnectorService.WriteRefused e) {
-                    throw new ActionExecutor.Refused(e.getMessage());
+                try (var step = traces.step("jira create issue").tag("action.mode", MODE)
+                        .tag("jira.project", (String) payload.get("projectKey"))) {
+                    try {
+                        created = connectors.createIssue(tenantId, "jira", new IssueWriter.NewIssue(
+                                (String) payload.get("projectKey"), (String) payload.get("issueType"),
+                                (String) payload.get("summary"), (String) payload.get("description"),
+                                (String) payload.get("priority"), marker(actionId)));
+                    } catch (ConnectorService.WriteRefused e) {
+                        step.fail("refused");
+                        meters.counter("teambrain.actions.live", "type", type(), "outcome", "refused").increment();
+                        throw new ActionExecutor.Refused(e.getMessage());
+                    } catch (RuntimeException e) {
+                        step.fail(e);
+                        meters.counter("teambrain.actions.live", "type", type(), "outcome", "failed").increment();
+                        throw e;
+                    }
+                    String outcome = created.alreadyExisted() ? "existing" : "created";
+                    step.tag("jira.issue", created.key()).tag("action.outcome", outcome);
+                    meters.counter("teambrain.actions.live", "type", type(), "outcome", outcome).increment();
                 }
                 var result = new LinkedHashMap<String, Object>();
                 result.put("mode", MODE);

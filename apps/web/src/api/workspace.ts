@@ -277,3 +277,89 @@ export type Usage = z.infer<typeof Usage>;
 
 export const useUsage = (days = 30) =>
   useQuery({ queryKey: [...KEY, "usage", days], queryFn: () => api(`/api/v1/workspace/usage?days=${days}`, Usage) });
+
+// Admin → Requests: each request's steps down to every model call (timings, tokens, outcomes; never content)
+export const TracedRequest = z.object({
+  traceId: z.string(),
+  requestId: z.string().nullish(),
+  userId: z.string().nullish(),
+  name: z.string(),
+  method: z.string().nullish(),
+  route: z.string().nullish(),
+  status: z.number().nullish(),
+  startedAt: z.string(),
+  durationMs: z.number(),
+  error: z.boolean(),
+  spans: z.number(),
+  llmCalls: z.number(),
+  llmMs: z.number(),
+  promptTokens: z.number(),
+  completionTokens: z.number(),
+  firstTokenMs: z.number().nullish(),
+  models: z.string().array(),
+});
+export type TracedRequest = z.infer<typeof TracedRequest>;
+
+export const RequestRow = z.object({ request: TracedRequest, userName: z.string().nullish() });
+export type RequestRow = z.infer<typeof RequestRow>;
+
+export const TraceSpan = z.object({
+  spanId: z.string(),
+  parentId: z.string().nullish(),
+  name: z.string(),
+  startMs: z.number(),
+  durationMs: z.number(),
+  error: z.boolean(),
+  attributes: z.record(z.string(), z.unknown()).default({}),
+});
+export type TraceSpan = z.infer<typeof TraceSpan>;
+
+export const RequestTrace = z.object({ request: TracedRequest, userName: z.string().nullish(), spans: TraceSpan.array() });
+export type RequestTrace = z.infer<typeof RequestTrace>;
+
+export const RequestStats = z.object({
+  since: z.string(),
+  requests: z.number(),
+  failedRequests: z.number(),
+  p95Ms: z.number(),
+  llmCalls: z.number(),
+  models: z
+    .object({
+      model: z.string(),
+      calls: z.number(),
+      failed: z.number(),
+      p50Ms: z.number(),
+      p95Ms: z.number(),
+      firstTokenP95Ms: z.number().nullish(),
+      promptTokens: z.number(),
+      completionTokens: z.number(),
+    })
+    .array(),
+});
+export type RequestStats = z.infer<typeof RequestStats>;
+
+export type RequestFilter = { llm: boolean; errors: boolean; slow: boolean; id: string };
+
+export const useRequests = (f: RequestFilter, live: boolean) => {
+  const q = new URLSearchParams({ limit: "100", llm: String(f.llm), errors: String(f.errors) });
+  if (f.slow) q.set("minMs", "5000");
+  if (f.id.trim()) q.set("id", f.id.trim());
+  return useQuery({
+    queryKey: [...KEY, "requests", f],
+    queryFn: () => api(`/api/v1/workspace/requests?${q}`, RequestRow.array()),
+    refetchInterval: live ? 5000 : false,
+  });
+};
+
+export const useRequestStats = (hours: number, live: boolean) =>
+  useQuery({
+    queryKey: [...KEY, "requests", "stats", hours],
+    queryFn: () => api(`/api/v1/workspace/requests/stats?hours=${hours}`, RequestStats),
+    refetchInterval: live ? 15000 : false,
+  });
+
+export const useRequestTrace = (traceId: string) =>
+  useQuery({
+    queryKey: [...KEY, "requests", "trace", traceId],
+    queryFn: () => api(`/api/v1/workspace/requests/${encodeURIComponent(traceId)}`, RequestTrace),
+  });

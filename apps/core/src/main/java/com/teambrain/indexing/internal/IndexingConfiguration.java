@@ -5,6 +5,7 @@ import com.teambrain.indexing.EmbeddingProvider;
 import com.teambrain.indexing.IndexingProperties;
 import com.teambrain.indexing.OcrProperties;
 import com.teambrain.shared.ModelHttp;
+import com.teambrain.shared.Traces;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -18,8 +19,8 @@ class IndexingConfiguration {
     // no bean for provider "none": Embeddings then runs disabled
     @Bean
     @ConditionalOnExpression("'${teambrain.embeddings.provider}' != 'none'")
-    EmbeddingProvider embeddingProvider(EmbeddingProperties props, JsonMapper json) {
-        var http = new ModelHttp(json, props.timeout(), props.maxRetries());
+    EmbeddingProvider embeddingProvider(EmbeddingProperties props, JsonMapper json, Traces traces) {
+        var http = new ModelHttp(json, props.timeout(), props.maxRetries(), traces);
         return switch (props.provider()) {
             case "ollama" -> new OllamaEmbeddingProvider(http, props.baseUrl(), props.model(), props.dimensions());
             case "openai" -> {

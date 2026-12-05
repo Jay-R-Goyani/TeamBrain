@@ -187,6 +187,8 @@ public class IndexingService {
                     note = "text cut at " + props.maxTextChars() + " characters";
                 }
             }
+            // tika, tika-ocr (scanned pages, images), text, unsupported, skipped, empty
+            meters.counter("teambrain.indexing.extractions", "extractor", used).increment();
             var pieces = chunker.chunk(text);
             if (pieces.isEmpty()) {
                 // nothing to read (image, empty file, too large): keep the title findable

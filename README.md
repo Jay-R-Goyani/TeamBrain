@@ -230,6 +230,7 @@ Run `make help` to list targets. Current state:
 | `make ingest` | Register and sync the Kayzen sample data once (`INCLUDE_HANDBOOK=true` adds the GitLab handbook) |
 | `make app-build`, `app-test`, `app-modules` | Build / test the core app |
 | `make app-run`, `app-check` | Run the core app / smoke-test it |
+| `make observability-up` / `-down`, `make app-run-observed` | Prometheus, Tempo and Grafana (http://localhost:13000); the app with metrics and traces sent to them |
 | `make kayzen-test` | Generator lint + tests |
 | `make admin-token` | Print a Keycloak token for the admin API |
 | `make connectors-test` | Connector tests (fake Google/Atlassian/Slack APIs) |
@@ -282,6 +283,10 @@ commit, testing, and AI-assistant conventions.
   questions, OCR, multilingual retrieval, Drive group members, faster Confluence/Jira permission checks, several
   connectors per type, an opt-in model planner and opt-in live Jira actions. Guide:
   [docs/operations/connecting-your-company.md](docs/operations/connecting-your-company.md); [ADR 0008](docs/adr/0008-real-company-readiness.md).
+- **Observability (2026-12-05):** every request traced down to each model call (OpenTelemetry), shown to
+  workspace admins in **Admin → Requests** (waterfall, tokens, time to first token, failures; never content),
+  plus a local Prometheus + Tempo + Grafana stack with a dashboard and alert rules. Guide:
+  [docs/operations/monitoring.md](docs/operations/monitoring.md); [ADR 0009](docs/adr/0009-request-tracing.md).
 - M7–M8 (Slack bot, MCP server): not started.
 
 Full tracker: [docs/project-progress.md](docs/project-progress.md).

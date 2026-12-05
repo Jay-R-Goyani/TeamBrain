@@ -1,6 +1,7 @@
 package com.teambrain.indexing;
 
 import com.teambrain.documents.indexing.ChunkStore;
+import com.teambrain.shared.Traces;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
@@ -31,6 +32,7 @@ public class Embeddings {
     private final EmbeddingProvider provider;
     private final EmbeddingProperties props;
     private final MeterRegistry meters;
+    private final Traces traces;
     private final boolean enabled;
     private final long minNanosBetweenCalls;
     private long nextCallAt;
@@ -59,7 +61,9 @@ public class Embeddings {
         queries.shutdownNow();
     }
 
-    Embeddings(Optional<EmbeddingProvider> provider, EmbeddingProperties props, ChunkStore chunks, MeterRegistry meters) {
+    Embeddings(Optional<EmbeddingProvider> provider, EmbeddingProperties props, ChunkStore chunks, MeterRegistry meters,
+            Traces traces) {
+        this.traces = traces;
         this.provider = provider.orElse(null);
         this.props = props;
         this.meters = meters;
@@ -99,27 +103,36 @@ public class Embeddings {
      * than wait for retries. After a failure the provider is skipped for a while (circuit breaker).
      */
     public Optional<float[]> embedQuery(String query) {
+        try (var step = traces.step("embed query").tag("embedding.model", model())) {
+            return embedQuery(query, step);
+        }
+    }
+
+    private Optional<float[]> embedQuery(String query, Traces.Step step) {
         if (!enabled || System.nanoTime() < skipUntil) {
+            step.tag("embedding.result", enabled ? "skipped" : "disabled");
             return Optional.empty();
         }
         String text = nz(props.queryPrefix()) + query;
         var hit = queryCache.get(text);
         if (hit != null && System.nanoTime() - hit.at() < QUERY_CACHE_NANOS) {
             meters.counter("teambrain.embeddings.query_cache", "result", "hit").increment();
+            step.tag("embedding.result", "cache hit");
             return Optional.of(hit.vector());
         }
-        Future<List<float[]>> job = queries.submit(() -> {
+        Future<List<float[]>> job = queries.submit(traces.wrap(() -> {
             queryPermits.acquire();
             try {
                 return call(List.of(text), "query", false);
             } finally {
                 queryPermits.release();
             }
-        });
+        }));
         try {
             float[] vector = job.get(QUERY_DEADLINE.toMillis(), TimeUnit.MILLISECONDS).getFirst();
             queryCache.put(text, new Cached(vector, System.nanoTime()));
             meters.counter("teambrain.embeddings.query_cache", "result", "miss").increment();
+            step.tag("embedding.result", "computed");
             return Optional.of(vector);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -131,6 +144,7 @@ public class Embeddings {
             log.warn("Query embedding failed ({}); keyword-only search for {}", e.getClass().getSimpleName(),
                     SKIP_AFTER_FAILURE);
             meters.counter("teambrain.embeddings.query_fallbacks").increment();
+            step.fail(e instanceof TimeoutException ? "timeout" : "failed").tag("embedding.result", "keyword fallback");
             return Optional.empty();
         }
     }

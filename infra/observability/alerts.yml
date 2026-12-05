@@ -1,0 +1,95 @@
+# TeamBrain alert rules (docs/operations/monitoring.md). Thresholds are starting points: tune them to
+# your traffic and model. Check with: promtool check rules alerts.yml
+groups:
+  - name: teambrain-api
+    rules:
+      - alert: TeamBrainDown
+        expr: up{job="teambrain-core"} == 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: TeamBrain core isn't answering metrics scrapes
+
+      - alert: ApiErrorRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{status=~"5.."}[10m]))
+            / clamp_min(sum(rate(http_server_requests_seconds_count[10m])), 1e-9) > 0.01
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: More than 1% of API requests fail with 5xx
+
+      - alert: SearchSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{uri="/api/v1/search"}[15m]))) > 1
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: 95th percentile of /api/v1/search is above 1 s
+
+  - name: teambrain-models
+    rules:
+      - alert: LlmCallsFailing
+        expr: |
+          sum(rate(teambrain_llm_call_seconds_count{outcome!="ok"}[10m]))
+            / clamp_min(sum(rate(teambrain_llm_call_seconds_count[10m])), 1e-9) > 0.05
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: More than 5% of model calls fail or time out
+          description: Admin → Requests (filter "Failed") shows which calls and why.
+
+      - alert: LlmFirstTokenSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le, model) (rate(teambrain_llm_first_token_seconds_bucket[15m]))) > 10
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Model {{ $labels.model }}: 95% of first tokens take more than 10 s"
+
+      - alert: UsersToldModelIsBusy
+        expr: increase(teambrain_answers_busy_total[15m]) > 0
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: Users are being told to retry (raise teambrain.answers.max-concurrent-generations or model capacity)
+
+      - alert: EmbeddingFallbacks
+        expr: increase(teambrain_embeddings_query_fallbacks_total[10m]) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: Searches fell back to keywords only (embedding model down or slow)
+
+  - name: teambrain-data
+    rules:
+      - alert: ConnectorSyncFailing
+        expr: increase(teambrain_connector_sync_seconds_count{status="failed"}[1h]) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "A {{ $labels.type }} sync failed in the last hour (Admin → Connections shows the error)"
+
+      - alert: IndexingStuck
+        expr: teambrain_indexing_queue_lag_seconds > 1800
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: The oldest document waiting to be indexed has waited more than 30 minutes
+
+      - alert: SourcePermissionChecksTimingOut
+        expr: sum by (result) (rate(teambrain_permissions_source_checks_seconds_count{result="timeout"}[10m])) > 0.1
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: Permission re-checks at sources time out (documents are hidden until they succeed)
+
+      - alert: ActionsFailing
+        expr: increase(teambrain_actions_total{event="failed"}[1h]) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: An approved action failed to execute
+
+      - alert: TraceStoreFailing
+        expr: increase(teambrain_traces_spans_total{result="failed"}[10m]) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: Request traces aren't being stored (Admin → Requests is incomplete)

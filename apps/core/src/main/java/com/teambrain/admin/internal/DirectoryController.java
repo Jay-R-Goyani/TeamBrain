@@ -9,6 +9,8 @@ import com.teambrain.identity.Tenants;
 import com.teambrain.permissions.CurrentUsers;
 import com.teambrain.permissions.CurrentUsers.CurrentUser;
 import com.teambrain.platform.ApiPaths;
+import com.teambrain.shared.Traces;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.ArrayList;
@@ -43,8 +45,13 @@ class DirectoryController {
     private final Tenants tenants;
     private final DirectoryImport directoryImport;
     private final AuditLog audit;
+    private final MeterRegistry meters;
+    private final Traces traces;
 
-    DirectoryController(CurrentUsers currentUsers, Tenants tenants, DirectoryImport directoryImport, AuditLog audit) {
+    DirectoryController(CurrentUsers currentUsers, Tenants tenants, DirectoryImport directoryImport, AuditLog audit,
+            MeterRegistry meters, Traces traces) {
+        this.meters = meters;
+        this.traces = traces;
         this.currentUsers = currentUsers;
         this.tenants = tenants;
         this.directoryImport = directoryImport;
@@ -82,7 +89,14 @@ class DirectoryController {
     }
 
     private DirectoryImport.Result run(Admin admin, Directory directory) {
-        var result = directoryImport.importDirectory(admin.tenant().id(), directory, admin.user().ref().userId());
+        DirectoryImport.Result result;
+        try (var step = traces.step("directory import").tag("directory.people", directory.people().size())) {
+            result = directoryImport.importDirectory(admin.tenant().id(), directory, admin.user().ref().userId());
+            step.tag("directory.created", result.created()).tag("directory.disabled", result.disabled());
+        }
+        meters.counter("teambrain.directory.imports").increment();
+        meters.counter("teambrain.directory.people", "change", "created").increment(result.created());
+        meters.counter("teambrain.directory.people", "change", "disabled").increment(result.disabled());
         audit.record(admin.tenant().id(), "user:" + admin.user().ref().userId(), "directory.imported", "tenant",
                 admin.tenant().id().toString(), Map.of("people", result.people(), "created", result.created(),
                         "membershipsAdded", result.membershipsAdded(), "membershipsRemoved",

@@ -14,10 +14,15 @@ import com.teambrain.documents.Documents;
 import com.teambrain.graph.GraphProcessing;
 import com.teambrain.identity.IdentityImport;
 import com.teambrain.indexing.IndexingService;
+import com.teambrain.observability.RequestTraces;
+import com.teambrain.shared.Traces;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +55,12 @@ class LiveActionTests {
     List<ActionExecutor> executors;
     @Autowired
     JdbcClient jdbc;
+    @Autowired
+    Traces traces;
+    @Autowired
+    RequestTraces requests;
+    @Autowired
+    MeterRegistry meters;
 
     AgentWorld w;
     FakeJira jira;
@@ -129,5 +140,64 @@ class LiveActionTests {
     void slackDraftsAreStillOnlySaved() {
         var slack = executors.stream().filter(e -> e.type().equals("draft_slack_message")).findFirst().orElseThrow();
         assertThat(slack.mode()).isEqualTo("simulated");
+    }
+
+    double live(String outcome) {
+        var c = meters.find("teambrain.actions.live").tag("outcome", outcome).counter();
+        return c == null ? 0 : c.count();
+    }
+
+    // an approval as one request of the approver, so its steps are kept like any request's
+    RequestTraces.Trace traced(Runnable approval) {
+        String traceId;
+        try (var request = traces.step("test approval")) {
+            request.tag("test", true);
+            traceId = traces.traceId();
+            traces.identify(w.a.id, w.a.ref("aadi").userId());
+            approval.run();
+        }
+        return Awaitility.await().atMost(Duration.ofSeconds(20)).until(() -> requests.trace(w.a.id, traceId).orElse(null),
+                t -> t != null && t.spans().stream().anyMatch(sp -> sp.name().equals("jira create issue")));
+    }
+
+    static RequestTraces.Span jiraStep(RequestTraces.Trace t) {
+        return t.spans().stream().filter(sp -> sp.name().equals("jira create issue")).findFirst().orElseThrow();
+    }
+
+    @Test
+    void creatingTheIssueIsAStepOfTheApprovalAndIsCounted() {
+        double created = live("created");
+        double existing = live("existing");
+        double refused = live("refused");
+
+        var proposed = propose(Map.of("summary", "Traced issue", "description", "d"));
+        var trace = traced(() -> actions.approve(w.a.user("aadi"), false, proposed.id(), proposed.payloadHash()));
+        var step = jiraStep(trace);
+        assertThat(step.attributes()).containsEntry("action.mode", "live").containsEntry("action.outcome", "created")
+                .containsEntry("jira.issue", jira.createdIssues.getFirst().key);
+        assertThat(step.error()).isFalse();
+        // under the approval's execution step, though it ran on the executor's thread
+        var execution = trace.spans().stream().filter(sp -> sp.name().equals("execute action")).findFirst().orElseThrow();
+        assertThat(step.parentId()).isEqualTo(execution.spanId());
+        assertThat(execution.attributes()).containsEntry("action.type", "create_jira_issue")
+                .containsEntry("action.outcome", "executed");
+        assertThat(step.attributes().toString()).doesNotContain("Traced issue");
+        assertThat(live("created")).isEqualTo(created + 1);
+
+        // the same approval again finds the issue: counted as existing, nothing new created
+        var executor = executors.stream().filter(e -> e.type().equals("create_jira_issue")).findFirst().orElseThrow();
+        UUID action = UUID.randomUUID();
+        var payload = new HashMap<String, Object>(Map.of("projectKey", "OPS", "issueType", "Task", "summary", "s",
+                "description", "d"));
+        executor.execute(w.a.id, action, payload);
+        executor.execute(w.a.id, action, payload);
+        assertThat(live("existing")).isEqualTo(existing + 1);
+
+        jira.createFailsWith = 403;
+        var denied = propose(Map.of("summary", "Refused", "description", "d"));
+        var failedTrace = traced(() -> actions.approve(w.a.user("aadi"), false, denied.id(), denied.payloadHash()));
+        assertThat(jiraStep(failedTrace).error()).isTrue();
+        assertThat(jiraStep(failedTrace).attributes()).containsEntry("error", "refused");
+        assertThat(live("refused")).isEqualTo(refused + 1);
     }
 }

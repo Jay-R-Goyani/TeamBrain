@@ -12,6 +12,7 @@ import com.teambrain.permissions.CurrentUsers.CurrentUser;
 import com.teambrain.permissions.CurrentUsers;
 import com.teambrain.platform.ApiPaths;
 import com.teambrain.shared.RateLimiter;
+import com.teambrain.shared.Traces;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.PreDestroy;
@@ -58,7 +59,8 @@ class AgentController {
     private final ExecutorService streams = Executors.newVirtualThreadPerTaskExecutor();
 
     AgentController(AgentService agent, ActionService actions, CurrentUsers currentUsers, RateLimiter limiter, AgentProperties props,
-            com.teambrain.answers.AnswerProperties answers) {
+            com.teambrain.answers.AnswerProperties answers, Traces traces) {
+        this.traces = traces;
         this.agent = agent;
         this.actions = actions;
         this.currentUsers = currentUsers;
@@ -66,6 +68,8 @@ class AgentController {
         this.props = props;
         this.streamTimeoutMs = props.taskTimeout().toMillis() + answers.timeout().toMillis() + 30_000;
     }
+
+    private final Traces traces;
 
     @PreDestroy
     void close() {
@@ -86,7 +90,8 @@ class AgentController {
     SseEmitter stream(Authentication auth, @Valid @RequestBody Request body) {
         var user = user(auth, true);
         var emitter = new SseEmitter(streamTimeoutMs);
-        Future<?> work = streams.submit(() -> {
+        // the worker continues the request's trace
+        Future<?> work = streams.submit(traces.wrap(() -> {
             try {
                 var result = agent.run(user, body.request(), body.conversationId(), new AgentService.Listener() {
                     @Override
@@ -123,7 +128,7 @@ class AgentController {
             } finally {
                 emitter.complete();
             }
-        });
+        }));
         // the browser went away: the interrupt stops the tools and the model call
         emitter.onTimeout(() -> work.cancel(true));
         emitter.onError(e -> work.cancel(true));

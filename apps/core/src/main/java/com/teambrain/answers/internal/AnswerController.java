@@ -8,6 +8,7 @@ import com.teambrain.permissions.CurrentUsers.CurrentUser;
 import com.teambrain.permissions.CurrentUsers;
 import com.teambrain.platform.ApiPaths;
 import com.teambrain.shared.RateLimiter;
+import com.teambrain.shared.Traces;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.PreDestroy;
@@ -54,7 +55,11 @@ class AnswerController {
         streams.shutdownNow();
     }
 
-    AnswerController(AnswerService answers, CurrentUsers currentUsers, RateLimiter limiter, AnswerProperties props) {
+    private final Traces traces;
+
+    AnswerController(AnswerService answers, CurrentUsers currentUsers, RateLimiter limiter, AnswerProperties props,
+            Traces traces) {
+        this.traces = traces;
         this.answers = answers;
         this.currentUsers = currentUsers;
         this.limiter = limiter;
@@ -75,7 +80,8 @@ class AnswerController {
     SseEmitter stream(Authentication auth, @Valid @RequestBody Ask body) {
         var user = user(auth, true);
         var emitter = new SseEmitter(props.timeout().toMillis() + 30_000);
-        Future<?> work = streams.submit(() -> {
+        // the worker continues the request's trace
+        Future<?> work = streams.submit(traces.wrap(() -> {
             try {
                 var answer = answers.ask(user, body.question(), body.conversationId(), new AnswerService.Listener() {
                     @Override
@@ -104,7 +110,7 @@ class AnswerController {
                 send(emitter, "error", Map.of("status", 500, "detail", "the answer could not be generated"));
                 emitter.complete();
             }
-        });
+        }));
         // the browser went away: stop generating (the interrupt reaches the model call)
         emitter.onTimeout(() -> work.cancel(true));
         emitter.onError(e -> work.cancel(true));

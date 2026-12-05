@@ -184,6 +184,10 @@ services:
       TEAMBRAIN_LLM_URL: ${TEAMBRAIN_LLM_URL:-http://host.docker.internal:11434}
       TEAMBRAIN_LLM_API_KEY: ${TEAMBRAIN_LLM_API_KEY:-}
       TEAMBRAIN_LLM_MAX_CONCURRENCY: ${TEAMBRAIN_LLM_MAX_CONCURRENCY:-4}
+      # request traces (Admin → Requests); to also send them to Tempo/Jaeger add
+      # MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://<collector>:4318/v1/traces
+      TEAMBRAIN_TRACE_SAMPLING: ${TEAMBRAIN_TRACE_SAMPLING:-1.0}
+      TEAMBRAIN_TRACES_RETENTION: ${TEAMBRAIN_TRACES_RETENTION:-P7D}
       KAYZEN_DATA_DIR: /data/kayzen
       JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
     volumes:

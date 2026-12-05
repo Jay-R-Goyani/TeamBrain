@@ -8,6 +8,7 @@ import com.teambrain.audit.AuditLog;
 import com.teambrain.identity.Users;
 import com.teambrain.permissions.CurrentUsers.CurrentUser;
 import com.teambrain.search.SearchService;
+import com.teambrain.shared.Traces;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.time.Clock;
@@ -90,6 +91,7 @@ public class ActionService {
     private final MeterRegistry meters;
     private final Clock clock;
     private final ExecutorService runner = Executors.newVirtualThreadPerTaskExecutor();
+    private final Traces traces;
     private final SearchService search;
 
     // shown instead of a proposal drawn from documents the viewer can't read (now, or ever)
@@ -97,7 +99,8 @@ public class ActionService {
     static final String HIDDEN_REASON = "This proposal is hidden because it was drafted from sources you can't open.";
 
     ActionService(ActionRepository actions, List<ActionExecutor> executors, AuditLog audit, Users users, AgentProperties props,
-            MeterRegistry meters, Clock clock, SearchService search) {
+            MeterRegistry meters, Clock clock, SearchService search, Traces traces) {
+        this.traces = traces;
         this.search = search;
         this.actions = actions;
         executors.forEach(e -> this.executors.put(e.type(), e));
@@ -238,23 +241,35 @@ public class ActionService {
         var executor = executors.get(a.type());
         String mode = executor == null ? props.actionMode() : executor.mode();
         long started = System.nanoTime();
+        try (var step = traces.step("execute action").tag("action.type", a.type()).tag("action.mode", mode)) {
+            execute(user, tenantId, id, a, executor, mode, started, step);
+        }
+    }
+
+    private void execute(CurrentUser user, UUID tenantId, UUID id, ActionRepository.Action a, ActionExecutor executor,
+            String mode, long started, Traces.Step step) {
         try {
             if (executor == null) {
                 throw new IllegalStateException("no executor for " + a.type());
             }
-            var work = runner.submit(() -> executor.execute(tenantId, id, a.payload()));
+            // the executor's own steps (a Jira call) stay part of the approval's trace
+            var work = runner.submit(traces.wrap(() -> executor.execute(tenantId, id, a.payload())));
             var outcome = work.get(props.executionTimeout().toMillis(), TimeUnit.MILLISECONDS);
+            step.tag("action.outcome", "executed");
             actions.completed(tenantId, id, outcome.mode(), outcome.result());
             audit.record(tenantId, actor(user), "action.executed", "action", id.toString(), Map.of("type", a.type(), "mode",
                     outcome.mode(), "durationMs", (System.nanoTime() - started) / 1_000_000));
             meters.counter("teambrain.actions", "event", "executed").increment();
         } catch (TimeoutException e) {
+            step.fail("timeout");
             fail(user, tenantId, a, mode, "timed out after " + props.executionTimeout().toSeconds() + " s");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            step.fail("interrupted");
             fail(user, tenantId, a, mode, "interrupted");
         } catch (ExecutionException | RuntimeException e) {
             Throwable cause = e instanceof ExecutionException ee ? ee.getCause() : e;
+            step.fail(cause instanceof ActionExecutor.Refused ? "refused" : cause.getClass().getSimpleName());
             fail(user, tenantId, a, mode, cause instanceof ActionExecutor.Refused r && r.getMessage() != null
                     ? clip(r.getMessage()) : cause.getClass().getSimpleName());
         }

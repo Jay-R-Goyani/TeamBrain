@@ -35,6 +35,7 @@ import com.teambrain.graph.Relation;
 import com.teambrain.graph.Strength;
 import com.teambrain.permissions.CurrentUsers.CurrentUser;
 import com.teambrain.search.SearchService.PassageAddress;
+import com.teambrain.shared.Traces;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.time.Clock;
@@ -56,6 +57,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
@@ -149,9 +151,17 @@ public class AgentService {
     private final JsonMapper json;
     private final Map<UUID, Running> running = new ConcurrentHashMap<>();
     private final ExecutorService toolRuns = Executors.newVirtualThreadPerTaskExecutor();
+    private final Traces traces;
 
     AgentService(ToolRegistry tools, AgentRepository tasks, AnswerService answers, ActionService actions, ProposeAction propose,
             AuditLog audit, AgentProperties props, MeterRegistry meters, Clock clock, JsonMapper json) {
+        this(tools, tasks, answers, actions, propose, audit, props, meters, clock, json, Traces.NOOP);
+    }
+
+    @Autowired
+    AgentService(ToolRegistry tools, AgentRepository tasks, AnswerService answers, ActionService actions, ProposeAction propose,
+            AuditLog audit, AgentProperties props, MeterRegistry meters, Clock clock, JsonMapper json, Traces traces) {
+        this.traces = traces;
         this.tools = tools;
         this.tasks = tasks;
         this.answers = answers;
@@ -185,6 +195,20 @@ public class AgentService {
 
     /** Runs the request to completion on the calling thread; stop it from another thread with {@link #cancel}. */
     public Result run(CurrentUser user, String request, UUID conversationId, Listener listener) {
+        try (var step = traces.step("agent run")) {
+            try {
+                var result = run(user, request, conversationId, listener, step);
+                step.tag("agent.status", result.status().name().toLowerCase(Locale.ROOT))
+                        .tag("agent.proposals", result.actions().size()).tag("agent.task", result.taskId().toString());
+                return result;
+            } catch (RuntimeException e) {
+                step.fail(e);
+                throw e;
+            }
+        }
+    }
+
+    private Result run(CurrentUser user, String request, UUID conversationId, Listener listener, Traces.Step span) {
         String q = request == null ? "" : request.strip();
         if (q.isEmpty() || q.length() > 2000) {
             throw new AnswerService.InvalidQuestion();
@@ -195,10 +219,18 @@ public class AgentService {
             // checked before anything is recorded against it
             throw new AnswerService.NotFound("conversation");
         }
-        var ruled = Planner.plan(q);
-        // requests the rules don't recognise: the model may choose read-only tools (it sees only the request)
-        var plan = ruled.intent() == Planner.Intent.QUESTION && props.modelPlanner() && answers.usesModel()
-                && q.split("\\s+").length >= MODEL_PLANNER_MIN_WORDS ? modelPlan(user, q).orElse(ruled) : ruled;
+        Plan ruled;
+        Plan plan;
+        try (var planning = traces.step("plan")) {
+            ruled = Planner.plan(q);
+            // requests the rules don't recognise: the model may choose read-only tools (it sees only the request)
+            plan = ruled.intent() == Planner.Intent.QUESTION && props.modelPlanner() && answers.usesModel()
+                    && q.split("\\s+").length >= MODEL_PLANNER_MIN_WORDS ? modelPlan(user, q).orElse(ruled) : ruled;
+            planning.tag("agent.intent", plan.intent().name().toLowerCase(Locale.ROOT))
+                    .tag("agent.planner", plan == ruled ? "rules" : "model").tag("agent.planned_calls", plan.calls().size())
+                    .tag("agent.proposes_action", plan.proposesAction());
+        }
+        span.tag("agent.intent", plan.intent().name().toLowerCase(Locale.ROOT));
         var state = new Running(userId, Thread.currentThread());
         UUID taskId;
         // check and claim together, so parallel requests can't all pass the limit
@@ -366,6 +398,19 @@ public class AgentService {
     /** Validates, runs with a timeout, retries a read once on an unexpected failure; never throws. */
     private <I, O> Outcome execute(Tool<I, O> tool, Object rawInput, Tool.Context context, int ordinal, Listener listener,
             List<Activity> activities) {
+        try (var step = traces.step("tool " + tool.name()).tag("tool.name", tool.name())
+                .tag("tool.risk", tool.risk().name().toLowerCase(Locale.ROOT))) {
+            var outcome = execute(tool, rawInput, context, ordinal, listener, activities, step);
+            step.tag("tool.status", outcome.record().status());
+            if (!"completed".equals(outcome.record().status())) {
+                step.fail(outcome.record().status());
+            }
+            return outcome;
+        }
+    }
+
+    private <I, O> Outcome execute(Tool<I, O> tool, Object rawInput, Tool.Context context, int ordinal, Listener listener,
+            List<Activity> activities, Traces.Step step) {
         long started = System.nanoTime();
         String activity;
         I input;
@@ -388,7 +433,8 @@ public class AgentService {
         int attempts = tool.risk() == Tool.Risk.READ ? 2 : 1;
         String error = null;
         for (int attempt = 1; attempt <= attempts; attempt++) {
-            Future<O> work = toolRuns.submit(() -> tool.run(context, input));
+            step.tag("tool.attempts", attempt);
+            Future<O> work = toolRuns.submit(traces.wrap(() -> tool.run(context, input)));
             try {
                 O output = work.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
                 int ms = (int) ((System.nanoTime() - started) / 1_000_000);

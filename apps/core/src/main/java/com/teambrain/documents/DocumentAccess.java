@@ -12,6 +12,7 @@ import com.teambrain.permissions.EffectivePrincipals;
 import com.teambrain.permissions.PermissionsProperties;
 import com.teambrain.permissions.SecurityEvent;
 import com.teambrain.permissions.UserRef;
+import com.teambrain.shared.Traces;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
@@ -68,10 +69,12 @@ public class DocumentAccess {
     // late checks of a result page, in parallel (each may wait on a source)
     private final ExecutorService pages = Executors.newVirtualThreadPerTaskExecutor();
     private final Semaphore checkSlots;
+    private final Traces traces;
 
     DocumentAccess(AccessPrincipals principals, DocumentReads reads, Documents documents,
             ObjectProvider<SourcePermissionCheck> sourceCheck, PermissionsProperties props,
-            ApplicationEventPublisher events, MeterRegistry meters, Clock clock) {
+            ApplicationEventPublisher events, MeterRegistry meters, Clock clock, Traces traces) {
+        this.traces = traces;
         this.principals = principals;
         this.reads = reads;
         this.documents = documents;
@@ -171,6 +174,17 @@ public class DocumentAccess {
 
     // asks the source, then stores what it said: the new ACL, or a tombstone
     private Result askAndApply(DocumentPermissions doc) {
+        try (var step = traces.step("source permission check").tag("permissions.source", doc.source())) {
+            var result = askAndApply(doc, step);
+            step.tag("permissions.result", result.status().name().toLowerCase());
+            if (result.status() == Status.UNAVAILABLE) {
+                step.fail(String.valueOf(result.detail()));
+            }
+            return result;
+        }
+    }
+
+    private Result askAndApply(DocumentPermissions doc, Traces.Step step) {
         var checker = sourceCheck.getIfAvailable();
         if (checker == null || doc.connectorId() == null) {
             return Result.unsupported();
@@ -184,18 +198,19 @@ public class DocumentAccess {
             // the slot is held until the call really ends, timed out or not, so the cap limits load on the
             // source. The answer is stored by the task itself: a check that misses the caller's timeout still
             // refreshes the document for the next request (up to the background limit)
-            task = checks.submit(() -> {
+            task = checks.submit(traces.wrap(() -> {
                 try {
                     return apply(doc, checker.check(doc.tenantId(), doc.connectorId(), doc.externalId()));
                 } finally {
                     checkSlots.release();
                 }
-            });
+            }));
         } catch (RuntimeException e) {
             checkSlots.release();
             return Result.unavailable("couldn't start the source check");
         }
         var timeout = props.sourceCheckTimeout(doc.source());
+        step.tag("permissions.timeout_ms", timeout.toMillis());
         Result result;
         try {
             result = task.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -282,7 +297,7 @@ public class DocumentAccess {
         }
         var futures = new LinkedHashMap<UUID, Future<AccessDecision>>();
         for (UUID id : ids) {
-            futures.put(id, pages.submit(() -> canRead(user, id)));
+            futures.put(id, pages.submit(traces.wrap(() -> canRead(user, id))));
         }
         for (var e : futures.entrySet()) {
             try {

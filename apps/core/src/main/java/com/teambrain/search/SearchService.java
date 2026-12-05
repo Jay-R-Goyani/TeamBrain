@@ -11,6 +11,7 @@ import com.teambrain.permissions.PermissionsProperties;
 import com.teambrain.permissions.UserRef;
 import com.teambrain.search.Reranker.Candidate;
 import com.teambrain.search.internal.QueryUnderstanding;
+import com.teambrain.shared.Traces;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import jakarta.annotation.PreDestroy;
@@ -64,6 +65,7 @@ public class SearchService {
     private final PermissionsProperties permissions;
     private final QueryUnderstanding understanding;
     private final MeterRegistry meters;
+    private final Traces traces;
     private final ExecutorService parallel = Executors.newVirtualThreadPerTaskExecutor();
 
     @PreDestroy
@@ -73,7 +75,8 @@ public class SearchService {
     private static final Logger log = LoggerFactory.getLogger(SearchService.class);
 
     SearchService(DocumentSearch retrieval, DocumentAccess access, Embeddings embeddings, Optional<Reranker> reranker,
-            SearchProperties props, PermissionsProperties permissions, MeterRegistry meters) {
+            SearchProperties props, PermissionsProperties permissions, MeterRegistry meters, Traces traces) {
+        this.traces = traces;
         this.permissions = permissions;
         this.retrieval = retrieval;
         this.access = access;
@@ -110,6 +113,15 @@ public class SearchService {
     }
 
     public Response search(UserRef user, SearchRequest request) {
+        try (var step = traces.step("search")) {
+            var response = search(user, request, step);
+            step.tag("search.mode", response.mode()).tag("search.results", response.results().size())
+                    .tag("search.page", response.page()).tag("search.has_more", response.hasMore());
+            return response;
+        }
+    }
+
+    private Response search(UserRef user, SearchRequest request, Traces.Step step) {
         var sample = Timer.start(meters);
         long started = System.nanoTime();
         int size = Math.max(1, Math.min(request.pageSize(), props.maxPageSize()));
@@ -137,6 +149,8 @@ public class SearchService {
                 window.add(c);
             }
         }
+        step.tag("search.candidates", ranked.size()).tag("permissions.checked", late.checked)
+                .tag("permissions.denied", late.denied);
         var infos = retrieval.documents(user, window.stream().map(DocCandidate::documentId).toList());
         var passages = retrieval.passages(user, window.stream().map(c -> c.best.hit.chunkId()).toList(), q.text());
         for (var c : window) {
@@ -162,11 +176,21 @@ public class SearchService {
 
     /** The best passages for a question, at most {@code perDocument} per document. */
     public List<Evidence> evidence(UserRef user, String question, int max, int perDocument) {
+        try (var step = traces.step("search evidence").tag("search.max", max)) {
+            var found = evidence(user, question, max, perDocument, step);
+            step.tag("search.results", found.size());
+            return found;
+        }
+    }
+
+    private List<Evidence> evidence(UserRef user, String question, int max, int perDocument, Traces.Step step) {
         var q = understanding.understand(question);
         if (q.text().isEmpty()) {
             return List.of();
         }
-        var chunks = fuse(user, q, SearchFilters.none()).chunks();
+        var fusion = fuse(user, q, SearchFilters.none());
+        var chunks = fusion.chunks();
+        step.tag("search.mode", mode(fusion.semantic())).tag("search.chunks", chunks.size());
         // documents in the same order search shows them (fused, then reranked), so an answer is built
         // from what the search page would put first; within a document, its best passages first
         var byDoc = new LinkedHashMap<UUID, List<FusedChunk>>();
@@ -192,6 +216,8 @@ public class SearchService {
                 perDoc.merge(d.documentId, 1, Integer::sum);
             }
         }
+        step.tag("search.candidates", ranking.size()).tag("permissions.checked", late.checked)
+                .tag("permissions.denied", late.denied);
         var infos = retrieval.documents(user, perDoc.keySet());
         var passages = retrieval.passages(user, picked.stream().map(c -> c.hit.chunkId()).toList(), q.text());
         var out = new ArrayList<Evidence>();
@@ -266,12 +292,22 @@ public class SearchService {
      * the result says it's partial. Examples are late-checked too.
      */
     public Tally count(UserRef user, CountFilter filter, int examples) {
+        try (var step = traces.step("count").tag("count.group_by", filter.groupBy())) {
+            var tally = count(user, filter, examples, step);
+            step.tag("count.total", tally.total()).tag("count.partial", tally.partial())
+                    .tag("count.examples", tally.examples().size());
+            return tally;
+        }
+    }
+
+    private Tally count(UserRef user, CountFilter filter, int examples, Traces.Step step) {
         var query = new DocumentSearch.CountQuery(filter.docTypes(), filter.where(), filter.createdAfter(),
                 filter.createdBefore(), filter.text(), filter.groupBy());
         var groups = new LinkedHashMap<>(retrieval.countFresh(user, query, permissions.maxStaleness()));
         var stale = retrieval.countStale(user, query, permissions.maxStaleness(), MAX_LATE_CHECKED_FOR_COUNT + 1);
         boolean partial = stale.size() > MAX_LATE_CHECKED_FOR_COUNT;
         var checked = stale.subList(0, Math.min(stale.size(), MAX_LATE_CHECKED_FOR_COUNT));
+        step.tag("count.fresh_groups", groups.size()).tag("permissions.checked", checked.size());
         var allowed = access.canReadAll(user, checked.stream().map(DocumentSearch.CountCandidate::documentId).toList());
         for (var c : checked) {
             var decision = allowed.get(c.documentId());
@@ -390,8 +426,8 @@ public class SearchService {
     private Fusion fuse(UserRef user, QueryUnderstanding.Query q, SearchFilters filters) {
         // the two retrievers are independent: run the semantic side (embedding + vector search)
         // while the keyword query runs
-        Future<Optional<List<ChunkHit>>> semantic = parallel.submit(() -> embeddings.embedQuery(q.text())
-                .map(v -> retrieval.semantic(user, v, embeddings.model(), filters, props.candidates())));
+        Future<Optional<List<ChunkHit>>> semantic = parallel.submit(traces.wrap(() -> embeddings.embedQuery(q.text())
+                .map(v -> retrieval.semantic(user, v, embeddings.model(), filters, props.candidates()))));
         var keyword = retrieval.keyword(user, q.keywordQuery(), filters, props.candidates());
         if (keyword.size() < FEW) {
             // almost nothing matches the words as typed: try the closest words in the company's documents
@@ -538,6 +574,8 @@ public class SearchService {
         private final Map<UUID, Integer> position = new HashMap<>();
         private final Map<UUID, Boolean> known = new HashMap<>();
         private final int batch;
+        int checked;
+        int denied;
 
         LateChecks(UserRef user, List<UUID> order, int batch) {
             this.user = user;
@@ -560,7 +598,17 @@ public class SearchService {
                     next.add(order.get(i));
                 }
             }
-            access.canReadAll(user, next).forEach((d, decision) -> known.put(d, decision.allowed()));
+            try (var step = traces.step("permission checks").tag("permissions.documents", next.size())) {
+                int before = denied;
+                access.canReadAll(user, next).forEach((d, decision) -> {
+                    known.put(d, decision.allowed());
+                    checked++;
+                    if (!decision.allowed()) {
+                        denied++;
+                    }
+                });
+                step.tag("permissions.denied", denied - before);
+            }
             return known.getOrDefault(id, false);
         }
     }

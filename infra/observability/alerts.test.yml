@@ -1,0 +1,141 @@
+# Unit tests for alerts.yml: promtool test rules alerts.test.yml
+# (docker run --rm -v "$PWD":/cfg -w /cfg --entrypoint promtool prom/prometheus:v3.5.0 test rules alerts.test.yml)
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: the app is down
+    interval: 1m
+    input_series:
+      - series: 'up{job="teambrain-core", instance="core:8081"}'
+        values: '1 1 0x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: TeamBrainDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: TeamBrainDown
+        exp_alerts:
+          - exp_labels: {severity: page, job: teambrain-core, instance: "core:8081"}
+            exp_annotations: {summary: "TeamBrain core isn't answering metrics scrapes"}
+
+  - name: model calls failing, and not when they all succeed
+    interval: 1m
+    input_series:
+      # 20 of 210 calls a minute time out (9.5%)
+      - series: 'teambrain_llm_call_seconds_count{model="ollama/qwen", purpose="answer", outcome="ok"}'
+        values: '0+90x40'
+      - series: 'teambrain_llm_call_seconds_count{model="ollama/qwen", purpose="answer", outcome="timeout"}'
+        values: '0+20x40'
+      - series: 'teambrain_llm_call_seconds_count{model="healthy", purpose="answer", outcome="ok"}'
+        values: '0+100x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: LlmCallsFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: LlmCallsFailing
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: More than 5% of model calls fail or time out
+              description: Admin → Requests (filter "Failed") shows which calls and why.
+
+  - name: model calls that all succeed raise nothing
+    interval: 1m
+    input_series:
+      - series: 'teambrain_llm_call_seconds_count{model="healthy", purpose="answer", outcome="ok"}'
+        values: '0+100x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: LlmCallsFailing
+        exp_alerts: []
+
+  - name: slow first token, per model
+    interval: 1m
+    input_series:
+      # every first token takes 10-30 s for the slow model, under 1 s for the fast one
+      - series: 'teambrain_llm_first_token_seconds_bucket{model="slow", purpose="answer", le="1"}'
+        values: '0x40'
+      - series: 'teambrain_llm_first_token_seconds_bucket{model="slow", purpose="answer", le="10"}'
+        values: '0x40'
+      - series: 'teambrain_llm_first_token_seconds_bucket{model="slow", purpose="answer", le="30"}'
+        values: '0+5x40'
+      - series: 'teambrain_llm_first_token_seconds_bucket{model="slow", purpose="answer", le="+Inf"}'
+        values: '0+5x40'
+      - series: 'teambrain_llm_first_token_seconds_bucket{model="fast", purpose="answer", le="1"}'
+        values: '0+5x40'
+      - series: 'teambrain_llm_first_token_seconds_bucket{model="fast", purpose="answer", le="10"}'
+        values: '0+5x40'
+      - series: 'teambrain_llm_first_token_seconds_bucket{model="fast", purpose="answer", le="30"}'
+        values: '0+5x40'
+      - series: 'teambrain_llm_first_token_seconds_bucket{model="fast", purpose="answer", le="+Inf"}'
+        values: '0+5x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: LlmFirstTokenSlow
+        exp_alerts:
+          - exp_labels: {severity: ticket, model: slow}
+            exp_annotations: {summary: "Model slow: 95% of first tokens take more than 10 s"}
+
+  - name: users told the model is busy
+    interval: 1m
+    input_series:
+      - series: 'teambrain_answers_busy_total'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: UsersToldModelIsBusy
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: Users are being told to retry (raise teambrain.answers.max-concurrent-generations or model capacity)
+
+  - name: api errors
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{uri="/api/v1/search", status="200"}'
+        values: '0+95x40'
+      - series: 'http_server_requests_seconds_count{uri="/api/v1/search", status="500"}'
+        values: '0+5x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ApiErrorRate
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations: {summary: More than 1% of API requests fail with 5xx}
+
+  - name: data and tracing problems
+    interval: 1m
+    input_series:
+      - series: 'teambrain_connector_sync_seconds_count{type="jira", mode="incremental", status="failed"}'
+        values: '0 0 1 1 1'
+      - series: 'teambrain_connector_sync_seconds_count{type="slack", mode="incremental", status="succeeded"}'
+        values: '0 1 2 3 4'
+      - series: 'teambrain_indexing_queue_lag_seconds'
+        values: '0 0 2000x20'
+      - series: 'teambrain_actions_total{event="failed"}'
+        values: '0 1 1'
+      - series: 'teambrain_traces_spans_total{result="failed"}'
+        values: '0 0 12'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ConnectorSyncFailing
+        exp_alerts:
+          - exp_labels: {severity: ticket, type: jira, mode: incremental, status: failed}
+            exp_annotations: {summary: "A jira sync failed in the last hour (Admin → Connections shows the error)"}
+      - eval_time: 15m
+        alertname: IndexingStuck
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations: {summary: The oldest document waiting to be indexed has waited more than 30 minutes}
+      - eval_time: 2m
+        alertname: ActionsFailing
+        exp_alerts:
+          - exp_labels: {severity: ticket, event: failed}
+            exp_annotations: {summary: An approved action failed to execute}
+      - eval_time: 3m
+        alertname: TraceStoreFailing
+        exp_alerts:
+          - exp_labels: {severity: ticket, result: failed}
+            exp_annotations: {summary: "Request traces aren't being stored (Admin → Requests is incomplete)"}

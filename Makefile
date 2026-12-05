@@ -33,7 +33,7 @@ endef
         indexing-test search-test answer-test graph-test agent-test evaluation evaluation-live web-install web-dev web-build web-test e2e \
         search-performance-test reindex user-token \
         infra-up infra-down infra-ps infra-logs infra-check infra-config infra-reset \
-        app-build app-test app-modules app-run app-check
+        app-build app-test app-modules app-run app-check app-run-observed observability-up observability-down
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -80,6 +80,16 @@ app-modules: ## Run only the Spring Modulith module tests
 
 app-run: ## Run apps/core on 127.0.0.1:8080
 	$(GRADLE) bootRun
+
+app-run-observed: ## Run apps/core with metrics on 127.0.0.1:8081 and traces to the local Tempo
+	$(GRADLE) bootRun --args="--spring.profiles.active=local,observability"
+
+observability-up: ## Start Prometheus, Tempo and Grafana (http://localhost:13000)
+	$(COMPOSE) --profile observability up --detach --wait --wait-timeout $(INFRA_WAIT_TIMEOUT) prometheus tempo grafana
+	@echo "Grafana http://localhost:13000 · Prometheus http://localhost:19090 · OTLP http://localhost:14318"
+
+observability-down: ## Stop Prometheus, Tempo and Grafana (data is kept)
+	$(COMPOSE) --profile observability stop prometheus tempo grafana
 
 app-check: ## Smoke-test a running apps/core
 	@./apps/core/scripts/check.sh

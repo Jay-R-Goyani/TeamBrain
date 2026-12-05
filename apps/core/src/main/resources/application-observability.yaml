@@ -1,0 +1,27 @@
+# Local observability (make observability-up): metrics for Prometheus on a management port of its own,
+# traces to Tempo over OTLP. Run the app with --spring.profiles.active=local,observability
+# (make app-run-observed). A deployment sets the same through MANAGEMENT_* environment variables.
+management:
+  server:
+    port: ${MANAGEMENT_PORT:8081}
+    # Prometheus reaches it through Docker Desktop's host.docker.internal
+    address: ${MANAGEMENT_ADDRESS:127.0.0.1}
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  metrics:
+    tags:
+      application: teambrain-core
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${TEAMBRAIN_OTLP_ENDPOINT:http://localhost:14318/v1/traces}

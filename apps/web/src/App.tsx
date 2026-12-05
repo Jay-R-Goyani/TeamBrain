@@ -21,6 +21,8 @@ const OverviewPage = lazy(() => import("./pages/admin/OverviewPage").then((m) =>
 const ConnectionsPage = lazy(() => import("./pages/admin/ConnectionsPage").then((m) => ({ default: m.ConnectionsPage })));
 const UsersPage = lazy(() => import("./pages/admin/UsersPage").then((m) => ({ default: m.UsersPage })));
 const ActivityPage = lazy(() => import("./pages/admin/ActivityPage").then((m) => ({ default: m.ActivityPage })));
+const RequestsPage = lazy(() => import("./pages/admin/RequestsPage").then((m) => ({ default: m.RequestsPage })));
+const RequestTracePage = lazy(() => import("./pages/admin/RequestTracePage").then((m) => ({ default: m.RequestTracePage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -67,6 +69,8 @@ export function App() {
               <Route path="connections" element={<ConnectionsPage />} />
               <Route path="users" element={<UsersPage />} />
               <Route path="activity" element={<ActivityPage />} />
+              <Route path="requests" element={<RequestsPage />} />
+              <Route path="requests/:traceId" element={<RequestTracePage />} />
             </Route>
             <Route
               element={

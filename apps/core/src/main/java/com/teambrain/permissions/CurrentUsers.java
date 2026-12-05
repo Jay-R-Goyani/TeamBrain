@@ -3,6 +3,7 @@ package com.teambrain.permissions;
 import com.teambrain.identity.Tenants;
 import com.teambrain.identity.UserProvisioning;
 import com.teambrain.identity.Users;
+import com.teambrain.shared.Traces;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -28,10 +29,12 @@ public class CurrentUsers {
     private final Set<String> clients;
     private final UserProvisioning provisioning;
     private final boolean autoProvision;
+    private final Traces traces;
 
     CurrentUsers(Tenants tenants, Users users, UserProvisioning provisioning,
             @Value("${teambrain.auth.user-clients:teambrain-web}") List<String> clients,
-            @Value("${teambrain.auth.auto-provision:false}") boolean autoProvision) {
+            @Value("${teambrain.auth.auto-provision:false}") boolean autoProvision, Traces traces) {
+        this.traces = traces;
         this.tenants = tenants;
         this.users = users;
         this.clients = Set.copyOf(clients);
@@ -65,7 +68,11 @@ public class CurrentUsers {
                 .flatMap(t -> users.findBySubject(t.id(), subject)
                         .or(() -> autoProvision ? provisioning.provision(t.id(), signIn(token)) : Optional.empty()))
                 .filter(u -> "active".equals(u.status()))
-                .map(u -> new CurrentUser(new UserRef(u.tenantId(), u.id()), slug, u.email(), u.displayName()));
+                .map(u -> {
+                    // the request's trace now belongs to this workspace (Admin → Requests) and user
+                    traces.identify(u.tenantId(), u.id());
+                    return new CurrentUser(new UserRef(u.tenantId(), u.id()), slug, u.email(), u.displayName());
+                });
     }
 
     private static UserProvisioning.SignIn signIn(JwtAuthenticationToken token) {

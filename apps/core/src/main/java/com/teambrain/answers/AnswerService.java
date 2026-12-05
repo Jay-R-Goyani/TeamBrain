@@ -15,6 +15,7 @@ import com.teambrain.permissions.CurrentUsers.CurrentUser;
 import com.teambrain.search.SearchService.Evidence;
 import com.teambrain.search.SearchService.PassageAddress;
 import com.teambrain.search.SearchService;
+import com.teambrain.shared.Traces;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.time.Clock;
@@ -92,6 +93,7 @@ public class AnswerService {
     // model calls in flight on this instance, across users: per-user rate limits alone don't bound it
     private final Semaphore generations;
     private final AiUsage usage;
+    private final Traces traces;
 
     @PreDestroy
     void close() {
@@ -100,14 +102,15 @@ public class AnswerService {
 
     public AnswerService(SearchService search, ExpertFinder experts, KnowledgeGraph graph, ChatProvider provider,
             ConversationRepository conversations, AnswerProperties props, MeterRegistry meters, Clock clock) {
-        this(search, experts, graph, provider, conversations, props, meters, clock, null);
+        this(search, experts, graph, provider, conversations, props, meters, clock, null, Traces.NOOP);
     }
 
     @Autowired
     public AnswerService(SearchService search, ExpertFinder experts, KnowledgeGraph graph, ChatProvider provider,
             ConversationRepository conversations, AnswerProperties props, MeterRegistry meters, Clock clock,
-            AiUsage usage) {
+            AiUsage usage, Traces traces) {
         this.usage = usage;
+        this.traces = traces;
         this.generations = new Semaphore(props.maxConcurrentGenerations(), true);
         this.search = search;
         this.experts = experts;
@@ -202,6 +205,30 @@ public class AnswerService {
     }
 
     public Answer ask(CurrentUser user, String question, UUID conversationId, Listener listener, Gathered gathered) {
+        try (var step = traces.step("answer").tag("answer.kind", gathered == Gathered.NONE ? "answer"
+                : gathered.computed() != null ? "computed" : "agent")) {
+            return traced(step, () -> answer(user, question, conversationId, listener, gathered, step));
+        }
+    }
+
+    // the outcome of an answer on its span; a failure is recorded by class name only
+    private static Answer traced(Traces.Step step, java.util.function.Supplier<Answer> work) {
+        try {
+            var answer = work.get();
+            step.tag("answer.status", answer.status().name().toLowerCase()).tag("answer.citations", answer.citations().size())
+                    .tag("answer.model", answer.model()).tag("answer.latency_ms", answer.latencyMs());
+            if (answer.status() == Status.ERROR) {
+                step.fail("generation failed");
+            }
+            return answer;
+        } catch (RuntimeException e) {
+            step.fail(e);
+            throw e;
+        }
+    }
+
+    private Answer answer(CurrentUser user, String question, UUID conversationId, Listener listener, Gathered gathered,
+            Traces.Step step) {
         long started = System.nanoTime();
         String q = question == null ? "" : question.strip();
         if (q.isEmpty() || q.length() > 2000) {
@@ -222,24 +249,35 @@ public class AnswerService {
         if (gathered.computed() != null) {
             return computed(user, q, conversation, askedAt, started, gathered.computed());
         }
+        var retrieving = traces.step("retrieve").tag("retrieve.follow_up", !earlier.isEmpty());
         String retrieval = retrievalQuery(asked, earlier);
         // the graph adds evidence: for people questions the passages that rank the experts, for other
         // questions what it knows about the projects and technologies named; search fills the rest
         // a short follow-up to a people question ("Who knows Kafka?" → "and Redis?") is one too
         boolean followUp = !earlier.isEmpty() && !retrieval.equals(asked);
         boolean forPeople = asksForPeople(asked) || (followUp && asksForPeople(earlier.getLast()));
-        var people = gathered.people() != null ? gathered.people() : forPeople ? experts.find(user.ref(), retrieval, 5) : null;
-        var found = new ArrayList<Evidence>(search.evidenceAt(user.ref(), gathered.passages()));
-        if (people != null) {
-            found.addAll(search.evidenceAt(user.ref(), evidenceOf(people.experts())));
+        ExpertFinder.Result people;
+        ArrayList<Evidence> evidence;
+        try (retrieving) {
+            people = gathered.people() != null ? gathered.people() : forPeople ? experts(user, retrieval) : null;
+            var found = new ArrayList<Evidence>(search.evidenceAt(user.ref(), gathered.passages()));
+            if (people != null) {
+                found.addAll(search.evidenceAt(user.ref(), evidenceOf(people.experts())));
+            }
+            // ownership ("Who owns Project Atlas?", "Which team owns...") is also a graph fact about the
+            // project or service, which the people ranking alone doesn't carry
+            if (people == null || OWNERSHIP.matcher(asked).find()) {
+                try (var g = traces.step("graph context")) {
+                    var context = graph.contextFor(user.ref(), retrieval, 3);
+                    g.tag("graph.passages", context.size());
+                    found.addAll(search.evidenceAt(user.ref(), context));
+                }
+            }
+            found.addAll(search.evidence(user.ref(), retrieval, props.maxEvidence(), props.perDocument()));
+            evidence = new ArrayList<>(budget(distinct(found)));
+            retrieving.tag("retrieve.people", people != null).tag("retrieve.found", found.size())
+                    .tag("retrieve.evidence", evidence.size());
         }
-        // ownership ("Who owns Project Atlas?", "Which team owns...") is also a graph fact about the
-        // project or service, which the people ranking alone doesn't carry
-        if (people == null || OWNERSHIP.matcher(asked).find()) {
-            found.addAll(search.evidenceAt(user.ref(), graph.contextFor(user.ref(), retrieval, 3)));
-        }
-        found.addAll(search.evidence(user.ref(), retrieval, props.maxEvidence(), props.perDocument()));
-        var evidence = new ArrayList<>(budget(distinct(found)));
         var promptEarlier = earlier.stream().map(e -> clip(e, EARLIER_CHARS)).toList();
         var sources = new ArrayList<Source>();
         var byId = new LinkedHashMap<String, Evidence>();
@@ -257,6 +295,7 @@ public class AnswerService {
             }
             evidence.removeLast();
         }
+        step.tag("prompt.sources", sources.size());
 
         Status status;
         String text;
@@ -278,40 +317,51 @@ public class AnswerService {
                 flagged.addAll(InjectionGuard.flagged(notes));
             }
             var draft = new DraftFilter(flagged, listener::delta);
+            String purpose = gathered == Gathered.NONE ? "answer" : "agent";
+            var grounding = PromptBuilder.build(user.tenantSlug(), asked, promptEarlier, sources, notes);
+            step.tag("prompt.chars", grounding.systemPrompt().length() + grounding.userPrompt().length())
+                    .tag("prompt.flagged", flagged.size());
             acquireGeneration();
-            long modelStarted = System.nanoTime();
+            var call = new ModelCall(purpose, grounding);
             Future<ChatProvider.Completion> generation;
             try {
-                generation = models.submit(() -> {
+                generation = models.submit(traces.wrap(() -> {
                     try {
-                        var grounding = PromptBuilder.build(user.tenantSlug(), asked, promptEarlier, sources, notes);
-                        var completion = provider.complete(grounding, draft::accept);
+                        var completion = provider.complete(grounding, call.timing(draft::accept));
                         draft.finish();
                         return completion;
                     } finally {
                         generations.release();
                     }
-                });
+                }));
             } catch (RuntimeException e) {
                 generations.release();
+                call.close("rejected");
                 throw e;
             }
             try {
                 // the whole generation has a deadline: a stalled stream can't hold the request forever
                 var completion = generation.get(props.timeout().toMillis(), TimeUnit.MILLISECONDS);
+                call.completed(completion);
+                call.close("ok");
                 if (usage != null) {
-                    usage.record(tenantId, userId, gathered == Gathered.NONE ? "answer" : "agent", model,
-                            completion.usage(), (System.nanoTime() - modelStarted) / 1_000_000);
+                    usage.record(tenantId, userId, purpose, model, completion.usage(), call.elapsedMs());
                 }
                 String raw = completion.text();
                 // drop any restated injected instruction before validating what's left
                 String scrubbed = InjectionGuard.scrub(raw == null ? "" : raw, flagged);
                 if (!scrubbed.equals(raw)) {
                     meters.counter("teambrain.answers.injection_scrubbed").increment();
+                    step.tag("validation.injection_scrubbed", true);
                 }
                 var shown = new LinkedHashMap<String, String>();
                 byId.forEach((id, e) -> shown.put(id, Objects.toString(e.title(), "") + "\n" + Objects.toString(e.section(), "") + "\n" + e.text()));
                 var validated = CitationValidator.validate(scrubbed, shown);
+                step.tag("validation.invalid_citations", validated.droppedMarkers())
+                        .tag("validation.unsupported_figures", validated.droppedFigures())
+                        .tag("validation.unsupported_claims", validated.droppedClaims())
+                        .tag("validation.corrected_citations", validated.correctedCitations())
+                        .tag("validation.insufficient", validated.insufficient());
                 if (validated.droppedMarkers() > 0) {
                     meters.counter("teambrain.answers.invalid_citations").increment(validated.droppedMarkers());
                 }
@@ -334,15 +384,19 @@ public class AnswerService {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 generation.cancel(true);
+                call.close("cancelled");
                 status = Status.ERROR;
                 text = UNAVAILABLE;
             } catch (TimeoutException | ExecutionException | RuntimeException e) {
                 generation.cancel(true);
                 Throwable cause = e instanceof ExecutionException ee ? ee.getCause() : e;
+                call.close(e instanceof TimeoutException ? "timeout" : cause.getClass().getSimpleName());
                 log.warn("Answer generation failed ({}): {}", model, cause.getClass().getSimpleName());
                 meters.counter("teambrain.answers.errors", "model", model).increment();
                 status = Status.ERROR;
                 text = UNAVAILABLE;
+            } finally {
+                call.close("ok");
             }
         }
         long latency = (System.nanoTime() - started) / 1_000_000;
@@ -377,6 +431,13 @@ public class AnswerService {
      * If the combining step fails validation, the checked notes themselves are the answer.
      */
     public Answer summarize(CurrentUser user, String request, String topic, UUID conversationId, Listener listener) {
+        try (var step = traces.step("summary").tag("answer.kind", "summary")) {
+            return traced(step, () -> summary(user, request, topic, conversationId, listener, step));
+        }
+    }
+
+    private Answer summary(CurrentUser user, String request, String topic, UUID conversationId, Listener listener,
+            Traces.Step step) {
         long started = System.nanoTime();
         String q = request == null ? "" : request.strip();
         if (q.isEmpty() || q.length() > 2000) {
@@ -390,7 +451,11 @@ public class AnswerService {
                         .orElseThrow(() -> new NotFound("conversation"));
         Instant askedAt = clock.instant();
         listener.stage("retrieving");
-        var evidence = new ArrayList<>(distinct(search.evidence(user.ref(), about, SUMMARY_PASSAGES, SUMMARY_PER_DOCUMENT)));
+        ArrayList<Evidence> evidence;
+        try (var retrieving = traces.step("retrieve")) {
+            evidence = new ArrayList<>(distinct(search.evidence(user.ref(), about, SUMMARY_PASSAGES, SUMMARY_PER_DOCUMENT)));
+            retrieving.tag("retrieve.evidence", evidence.size());
+        }
         var sources = new ArrayList<Source>();
         var byId = new LinkedHashMap<String, Evidence>();
         number(evidence, sources, byId);
@@ -412,7 +477,9 @@ public class AnswerService {
             var notes = new ArrayList<String>();
             if (!sources.isEmpty()) {
                 listener.stage("generating");
-                for (var batch : batches(user.tenantSlug(), batchQuestion, sources)) {
+                var batches = batches(user.tenantSlug(), batchQuestion, sources);
+                step.tag("summary.passages", sources.size()).tag("summary.batches", batches.size());
+                for (var batch : batches) {
                     var part = new LinkedHashMap<String, String>();
                     batch.forEach(src -> part.put(src.id(), shown.get(src.id())));
                     String raw = generate(PromptBuilder.build(user.tenantSlug(), batchQuestion, List.of(), batch, null, true),
@@ -436,6 +503,7 @@ public class AnswerService {
                         parts.add(new Source("N" + (i + 1), "Notes on part " + (i + 1) + " of the material", null, null,
                                 notes.get(i)));
                     }
+                    step.tag("summary.combined", true);
                     String raw = generate(PromptBuilder.build(user.tenantSlug(), "Combine these notes into one summary of: "
                             + about + ". Keep each fact's [S…] source markers exactly as written.", List.of(), parts, null,
                             true), tenantId, userId);
@@ -519,35 +587,115 @@ public class AnswerService {
 
     private String generate(ChatProvider.Grounding grounding, UUID tenantId, UUID userId, String purpose) {
         acquireGeneration();
-        long modelStarted = System.nanoTime();
+        var call = new ModelCall(purpose, grounding);
         Future<ChatProvider.Completion> generation;
         try {
-            generation = models.submit(() -> {
+            generation = models.submit(traces.wrap(() -> {
                 try {
-                    return provider.complete(grounding, delta -> {
-                    });
+                    return provider.complete(grounding, call.timing(delta -> {
+                    }));
                 } finally {
                     generations.release();
                 }
-            });
+            }));
         } catch (RuntimeException e) {
             generations.release();
+            call.close("rejected");
             throw e;
         }
         try {
             var completion = generation.get(props.timeout().toMillis(), TimeUnit.MILLISECONDS);
+            call.completed(completion);
+            call.close("ok");
             if (usage != null) {
-                usage.record(tenantId, userId, purpose, provider.model(), completion.usage(),
-                        (System.nanoTime() - modelStarted) / 1_000_000);
+                usage.record(tenantId, userId, purpose, provider.model(), completion.usage(), call.elapsedMs());
             }
             return completion.text() == null ? "" : completion.text();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             generation.cancel(true);
+            call.close("cancelled");
             throw new IllegalStateException("interrupted");
         } catch (TimeoutException | ExecutionException e) {
             generation.cancel(true);
+            call.close(e instanceof TimeoutException ? "timeout"
+                    : ((ExecutionException) e).getCause().getClass().getSimpleName());
             throw new IllegalStateException(e.getClass().getSimpleName());
+        } finally {
+            call.close("ok");
+        }
+    }
+
+    /**
+     * One model call as a span ({@code llm call}: model, purpose, prompt size, tokens, time to first token,
+     * outcome) and as the {@code teambrain.llm.call} / {@code teambrain.llm.first_token} timers. Opened and
+     * closed on the request's thread; the provider runs inside it on a model thread. The first
+     * {@link #close(String)} decides the outcome; later ones do nothing.
+     */
+    private final class ModelCall {
+
+        private final Traces.Step step;
+        private final String purpose;
+        private final String model = provider.model();
+        private final long started = System.nanoTime();
+        private volatile long firstToken;
+        private boolean closed;
+
+        ModelCall(String purpose, ChatProvider.Grounding grounding) {
+            this.purpose = purpose;
+            this.step = traces.step("llm call").tag("llm.model", model).tag("llm.purpose", purpose)
+                    .tag("llm.sources", grounding.sources().size())
+                    .tag("llm.prompt_chars", grounding.systemPrompt().length() + grounding.userPrompt().length());
+        }
+
+        Consumer<String> timing(Consumer<String> delta) {
+            return piece -> {
+                if (firstToken == 0 && piece != null && !piece.isEmpty()) {
+                    firstToken = System.nanoTime();
+                }
+                delta.accept(piece);
+            };
+        }
+
+        void completed(ChatProvider.Completion completion) {
+            var used = completion.usage();
+            step.tag("llm.prompt_tokens", used.promptTokens()).tag("llm.completion_tokens", used.completionTokens())
+                    .tag("llm.tokens_estimated", used.estimated())
+                    .tag("llm.completion_chars", completion.text() == null ? 0 : completion.text().length());
+        }
+
+        long elapsedMs() {
+            return (System.nanoTime() - started) / 1_000_000;
+        }
+
+        void close(String outcome) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            long elapsed = System.nanoTime() - started;
+            if (firstToken != 0) {
+                long ttft = firstToken - started;
+                step.tag("llm.first_token_ms", ttft / 1_000_000);
+                meters.timer("teambrain.llm.first_token", "model", model, "purpose", purpose)
+                        .record(Duration.ofNanos(ttft));
+            }
+            step.tag("llm.outcome", outcome);
+            if (!"ok".equals(outcome)) {
+                step.fail(outcome);
+            }
+            meters.timer("teambrain.llm.call", "model", model, "purpose", purpose, "outcome", outcome)
+                    .record(Duration.ofNanos(elapsed));
+            step.close();
+        }
+    }
+
+    // people questions: the Expert Finder's ranking, as its own step
+    private ExpertFinder.Result experts(CurrentUser user, String retrieval) {
+        try (var step = traces.step("expert finder")) {
+            var result = experts.find(user.ref(), retrieval, 5);
+            step.tag("experts.found", result.experts().size());
+            return result;
         }
     }
 
@@ -571,6 +719,9 @@ public class AnswerService {
             markers.append(" [").append(n).append(']');
         }
         String text = computed.text().strip() + (citations.isEmpty() ? "" : "\n\nRecent examples:" + markers);
+        try (var step = traces.step("computed answer")) {
+            step.tag("computed.examples", citations.size()).tag("llm.model", COMPUTED_MODEL);
+        }
         long latency = (System.nanoTime() - started) / 1_000_000;
         UUID conversation = conversationId != null ? conversationId : conversations.create(tenantId, userId, q);
         conversations.addMessage(tenantId, conversation, "user", q, null, List.of(), List.of(), List.of(), null, null,

@@ -1,5 +1,6 @@
 package com.teambrain.identity;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -30,9 +31,11 @@ public class UserProvisioning {
     private final SourceIdentities sourceIdentities;
     private final ApplicationEventPublisher events;
     private final TransactionTemplate tx;
+    private final MeterRegistry meters;
 
     UserProvisioning(JdbcClient jdbc, Users users, SourceIdentities sourceIdentities, ApplicationEventPublisher events,
-            TransactionTemplate tx) {
+            TransactionTemplate tx, MeterRegistry meters) {
+        this.meters = meters;
         this.jdbc = jdbc;
         this.users = users;
         this.sourceIdentities = sourceIdentities;
@@ -48,6 +51,7 @@ public class UserProvisioning {
     public Optional<Users.User> provision(UUID tenantId, SignIn signIn) {
         if (signIn.subject() == null || signIn.subject().isBlank() || signIn.email() == null
                 || !signIn.emailVerified() || !signIn.email().contains("@")) {
+            meters.counter("teambrain.users.provisioned", "outcome", "refused_unverified").increment();
             return Optional.empty();
         }
         String email = signIn.email().strip().toLowerCase(Locale.ROOT);
@@ -80,6 +84,7 @@ public class UserProvisioning {
             if (byEmail.get()[1] != null) {
                 // the address belongs to someone already signed in under another subject: never take it over
                 log.warn("sign-in refused: email bound to another subject (tenant {})", tenantId);
+                meters.counter("teambrain.users.provisioned", "outcome", "refused_taken").increment();
                 return Optional.empty();
             }
             userId = (UUID) byEmail.get()[0];
@@ -94,6 +99,7 @@ public class UserProvisioning {
             method = "created";
         }
         events.publishEvent(new UserProvisioned(tenantId, userId, method));
+        meters.counter("teambrain.users.provisioned", "outcome", method).increment();
         // their source accounts may have been waiting for a TeamBrain user with this address
         sourceIdentities.remapEmail(tenantId, email);
         log.info("user provisioned (tenant {}, user {}, {})", tenantId, userId, method);

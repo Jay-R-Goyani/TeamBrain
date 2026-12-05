@@ -19,6 +19,7 @@ This permanently deletes all local TeamBrain data:
   teambrain-kafka-data
   teambrain-seaweedfs-data
   teambrain-keycloak-data
+  teambrain-prometheus-data, teambrain-tempo-data, teambrain-grafana-data (if observability was started)
 
 Generated files (kayzen/generated) and the handbook clone (.data) are not touched.
 
@@ -39,5 +40,5 @@ if [ "$answer" != "delete" ]; then
   exit 1
 fi
 
-docker compose --env-file "$root/.env" -f "$root/infra/docker-compose.yml" down --volumes --remove-orphans
+docker compose --env-file "$root/.env" -f "$root/infra/docker-compose.yml" --profile observability down --volumes --remove-orphans
 echo "Done. Run 'make infra-up' to start fresh."

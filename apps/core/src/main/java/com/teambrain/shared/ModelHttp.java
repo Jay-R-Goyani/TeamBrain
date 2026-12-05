@@ -39,42 +39,68 @@ public final class ModelHttp {
     private final JsonMapper json;
     private final Duration timeout;
     private final int maxRetries;
+    private final Traces traces;
 
     public ModelHttp(JsonMapper json, Duration timeout, int maxRetries) {
+        this(json, timeout, maxRetries, Traces.NOOP);
+    }
+
+    public ModelHttp(JsonMapper json, Duration timeout, int maxRetries, Traces traces) {
         this.client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         this.json = json;
         this.timeout = timeout;
         this.maxRetries = maxRetries;
+        this.traces = traces;
     }
 
     public JsonNode post(String url, Map<String, String> headers, Object body) {
-        ModelException last = null;
-        for (int attempt = 0; attempt <= maxRetries; attempt++) {
-            try {
-                var response = client.send(request(url, headers, body).build(), HttpResponse.BodyHandlers.ofString());
-                if (response.statusCode() / 100 == 2) {
-                    return json.readTree(response.body());
+        try (var step = traces.step("model http").tag("http.host", host(url)).tag("http.path", path(url))) {
+            ModelException last = null;
+            for (int attempt = 0; attempt <= maxRetries; attempt++) {
+                step.tag("http.attempts", attempt + 1);
+                try {
+                    var response = client.send(request(url, headers, body).build(), HttpResponse.BodyHandlers.ofString());
+                    step.tag("http.status", response.statusCode());
+                    if (response.statusCode() / 100 == 2) {
+                        step.tag("http.response_bytes", response.body().length());
+                        return json.readTree(response.body());
+                    }
+                    last = new ModelException(describe(url, response.statusCode()), retryable(response.statusCode()));
+                    if (!last.retryable()) {
+                        step.fail("http " + response.statusCode());
+                        throw last;
+                    }
+                    sleep(backoff(attempt, response.headers().firstValue("Retry-After").orElse(null)));
+                } catch (IOException e) {
+                    last = new ModelException("can't reach " + host(url) + ": " + e.getClass().getSimpleName(), true);
+                    sleep(backoff(attempt, null));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    step.fail("interrupted");
+                    throw new ModelException("interrupted", false);
                 }
-                last = new ModelException(describe(url, response.statusCode()), retryable(response.statusCode()));
-                if (!last.retryable()) {
-                    throw last;
-                }
-                sleep(backoff(attempt, response.headers().firstValue("Retry-After").orElse(null)));
-            } catch (IOException e) {
-                last = new ModelException("can't reach " + host(url) + ": " + e.getClass().getSimpleName(), true);
-                sleep(backoff(attempt, null));
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new ModelException("interrupted", false);
             }
+            step.fail(last.getMessage());
+            throw last;
         }
-        throw last;
     }
 
     /** Streams newline-delimited JSON (Ollama) or SSE "data:" lines (OpenAI); one call per JSON line. */
     public void stream(String url, Map<String, String> headers, Object body, Consumer<JsonNode> onLine) {
+        try (var step = traces.step("model http stream").tag("http.host", host(url)).tag("http.path", path(url))) {
+            try {
+                stream(url, headers, body, onLine, step);
+            } catch (ModelException e) {
+                step.fail(e.getMessage());
+                throw e;
+            }
+        }
+    }
+
+    private void stream(String url, Map<String, String> headers, Object body, Consumer<JsonNode> onLine, Traces.Step step) {
         try {
             var response = client.send(request(url, headers, body).build(), HttpResponse.BodyHandlers.ofInputStream());
+            step.tag("http.status", response.statusCode());
             if (response.statusCode() / 100 != 2) {
                 response.body().close();
                 throw new ModelException(describe(url, response.statusCode()), retryable(response.statusCode()));
@@ -82,6 +108,7 @@ public final class ModelHttp {
             try (InputStream in = response.body(); var reader = new BufferedReader(
                     new InputStreamReader(in, StandardCharsets.UTF_8))) {
                 String line;
+                int lines = 0;
                 while ((line = reader.readLine()) != null) {
                     String data = line.startsWith("data:") ? line.substring(5).strip() : line.strip();
                     if (data.isEmpty() || data.equals("[DONE]")) {
@@ -94,6 +121,7 @@ public final class ModelHttp {
                         throw new ModelException(host(url) + " reported an error during the stream", false);
                     }
                     onLine.accept(node);
+                    step.tag("http.stream_lines", ++lines);
                 }
             }
         } catch (IOException e) {
@@ -121,6 +149,10 @@ public final class ModelHttp {
 
     private static String host(String url) {
         return URI.create(url).getHost();
+    }
+
+    private static String path(String url) {
+        return URI.create(url).getPath();
     }
 
     private static long backoff(int attempt, String retryAfter) {

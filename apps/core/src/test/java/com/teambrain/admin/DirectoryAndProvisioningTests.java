@@ -10,13 +10,17 @@ import com.teambrain.identity.IdentityImport;
 import com.teambrain.identity.SourceIdentities;
 import com.teambrain.identity.SourceIdentityBatch;
 import com.teambrain.identity.Users;
+import com.teambrain.observability.RequestTraces;
 import com.teambrain.permissions.AccessPrincipals;
 import com.teambrain.permissions.PermissionFixtures;
 import com.teambrain.permissions.PermissionFixtures.TestTenant;
 import com.teambrain.permissions.UserRef;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,6 +55,10 @@ class DirectoryAndProvisioningTests {
     Documents documents;
     @Autowired
     AccessPrincipals principals;
+    @Autowired
+    MeterRegistry meters;
+    @Autowired
+    RequestTraces traces;
 
     TestTenant t;
 
@@ -191,5 +199,52 @@ class DirectoryAndProvisioningTests {
                          "teams":[{"key":"eng-data","name":"Data","parent":"eng"}]}""").exchange()).hasStatusOk();
         assertThat(principals.principalsOf(new UserRef(t.id, userId("lee@corp.test"))).principals())
                 .contains("g:" + t.slug + ":eng-data", "g:" + t.slug + ":eng");
+    }
+
+    double count(String name, String tag, String value) {
+        var c = meters.find(name).tag(tag, value).counter();
+        return c == null ? 0 : c.count();
+    }
+
+    @Test
+    void signInsAndImportsAreCountedAndAnImportIsAStepOfItsRequest() {
+        double created = count("teambrain.users.provisioned", "outcome", "created");
+        double linked = count("teambrain.users.provisioned", "outcome", "linked");
+        double unverified = count("teambrain.users.provisioned", "outcome", "refused_unverified");
+        double taken = count("teambrain.users.provisioned", "outcome", "refused_taken");
+        double imports = meters.counter("teambrain.directory.imports").count();
+        double peopleCreated = count("teambrain.directory.people", "change", "created");
+        double peopleDisabled = count("teambrain.directory.people", "change", "disabled");
+
+        String first = UUID.randomUUID().toString();
+        mvc.get().uri("/api/v1/me").with(signIn(t.slug, first, "metrics@corp.test", true)).exchange();
+        mvc.get().uri("/api/v1/me").with(signIn(t.slug, UUID.randomUUID().toString(), "unverified@corp.test", false))
+                .exchange();
+        mvc.get().uri("/api/v1/me").with(signIn(t.slug, UUID.randomUUID().toString(), "metrics@corp.test", true))
+                .exchange();
+        var imported = mvc.post().uri("/api/v1/workspace/directory?disableMissing=true").with(admin())
+                .contentType("text/csv").content("email,teams\nnewcomer@corp.test,eng\n").exchange();
+        assertThat(imported).hasStatusOk();
+        mvc.get().uri("/api/v1/me").with(signIn(t.slug, UUID.randomUUID().toString(), "newcomer@corp.test", true))
+                .exchange();
+
+        assertThat(count("teambrain.users.provisioned", "outcome", "created")).isEqualTo(created + 1);
+        assertThat(count("teambrain.users.provisioned", "outcome", "refused_unverified")).isEqualTo(unverified + 1);
+        assertThat(count("teambrain.users.provisioned", "outcome", "refused_taken")).isEqualTo(taken + 1);
+        assertThat(count("teambrain.users.provisioned", "outcome", "linked")).isEqualTo(linked + 1);
+        assertThat(meters.counter("teambrain.directory.imports").count()).isEqualTo(imports + 1);
+        assertThat(count("teambrain.directory.people", "change", "created")).isEqualTo(peopleCreated + 1);
+        // everyone not in the file but the importer: the user created by the first sign-in
+        assertThat(count("teambrain.directory.people", "change", "disabled")).isEqualTo(peopleDisabled + 1);
+
+        String requestId = imported.getResponse().getHeader("X-Request-Id");
+        var trace = Awaitility.await().atMost(Duration.ofSeconds(20)).until(() -> traces.recent(t.id,
+                new RequestTraces.Filter(null, null, false, false, null, requestId), 1).stream().findFirst()
+                .flatMap(r -> traces.trace(t.id, r.traceId())).orElse(null), tr -> tr != null && tr.spans().size() > 1);
+        assertThat(trace.request().route()).isEqualTo("/api/v1/workspace/directory");
+        var step = trace.spans().stream().filter(sp -> sp.name().equals("directory import")).findFirst().orElseThrow();
+        assertThat(step.attributes()).containsEntry("directory.people", 1).containsEntry("directory.created", 1)
+                .containsEntry("directory.disabled", 1);
+        assertThat(step.attributes().toString()).doesNotContain("newcomer");
     }
 }

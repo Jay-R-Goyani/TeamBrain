@@ -35,6 +35,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     // /actuator/prometheus on the management port (prod profile)
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
+    // traces: Micrometer Tracing over the OpenTelemetry SDK; OTLP export when an endpoint is set
+    implementation("org.springframework.boot:spring-boot-starter-opentelemetry")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
@@ -67,6 +69,8 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-postgresql")
     testImplementation("org.testcontainers:testcontainers-kafka")
     testImplementation("org.awaitility:awaitility")
+    // TracesTests runs the real Micrometer-over-OpenTelemetry tracer
+    testImplementation("io.micrometer:micrometer-tracing-bridge-otel")
     testImplementation("net.jqwik:jqwik:1.10.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
