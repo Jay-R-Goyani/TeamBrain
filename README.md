@@ -15,7 +15,7 @@ It is similar in concept to Glean, Microsoft 365 Copilot, and Atlassian Rovo.
 > executed only after your explicit, hash-bound approval (simulated Jira/Slack in this
 > environment). Permission-aware end to end, audited, measured by an evaluation suite. Live
 > Google/Atlassian/Slack accounts and hosted models haven't been tested here; local models run
-> through Ollama. See [docs/project-progress.md](docs/project-progress.md).
+> through Ollama. See [docs/results.md](docs/results.md).
 
 ---
 
@@ -152,9 +152,8 @@ teambrain/
 │   ├── security/            Security model
 │   ├── product/             User guide (employees, workspace admins)
 │   ├── ci.md                What CI runs
-│   ├── learning-log/        Weekly notes
 │   ├── development-conventions.md
-│   └── project-progress.md  Milestone tracker
+│   └── results.md           Measured results
 ├── .github/workflows/ci.yml GitHub Actions
 ├── .env.example             Local configuration template (copy to .env)
 ├── .data/                   (git-ignored) local clones, e.g. the GitLab handbook
@@ -257,7 +256,7 @@ A stage is complete only when:
 
 1. Its scope is implemented — and nothing beyond its scope.
 2. Its verification checks have actually been run and their results recorded in
-   [docs/project-progress.md](docs/project-progress.md).
+   [docs/results.md](docs/results.md).
 3. Documentation reflects what is *implemented*, separately from what is *planned*.
 4. Changes have been reviewed (including all AI-generated code).
 
@@ -278,7 +277,7 @@ commit, testing, and AI-assistant conventions.
 - **Milestone 6 — knowledge graph, expert discovery, agents and approved actions (v0.6):** complete with documented limits (simulated action execution, rule-based planner).
 - **Release readiness (M1–M6 hardening, 2026-11-30):** security, reliability, AI-quality and
   performance fixes; container images, a staging/single-host deployment with TLS, backups and
-  restore, monitoring and operations docs. Report: [docs/reports/release-readiness.md](docs/reports/release-readiness.md).
+  restore, monitoring and operations docs. Results: [docs/results.md](docs/results.md).
 - **Real-company readiness (2026-12-05):** directory import and just-in-time accounts, counting and summary
   questions, OCR, multilingual retrieval, Drive group members, faster Confluence/Jira permission checks, several
   connectors per type, an opt-in model planner and opt-in live Jira actions. Guide:
@@ -289,4 +288,4 @@ commit, testing, and AI-assistant conventions.
   [docs/operations/monitoring.md](docs/operations/monitoring.md); [ADR 0009](docs/adr/0009-request-tracing.md).
 - M7–M8 (Slack bot, MCP server): not started.
 
-Full tracker: [docs/project-progress.md](docs/project-progress.md).
+Full tracker: [docs/results.md](docs/results.md).

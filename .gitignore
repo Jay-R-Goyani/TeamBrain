@@ -110,3 +110,8 @@ apps/web/.env.local
 # real people added to the demo company locally (your own Slack/Google accounts)
 kayzen/local-people.json
 backups/
+
+# Personal working notes (progress log, learning log, review reports); kept local, not published
+/.private/
+# agent worktrees
+/.claude/worktrees/

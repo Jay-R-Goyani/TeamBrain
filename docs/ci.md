@@ -21,7 +21,7 @@ Design choices:
 - Nothing is skipped conditionally. If Docker isn't available the integration tests fail
   rather than silently passing.
 - The full local workflow (`make up && make seed && make ingest`, Keycloak) is not run in CI;
-  it is verified manually (see [project-progress.md](project-progress.md)).
+  it is verified manually (see [results.md](results.md)).
 
 Locally, `make test` runs the same Java and Python suites. The workflow was linted with
 `actionlint` (0 findings). Whether it has run on GitHub depends on whether the branch has been pushed;

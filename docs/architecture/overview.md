@@ -1,14 +1,13 @@
 # Architecture Overview
 
-> **Implementation status (end of M4):** ingestion from six sources (Kayzen Technology, GitLab
-> handbook, Google Drive, Confluence, Jira, Slack) with source permissions, identities, deletions,
-> webhooks and reconciliation (M2); permission enforcement on every read (M3); and the query path
-> (M4): indexing (Tika extraction, chunking, embeddings) inside the core app, permission-aware
-> hybrid search, grounded answers with citations, and a React web app with Keycloak sign-in
-> ([search-and-answers.md](search-and-answers.md)). Not implemented: the Python workers (parsing
-> and embedding run in the core app instead, [ADR 0005](../adr/0005-indexing-search-answers.md)),
-> people search, agents, the admin UI, Slack bot and MCP server. Diagrams below show the target
-> architecture; the [progress tracker](../project-progress.md) records what was verified.
+> **Implementation status (v0.6):** ingestion from six sources (demo company, GitLab handbook,
+> Google Drive, Confluence, Jira, Slack) with source permissions, identities, deletions, webhooks and
+> reconciliation; permission enforcement on every read; indexing (Tika extraction, chunking,
+> embeddings) inside the core app ([ADR 0005](../adr/0005-indexing-search-answers.md));
+> permission-aware hybrid search; grounded answers with validated citations; the knowledge graph and
+> Expert Finder; bounded agents with hash-approved actions; the web app with a workspace admin area;
+> request tracing. Not implemented yet: the Slack bot and MCP server. Diagrams below show the target architecture;
+> [results](../results.md) records what was measured and verified.
 
 ## Goals that drive the architecture
 
@@ -129,4 +128,4 @@ Key rules (planned):
 
 - [Planned modules](modules.md)
 - [ADR 0001 — Modular monolith](../adr/0001-modular-monolith.md)
-- [Project progress](../project-progress.md)
+- [Measured results](../results.md)

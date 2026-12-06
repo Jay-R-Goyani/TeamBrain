@@ -169,8 +169,8 @@ with a local embedding model; watch Admin → Overview).
 
 ## Scaling
 
-One core instance handles the demo comfortably (see [the release report](../reports/release-readiness.md)
-for measured latencies); the constraint is the chat model, not the app. In order of need:
+One core instance handles the demo comfortably (see [measured results](../results.md#search-latency-and-throughput)
+for latencies); the constraint is the chat model, not the app. In order of need:
 
 1. Point the models at a faster or hosted endpoint; raise `TEAMBRAIN_LLM_MAX_CONCURRENCY` with it.
 2. Move PostgreSQL to a managed instance (pgvector 0.8+, PostgreSQL 17) with backups and a
