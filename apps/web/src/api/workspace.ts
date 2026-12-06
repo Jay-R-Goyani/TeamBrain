@@ -227,6 +227,42 @@ export const useGraphStatus = () =>
 export const useReprocessGraph = () =>
   useWorkspaceMutation(() => api("/api/v1/workspace/graph/reprocess", Ack.partial().optional(), { method: "POST" }));
 
+// what the sensitive-data scanner found: types, counts and passage numbers, never the values;
+// title and url only for documents the admin can open themselves
+const Severity = z.enum(["high", "medium", "low"]).catch("low");
+
+export const SensitiveFinding = z.object({
+  type: z.string(),
+  category: z.string(),
+  severity: Severity,
+  count: z.number(),
+  passages: z.array(z.number()).default([]),
+  inTitle: z.boolean().default(false),
+});
+export type SensitiveFinding = z.infer<typeof SensitiveFinding>;
+
+export const SensitiveData = z.object({
+  scannedDocuments: z.number(),
+  documentsWithFindings: z.number(),
+  lastScannedAt: z.string().nullish(),
+  documents: z.array(
+    z.object({
+      documentId: z.string(),
+      readable: z.boolean(),
+      title: z.string().nullish(),
+      url: z.string().nullish(),
+      source: z.string(),
+      severity: Severity,
+      scannedAt: z.string(),
+      findings: z.array(SensitiveFinding),
+    }),
+  ),
+});
+export type SensitiveData = z.infer<typeof SensitiveData>;
+
+export const useSensitiveData = () =>
+  useQuery({ queryKey: [...KEY, "sensitive"], queryFn: () => api("/api/v1/workspace/sensitive-findings?limit=50", SensitiveData) });
+
 export const AgentsStatus = z.object({
   tasksLast24h: z.record(z.string(), z.number()).default({}),
   running: z.number().default(0),

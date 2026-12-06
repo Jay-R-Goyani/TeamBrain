@@ -134,6 +134,27 @@ mcp-run: ## Run the MCP server on stdio, as an MCP client starts it (TEAMBRAIN_T
 mcp-login: ## Sign in to TeamBrain for the MCP server (device code; saves a refresh token for your user)
 	$(MCP) teambrain-mcp login
 
+# Python workers (uv manages each worker's Python and venv: https://docs.astral.sh/uv/)
+
+WORKER := cd workers/sensitive-data &&
+REQUIRE_UV = @command -v uv >/dev/null 2>&1 || { echo "Need uv: https://docs.astral.sh/uv/getting-started/installation/" >&2; exit 1; }
+
+.PHONY: worker-test worker-run worker-up worker-down
+
+worker-test: ## Lint and test the sensitive-data worker
+	$(REQUIRE_UV)
+	$(WORKER) uv run ruff check . && uv run ruff format --check . && uv run pytest -q
+
+worker-run: require-env ## Run the sensitive-data worker on this machine (local Kafka/Keycloak, core on :8080)
+	$(REQUIRE_UV)
+	$(WORKER) TEAMBRAIN_ENV_FILE=$(CURDIR)/.env uv run sensitive-data
+
+worker-up: infra-config ## Start the sensitive-data worker in Docker (profile "workers"; core on the host)
+	$(COMPOSE) --profile workers up --detach --build sensitive-data
+
+worker-down: require-env ## Stop the sensitive-data worker container
+	$(COMPOSE) --profile workers stop sensitive-data
+
 # Documents
 
 handbook-clone: ## Clone the public GitLab handbook into .data/ (~150 MB, pages only)
@@ -176,7 +197,7 @@ permissions-leak-test: ## Randomized permission leak suite only (jqwik, >= 10,00
 permissions-performance-test: ## Measure principalsOf / visibleDocuments latency (report: apps/core/build/reports)
 	$(GRADLE) performanceTest
 
-test: kayzen-generate app-test kayzen-test web-test ## Run all tests (Java, Python, web unit tests)
+test: kayzen-generate app-test kayzen-test worker-test web-test ## Run all tests (Java, Python, web unit tests)
 
 eval: evaluation ## Alias for make evaluation
 

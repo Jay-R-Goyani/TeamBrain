@@ -80,6 +80,7 @@ under `/api/v1/admin/**` is separate and not part of this contract.)
 | `POST …/connectors/{id}/authorize` · `POST …/{id}/sync` · `PATCH …/{id}` `{name?, enabled?}` · `DELETE …/{id}` · `GET …/{id}/runs` | Re-authorize, sync now, rename/pause, disconnect (its documents are removed), recent syncs |
 | `GET /api/v1/workspace/usage?days=30` (1–90) | AI usage: model calls, prompt and completion tokens, active users, per model (with how many calls were estimated); no content |
 | `GET /api/v1/workspace/users?q=` · `GET /api/v1/workspace/groups` · `PUT /api/v1/workspace/users/{id}/status` | People (synchronized from the identity provider) with their groups; groups with member counts; disable/enable someone (not yourself) |
+| `GET /api/v1/workspace/sensitive-findings?limit=100` (1–200) | What the sensitive-data worker found: documents scanned and with findings, last scan, then documents (highest severity first) with `source`, `severity`, `findings[{type, category, severity, count, passages, inTitle}]`; `title` and `url` only when `readable` (the admin can open the document). Never the matched values ([sensitive data](../security/sensitive-data.md)) |
 
 `GET /api/v1/me` also returns `workspaceName`, `demo` (the workspace holds generated sample data)
 and `admin` (the caller administers it). `PATCH /api/v1/conversations/{id}` `{title}` renames one
@@ -101,6 +102,10 @@ They are documented in
 [connectors.md](../architecture/connectors.md#admin-api), [permissions runbook](../runbooks/permissions.md)
 and [search-and-answers runbook](../runbooks/search-and-answers.md).
 
+The Python workers' internal API (`/api/v1/internal/**`) needs the role `teambrain-worker` in a token
+of the worker client (`teambrain.auth.worker-clients`, default `teambrain-worker`); it is documented in
+[workers/sensitive-data](../../workers/sensitive-data/README.md#core-api).
+
 ## Agent and approved actions (M6)
 
 | Method + path | Purpose |
@@ -115,7 +120,7 @@ and [search-and-answers runbook](../runbooks/search-and-answers.md).
 | `PUT /api/v1/agent/actions/{id}/payload` | `{payload}`: edit while awaiting approval; the hash changes |
 | `POST /api/v1/agent/actions/{id}/approve` | `{payloadHash}`: approve exactly that payload and execute (simulated); 409 with `action` if changed, decided or expired |
 | `POST /api/v1/agent/actions/{id}/reject` / `…/cancel` | Decide |
-| `GET /api/v1/workspace/agents`, `GET /api/v1/workspace/audit?category=` | Workspace admins: run and action counts, limits; the audit trail (`all`, `agent`, `action`, `security`) |
+| `GET /api/v1/workspace/agents`, `GET /api/v1/workspace/audit?category=` | Workspace admins: run and action counts, limits; the audit trail (`all`, `agent`, `action`, `security`, `scanner`: the sensitive-data worker's document reads, left out of `all`) |
 
 Action shape: `{id, taskId, conversationId, messageId, type, label, targetSystem, risk, title, reason,
 impact, payload, payloadHash, evidence[{documentId,title}], status, approvedBy, approvedAt, executedAt,

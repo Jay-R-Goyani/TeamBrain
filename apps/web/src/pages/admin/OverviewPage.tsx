@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { relativeTime } from "@/lib/dates";
 import { PageTitle } from "./AdminLayout";
 import { ConnectorStatusBadge, IntegrationIcon } from "./parts";
+import { SensitiveDataSection } from "./SensitiveDataSection";
 
 export function OverviewPage() {
   const overview = useOverview();
@@ -86,6 +87,8 @@ export function OverviewPage() {
           </section>
 
           <GraphSection />
+
+          <SensitiveDataSection />
 
           <UsageSection />
 

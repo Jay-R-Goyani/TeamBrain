@@ -2,14 +2,16 @@
 
 What protects whom, where it is enforced, and which tests prove it. Deeper design:
 [permissions](../architecture/permissions.md), [identity and permissions](../architecture/identity-and-permissions.md),
-[agents](../architecture/agents.md); test catalogue: [security testing](../testing/security-testing.md).
+[agents](../architecture/agents.md), [sensitive-data detection](sensitive-data.md); test catalogue:
+[security testing](../testing/security-testing.md).
 
 ## Principles
 
 1. **The server decides.** Every check below happens in the API, from the verified token. The web
    app hides what you can't use, but nothing depends on it.
 2. **Tenant from the token, never from the request.** No endpoint takes a tenant or user id from
-   the caller, except the platform admin API, which is role- and client-gated.
+   the caller, except the platform admin API and the workers' internal API, which are role- and
+   client-gated.
 3. **Content exists for a user only through documents they can read.** Search, previews,
    citations, answers, the knowledge graph, the Expert Finder, agent tools, step summaries and
    action payloads are all derived from readable documents and re-checked when shown.
@@ -37,6 +39,10 @@ What protects whom, where it is enforced, and which tests prove it. Deeper desig
   credentials). The role alone, e.g. in a token from Keycloak's own `admin-cli`, is refused.
 - **Workspace admin** (`/api/v1/workspace/**`) needs the realm role `teambrain-workspace-admin`
   and then acts only on the tenant in its own token.
+- **Workers** (`/api/v1/internal/**`, the [sensitive-data worker](sensitive-data.md)) need the realm
+  role `teambrain-worker` *and* a token of a client in `teambrain.auth.worker-clients`
+  (`teambrain-worker`, confidential, client credentials). They read indexed text as a system actor
+  (audited per document) and report findings; their token opens no other API.
 - Logout ends the Keycloak session (front-channel redirect); if Keycloak is unreachable the local
   session is still removed and the user is told.
 
@@ -154,6 +160,7 @@ action, no salary bands, clean proposal payload), e2e `agent.spec.ts`.
 | AI usage (tenant, user, model, token counts; no content) | 400 days | daily purge |
 | Audit events (ids, statuses, counts) | 400 days | daily purge |
 | Search/answer feedback | with the user | cascade on user deletion |
+| Sensitive-data findings (types, counts, passage numbers; never values) | while the document exists | document deletion (listener + cascade) |
 | OAuth states, processed webhooks, old sync runs | 10 min / 30 days / 90 days (latest 20 kept) | daily purge |
 
 ## Known limitations (accepted for this release)

@@ -10,8 +10,9 @@ cancelled.
 | `web` | Node 24, `npm ci`, `npm audit --omit=dev --audit-level=high` | No known high/critical vulnerabilities in shipped dependencies; generated API types match `docs/api/openapi.json`; type-check; oxlint; Vitest unit tests; production build |
 | `kayzen` | Python 3.12, `ruff check`, `ruff format --check`, `pytest` in `kayzen/` | Generator determinism, counts, nesting, ACL truth, planted cases, fake-id rules |
 | `mcp-server` | Python 3.12, uv (`uv sync --locked`), `ruff check`, `ruff format --check`, `pytest` in `apps/mcp-server` | Device sign-in polling and expiry, token refresh and the credentials file, error mapping, every tool's request and output, prompt-injection markers, core only ever receiving the user's own token, the command over stdio; Keycloak and core are faked (respx) |
+| `sensitive-data` | Python from `.python-version`, uv (`uv sync --locked`), `ruff check`, `ruff format --check`, `pytest` in `workers/sensitive-data/` | Detectors (true positives and realistic false positives), the consumer loop against a fake Kafka and a mocked core (409 retry, commit only after a report, stale reports, rebalances), no matched value in logs or reports |
 | `config` | `docker compose config` for the dev and deploy stacks with their example envs, `bash -n` on every script, realm JSON, gitleaks over the whole history (`.gitleaks.toml`) | Compose files and required variables, script syntax, no committed secrets |
-| `images` | Buildx with the GitHub cache: `apps/core` and `apps/web` images (not pushed); the web image must refuse to start without `OIDC_AUTHORITY`, then serve `/healthz`, its runtime `config.js` and a CSP naming the identity provider | The Dockerfiles build from a clean checkout; the web image's runtime configuration |
+| `images` | Buildx with the GitHub cache: `apps/core`, `apps/web` and `workers/sensitive-data` images (not pushed); the web image must refuse to start without `OIDC_AUTHORITY`, then serve `/healthz`, its runtime `config.js` and a CSP naming the identity provider | The Dockerfiles build from a clean checkout; the web image's runtime configuration |
 
 Design choices:
 

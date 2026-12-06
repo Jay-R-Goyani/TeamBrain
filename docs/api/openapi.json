@@ -838,6 +838,39 @@
                 }
             }
         },
+        "/api/v1/workspace/sensitive-findings": {
+            "get": {
+                "tags": [
+                    "Workspace administration"
+                ],
+                "summary": "Documents in which the sensitive-data scanner found secrets or personal data",
+                "operationId": "sensitiveFindings",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "format": "int32",
+                            "default": 100
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SensitiveData"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/workspace/overview": {
             "get": {
                 "tags": [
@@ -979,7 +1012,7 @@
                 "tags": [
                     "Workspace administration"
                 ],
-                "summary": "Audit trail of this workspace (agent runs, actions, security events)",
+                "summary": "Audit trail of this workspace (agent runs, actions, security events, scanner reads)",
                 "operationId": "audit",
                 "parameters": [
                     {
@@ -2465,6 +2498,95 @@
                         "items": {
                             "$ref": "#/components/schemas/ModelUsage"
                         }
+                    }
+                }
+            },
+            "SensitiveData": {
+                "type": "object",
+                "properties": {
+                    "scannedDocuments": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "documentsWithFindings": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "lastScannedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "documents": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SensitiveDocument"
+                        }
+                    }
+                }
+            },
+            "SensitiveDocument": {
+                "type": "object",
+                "properties": {
+                    "documentId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "readable": {
+                        "type": "boolean"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "url": {
+                        "type": "string"
+                    },
+                    "source": {
+                        "type": "string"
+                    },
+                    "severity": {
+                        "type": "string"
+                    },
+                    "scannedVersion": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "scannedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "findings": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SensitiveFinding"
+                        }
+                    }
+                }
+            },
+            "SensitiveFinding": {
+                "type": "object",
+                "properties": {
+                    "type": {
+                        "type": "string"
+                    },
+                    "category": {
+                        "type": "string"
+                    },
+                    "severity": {
+                        "type": "string"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "passages": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "format": "int32"
+                        }
+                    },
+                    "inTitle": {
+                        "type": "boolean"
                     }
                 }
             },

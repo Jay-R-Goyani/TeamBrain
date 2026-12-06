@@ -168,6 +168,10 @@ separated by prefix.
   consumers should dedupe on `(documentId, sourceVersion)`.
 - The payload carries ids only, no content or ACL. Consumers must read the document and honour
   its ACL.
+- Consumers: the [sensitive-data worker](../../workers/sensitive-data/README.md) (group
+  `sensitive-data`; reads indexed text through core's internal API, commits after reporting). Inside
+  core, indexing and the `sensitive` module (which removes a deleted document's findings) listen to
+  the in-process event, not to Kafka.
 
 Watch events locally:
 
