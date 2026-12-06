@@ -159,12 +159,14 @@ class HeldoutEvaluationTests {
                 List.of(new IdentitySnapshot.User(userId, email, "reader", userId.toString(), Map.of())), List.of(),
                 List.of())).tenant().id();
         var syncs = new LinkedHashMap<String, Object>();
+        var connectorIds = new ArrayList<UUID>();
         for (String dir : sections.isEmpty() ? List.of(CONTENT_DIR) : sections.stream().map(s -> CONTENT_DIR + "/" + s).toList()) {
             var connector = connectors.create(new CreateConnector(slug, "gitlab-handbook", "GitLab Handbook " + dir,
                     Map.of("repoPath", repo.toString(), "contentDir", dir), Map.of(), true, null));
             SyncResult result = connectors.syncNow(connector.id());
             assertThat(result.status()).as("sync of " + dir + ": " + result.error()).isEqualTo(SyncResult.Status.SUCCEEDED);
             syncs.put(dir, result.stats().toMap());
+            connectorIds.add(connector.id());
         }
         long ingestMs = (System.nanoTime() - t0) / 1_000_000;
         long t1 = System.nanoTime();
@@ -202,8 +204,20 @@ class HeldoutEvaluationTests {
         var searchLatency = new ArrayList<Long>();
         var answerLatency = new ArrayList<Long>();
         long t2 = System.nanoTime();
+        long lastSync = 0;
 
         for (JsonNode q : questions) {
+            // Stand in for the connector scheduler (off in tests): in production a successful incremental sync
+            // every few minutes re-confirms the pages' permissions. Without it, permissions confirmed more than
+            // teambrain.permissions.max-staleness (10 min) ago fail the late check (the handbook can't be asked
+            // per page, so STALE_UNVERIFIABLE) and search and answers see nothing. HEAD hasn't moved, so this
+            // reads no files and changes no documents.
+            if (System.nanoTime() - lastSync > Duration.ofMinutes(3).toNanos()) {
+                for (UUID connectorId : connectorIds) {
+                    assertThat(connectors.syncNow(connectorId).status()).isEqualTo(SyncResult.Status.SUCCEEDED);
+                }
+                lastSync = System.nanoTime();
+            }
             String id = q.get("id").asString();
             String category = q.get("category").asString();
             String question = q.get("question").asString();
@@ -268,8 +282,12 @@ class HeldoutEvaluationTests {
             rows.add(row);
         }
         long evalMs = (System.nanoTime() - t2) / 1_000_000;
+        // every page is tenant-wide: any late-check denial means the run measured the harness, not search
+        double denied = meters.find("teambrain.permissions.decisions").tag("outcome", "denied").counters().stream()
+                .mapToDouble(c -> c.count()).sum();
 
         var run = new LinkedHashMap<String, Object>();
+        run.put("late_check_denials", (long) denied);
         run.put("handbook_commit_pinned", pinned);
         run.put("handbook_commit_indexed", head);
         run.put("sections", sections.isEmpty() ? "all of " + CONTENT_DIR : sections);
@@ -286,6 +304,7 @@ class HeldoutEvaluationTests {
                 searchLatency, answerLatency);
 
         assertThat(paths).as("pages indexed").isNotEmpty();
+        assertThat(denied).as("late-check denials on public pages (stale permissions?)").isZero();
         if (head.equals(pinned) && sections.isEmpty()) {
             // at the pinned commit every label must name a real page; otherwise the dataset is wrong
             assertThat(missingLabels).as("labelled pages missing from the index").isEmpty();
@@ -395,7 +414,7 @@ class HeldoutEvaluationTests {
         var md = new StringBuilder("# Held-out evaluation " + id + "\n\n| | |\n|-|-|\n");
         for (String k : List.of("dataset", "handbook_commit_pinned", "handbook_commit_indexed", "sections", "pages_indexed",
                 "chunks", "embedded_chunks", "embeddings", "answer_model", "reranker", "ingest_seconds",
-                "index_and_embed_seconds", "questions_seconds", "machine", "latency_ms")) {
+                "index_and_embed_seconds", "questions_seconds", "late_check_denials", "machine", "latency_ms")) {
             md.append("| ").append(k).append(" | ").append(summary.get(k)).append(" |\n");
         }
         md.append("\n## Retrieval (answerable questions)\n\n| Mode | Category | n | Recall@5 | Recall@10 | Precision@5 | MRR@10 | nDCG@10 |\n|-|-|-|-|-|-|-|-|\n");
