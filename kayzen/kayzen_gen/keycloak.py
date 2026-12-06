@@ -151,6 +151,12 @@ class Keycloak:
             self._call("POST", "/clients", rep)
         self.ensure_tenant_claim(client_id)
 
+    def ensure_worker_client(self, client_id: str, secret: str, role: str = "teambrain-worker") -> None:
+        """Service-account client of the Python workers (core's internal API). Same shape as the admin
+        client: confidential, client credentials only, its service account holds the role."""
+        self.ensure_role(role, "TeamBrain background workers (internal API)")
+        self.ensure_admin_client(client_id, secret, role)
+
     def set_password(self, user_id: str, password: str) -> None:
         self._call(
             "PUT",
