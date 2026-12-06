@@ -127,8 +127,10 @@ class PresidioDetector:
 
 def detectors():
     analyzer = AnalyzerEngine()
-    return [PresidioDetector(analyzer, "PERSON", "person_name", "low"),
-            PresidioDetector(analyzer, "LOCATION", "location", "low")]
+    return [
+        PresidioDetector(analyzer, "PERSON", "person_name", "low"),
+        PresidioDetector(analyzer, "LOCATION", "location", "low"),
+    ]
 ```
 
 with `SENSITIVE_DETECTOR_PLUGINS=sensitive_data_presidio:detectors`. Expect far more findings (every
