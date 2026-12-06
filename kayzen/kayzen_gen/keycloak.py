@@ -151,6 +151,28 @@ class Keycloak:
             self._call("POST", "/clients", rep)
         self.ensure_tenant_claim(client_id)
 
+    def ensure_mcp_client(self, client_id: str = "teambrain-mcp") -> None:
+        """Public client for apps/mcp-server: the OAuth 2.0 device authorization grant only (no
+        browser redirect, no password grant, no secret). Same tenant claim as the web client."""
+        rep = {
+            "clientId": client_id,
+            "name": "TeamBrain MCP server (device sign-in)",
+            "enabled": True,
+            "publicClient": True,
+            "standardFlowEnabled": False,
+            "implicitFlowEnabled": False,
+            "directAccessGrantsEnabled": False,
+            "serviceAccountsEnabled": False,
+        }
+        device_grant = {"oauth2.device.authorization.grant.enabled": "true"}
+        found = self._call("GET", f"/clients?clientId={urllib.parse.quote(client_id)}")
+        if found:
+            attributes = {**found[0].get("attributes", {}), **device_grant}
+            self._call("PUT", f"/clients/{found[0]['id']}", {**found[0], **rep, "attributes": attributes})
+        else:
+            self._call("POST", "/clients", {**rep, "attributes": device_grant})
+        self.ensure_tenant_claim(client_id)
+
     def set_password(self, user_id: str, password: str) -> None:
         self._call(
             "PUT",
