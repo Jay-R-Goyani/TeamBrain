@@ -83,7 +83,7 @@ Regenerate them from the running stack with `make docs-screenshots`.
 ## Architecture
 
 ```
-   Web app (React)        MCP clients (Claude, Cursor, …)
+   Web app (React)        MCP clients (desktop apps, IDEs)
         │                          │  stdio
         │ OIDC (PKCE)       apps/mcp-server (Python) ── device-flow login
         └──────────────┬───────────┘  user's own token
@@ -164,7 +164,7 @@ docs/              Architecture, ADRs, results, operations, security, connector 
 
 ## How it was built
 
-I designed the architecture and the permission model and decided what to measure; Claude Code drafted
-much of the code, tests and documentation under that direction
+I designed the architecture and the permission model and decided what to measure; an AI coding assistant
+drafted much of the code, tests and documentation under that direction
 ([conventions](docs/development-conventions.md#ai-coding-assistants)). The claims above rest on the
 test suites and measurements in [docs/results.md](docs/results.md), not on review alone.
