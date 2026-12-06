@@ -2,11 +2,18 @@
 
 Milestones, newest first. Measurements behind each one: [docs/results.md](docs/results.md).
 
-## Unreleased
+## v0.7 — MCP server and the first Kafka consumer (2026-12-06)
 
-- CI: the compose validation step now resolves the example env file (it had failed on every push).
-- Docs: measured results consolidated into `docs/results.md`; this changelog replaces the internal
-  progress log.
+- MCP server (Python, `apps/mcp-server`): search, cited answers, documents, experts and the knowledge
+  graph from any MCP client, as the signed-in user via the OAuth device flow; read-only by design.
+- Sensitive-data worker (Python, `workers/sensitive-data`): consumes `connector.changes`, scans indexed
+  passages for credentials and personal data with validated detectors, and reports types, counts and
+  passage numbers (never values) to a workspace-admin panel ([ADR 0010](docs/adr/0010-sensitive-data-worker.md)).
+- Why each infrastructure component is there: [ADR 0011](docs/adr/0011-infrastructure-footprint.md).
+- CI: compose validation resolves the example env file (it had failed on every push); the web image's
+  refuse-to-start check can now fail.
+- Measured results consolidated into `docs/results.md`; this changelog replaces the internal
+  progress log; README screenshots are scripted (`make docs-screenshots`).
 
 ## v0.6 — Knowledge graph, agents and approved actions (2026-11-29 to 2026-12-05)
 
