@@ -484,7 +484,8 @@ class WorkspaceController {
      * and link included (like graph failures above). Findings are types, counts and passage numbers.
      */
     record SensitiveDocument(UUID documentId, boolean readable, String title, String url, String source,
-            String severity, long scannedVersion, Instant scannedAt, List<SensitiveFindings.Finding> findings) {
+            String severity, long scannedVersion, Instant scannedAt,
+            List<SensitiveFindings.SensitiveFinding> findings) {
     }
 
     record SensitiveData(long scannedDocuments, long documentsWithFindings, Instant lastScannedAt,
