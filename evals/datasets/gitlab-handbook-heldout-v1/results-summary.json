@@ -1,0 +1,1470 @@
+{
+ "about": "Committed summary of the published held-out runs (evals/results/ is git-ignored). Ranks: 1-based rank of the first relevant page in the top 10, 0 = not in the top 10. correct = the substring scorer; see docs/architecture/evaluation.md for the manual review (2 false positives, 2 false negatives).",
+ "dataset": "gitlab-handbook-heldout-v1",
+ "questions": 72,
+ "hardware": "Apple M4 Max, 16 cores, 128 GB RAM; Ollama shared with other sessions during the run",
+ "runs": {
+  "live": {
+   "run": "heldout-20261206-061636",
+   "embeddings": "ollama/nomic-embed-text",
+   "answer_model": "ollama/qwen3-coder:30b",
+   "reranker": "lexical",
+   "handbook_commit_indexed": "3f489816f1fcde506cae1427b280d744ab382621",
+   "sections": "all of content/handbook",
+   "pages_indexed": 4206,
+   "chunks": 59463,
+   "embedded_chunks": 59463,
+   "ingest_seconds": 21,
+   "index_and_embed_seconds": 1016,
+   "questions_seconds": 1974,
+   "late_check_denials": 0,
+   "machine": "Mac OS X aarch64, 16 cores",
+   "latency_ms": {
+    "search_p95": 18173,
+    "answer_p50": 9763,
+    "answer_p95": 23251,
+    "search_p50": 7775
+   },
+   "retrieval": {
+    "keyword": {
+     "overall": {
+      "n": 60,
+      "recall@5": 0.517,
+      "recall@10": 0.542,
+      "precision@5": 0.137,
+      "mrr@10": 0.365,
+      "ndcg@10": 0.375
+     },
+     "direct": {
+      "n": 10,
+      "recall@5": 0.6,
+      "recall@10": 0.6,
+      "precision@5": 0.16,
+      "mrr@10": 0.378,
+      "ndcg@10": 0.389
+     },
+     "paraphrase": {
+      "n": 13,
+      "recall@5": 0.077,
+      "recall@10": 0.077,
+      "precision@5": 0.015,
+      "mrr@10": 0.077,
+      "ndcg@10": 0.077
+     },
+     "numeric": {
+      "n": 12,
+      "recall@5": 0.583,
+      "recall@10": 0.667,
+      "precision@5": 0.133,
+      "mrr@10": 0.335,
+      "ndcg@10": 0.412
+     },
+     "near_duplicate": {
+      "n": 9,
+      "recall@5": 0.778,
+      "recall@10": 0.778,
+      "precision@5": 0.156,
+      "mrr@10": 0.42,
+      "ndcg@10": 0.476
+     },
+     "outdated_conflicting": {
+      "n": 9,
+      "recall@5": 0.611,
+      "recall@10": 0.611,
+      "precision@5": 0.178,
+      "mrr@10": 0.559,
+      "ndcg@10": 0.506
+     },
+     "multi_hop": {
+      "n": 7,
+      "recall@5": 0.643,
+      "recall@10": 0.714,
+      "precision@5": 0.257,
+      "mrr@10": 0.607,
+      "ndcg@10": 0.551
+     }
+    },
+    "semantic": {
+     "overall": {
+      "n": 60,
+      "recall@5": 0.917,
+      "recall@10": 0.95,
+      "precision@5": 0.22,
+      "mrr@10": 0.907,
+      "ndcg@10": 0.871
+     },
+     "direct": {
+      "n": 10,
+      "recall@5": 1.0,
+      "recall@10": 1.0,
+      "precision@5": 0.24,
+      "mrr@10": 0.883,
+      "ndcg@10": 0.866
+     },
+     "paraphrase": {
+      "n": 13,
+      "recall@5": 0.846,
+      "recall@10": 0.846,
+      "precision@5": 0.169,
+      "mrr@10": 0.769,
+      "ndcg@10": 0.776
+     },
+     "numeric": {
+      "n": 12,
+      "recall@5": 1.0,
+      "recall@10": 1.0,
+      "precision@5": 0.2,
+      "mrr@10": 1.0,
+      "ndcg@10": 0.986
+     },
+     "near_duplicate": {
+      "n": 9,
+      "recall@5": 1.0,
+      "recall@10": 1.0,
+      "precision@5": 0.244,
+      "mrr@10": 0.944,
+      "ndcg@10": 0.919
+     },
+     "outdated_conflicting": {
+      "n": 9,
+      "recall@5": 0.833,
+      "recall@10": 0.944,
+      "precision@5": 0.2,
+      "mrr@10": 0.9,
+      "ndcg@10": 0.808
+     },
+     "multi_hop": {
+      "n": 7,
+      "recall@5": 0.786,
+      "recall@10": 0.929,
+      "precision@5": 0.314,
+      "mrr@10": 1.0,
+      "ndcg@10": 0.878
+     }
+    },
+    "hybrid": {
+     "overall": {
+      "n": 60,
+      "recall@5": 0.9,
+      "recall@10": 0.95,
+      "precision@5": 0.227,
+      "mrr@10": 0.737,
+      "ndcg@10": 0.756
+     },
+     "direct": {
+      "n": 10,
+      "recall@5": 0.9,
+      "recall@10": 1.0,
+      "precision@5": 0.24,
+      "mrr@10": 0.748,
+      "ndcg@10": 0.774
+     },
+     "paraphrase": {
+      "n": 13,
+      "recall@5": 0.769,
+      "recall@10": 0.846,
+      "precision@5": 0.154,
+      "mrr@10": 0.442,
+      "ndcg@10": 0.537
+     },
+     "numeric": {
+      "n": 12,
+      "recall@5": 1.0,
+      "recall@10": 1.0,
+      "precision@5": 0.217,
+      "mrr@10": 0.819,
+      "ndcg@10": 0.861
+     },
+     "near_duplicate": {
+      "n": 9,
+      "recall@5": 1.0,
+      "recall@10": 1.0,
+      "precision@5": 0.222,
+      "mrr@10": 0.767,
+      "ndcg@10": 0.777
+     },
+     "outdated_conflicting": {
+      "n": 9,
+      "recall@5": 0.833,
+      "recall@10": 0.944,
+      "precision@5": 0.222,
+      "mrr@10": 0.861,
+      "ndcg@10": 0.807
+     },
+     "multi_hop": {
+      "n": 7,
+      "recall@5": 0.929,
+      "recall@10": 0.929,
+      "precision@5": 0.371,
+      "mrr@10": 0.929,
+      "ndcg@10": 0.868
+     }
+    }
+   },
+   "answers": {
+    "overall": {
+     "answerable": 60,
+     "correct": 42,
+     "correctness": 0.7,
+     "false_abstentions": 8,
+     "citation_precision": 0.607,
+     "groundedness": 0.763,
+     "unanswerable": 12,
+     "abstention_accuracy": 0.917
+    },
+    "direct": {
+     "answerable": 10,
+     "correct": 9,
+     "correctness": 0.9,
+     "false_abstentions": 0,
+     "citation_precision": 0.632,
+     "groundedness": 0.801,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "paraphrase": {
+     "answerable": 13,
+     "correct": 7,
+     "correctness": 0.538,
+     "false_abstentions": 5,
+     "citation_precision": 0.688,
+     "groundedness": 0.65,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "numeric": {
+     "answerable": 12,
+     "correct": 10,
+     "correctness": 0.833,
+     "false_abstentions": 1,
+     "citation_precision": 0.706,
+     "groundedness": 0.873,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "near_duplicate": {
+     "answerable": 9,
+     "correct": 7,
+     "correctness": 0.778,
+     "false_abstentions": 2,
+     "citation_precision": 0.412,
+     "groundedness": 0.827,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "outdated_conflicting": {
+     "answerable": 9,
+     "correct": 4,
+     "correctness": 0.444,
+     "false_abstentions": 0,
+     "citation_precision": 0.542,
+     "groundedness": 0.645,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "multi_hop": {
+     "answerable": 7,
+     "correct": 5,
+     "correctness": 0.714,
+     "false_abstentions": 0,
+     "citation_precision": 0.684,
+     "groundedness": 0.805,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "unanswerable": {
+     "answerable": 0,
+     "correct": 0,
+     "correctness": null,
+     "false_abstentions": 0,
+     "citation_precision": null,
+     "groundedness": null,
+     "unanswerable": 12,
+     "abstention_accuracy": 0.917
+    }
+   },
+   "per_question": [
+    {
+     "id": "dir-ipo-date",
+     "category": "direct",
+     "keyword_rank": 0,
+     "semantic_rank": 2,
+     "hybrid_rank": 3,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/company/history.md"
+     ]
+    },
+    {
+     "id": "dir-password-length",
+     "category": "direct",
+     "keyword_rank": 2,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/security/policies_and_standards/password-standard.md",
+      "content/handbook/security/policies_and_standards/cryptographic-standard.md",
+      "content/handbook/security/policies_and_standards/token-management-standard.md",
+      "content/handbook/security/password-guidelines.md"
+     ]
+    },
+    {
+     "id": "dir-ffd-dates",
+     "category": "direct",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/company/family-and-friends-day.md"
+     ]
+    },
+    {
+     "id": "dir-review-slo",
+     "category": "direct",
+     "keyword_rank": 0,
+     "semantic_rank": 3,
+     "hybrid_rank": 7,
+     "status": "ANSWERED",
+     "correct": false,
+     "cited": [
+      "content/handbook/engineering/infrastructure-platforms/gitlab-delivery/build/merge_requests.md"
+     ]
+    },
+    {
+     "id": "dir-promotion-cycles",
+     "category": "direct",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 2,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/total-rewards/compensation/_index.md"
+     ]
+    },
+    {
+     "id": "dir-us-leave-admin",
+     "category": "direct",
+     "keyword_rank": 3,
+     "semantic_rank": 1,
+     "hybrid_rank": 2,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/total-rewards/benefits/general-and-entity-benefits/_index.md"
+     ]
+    },
+    {
+     "id": "dir-holiday-coverage",
+     "category": "direct",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/engineering/infrastructure-platforms/incident-management/on-call/_index.md"
+     ]
+    },
+    {
+     "id": "dir-relocation-countries",
+     "category": "direct",
+     "keyword_rank": 2,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/relocation.md"
+     ]
+    },
+    {
+     "id": "dir-laptop-repair",
+     "category": "direct",
+     "keyword_rank": 4,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/eta/corporate-it/end-user-services/laptop-management/laptop-repairs/_index.md"
+     ]
+    },
+    {
+     "id": "dir-dbonus-approval",
+     "category": "direct",
+     "keyword_rank": 5,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/total-rewards/incentives.md"
+     ]
+    },
+    {
+     "id": "para-bereavement-proof",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 4,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/time-off-and-absence/time-off-types.md"
+     ]
+    },
+    {
+     "id": "para-jury-pay",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 4,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/time-off-and-absence/time-off-types.md",
+      "content/handbook/total-rewards/benefits/general-and-entity-benefits/pty-benefits-australia.md"
+     ]
+    },
+    {
+     "id": "para-return-half-time",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/time-off-and-absence/time-away-philosophy.md",
+      "content/handbook/people-group/time-off-and-absence/leave-types.md"
+     ]
+    },
+    {
+     "id": "para-winter-abroad",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 2,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/relocation.md"
+     ]
+    },
+    {
+     "id": "para-havana-laptop",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": false,
+     "cited": []
+    },
+    {
+     "id": "para-cant-review",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 4,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": false,
+     "cited": []
+    },
+    {
+     "id": "para-chat-history",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "ANSWERED",
+     "correct": false,
+     "cited": [
+      "content/handbook/engineering/infrastructure-platforms/tenant-scale/cells-infrastructure/process.md",
+      "content/handbook/leadership/making-decisions.md",
+      "content/handbook/engineering/architecture/design-documents/spec_driven_development/decision_log.md"
+     ]
+    },
+    {
+     "id": "para-walking-pad",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 2,
+     "hybrid_rank": 3,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": false,
+     "cited": []
+    },
+    {
+     "id": "para-retirement-match",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/total-rewards/benefits/general-and-entity-benefits/inc-benefits-us/_index.md"
+     ]
+    },
+    {
+     "id": "para-dbonus-amount",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 2,
+     "hybrid_rank": 2,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": false,
+     "cited": []
+    },
+    {
+     "id": "para-nl-shift-swap",
+     "category": "paraphrase",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/engineering/infrastructure-platforms/incident-management/on-call/_index.md"
+     ]
+    },
+    {
+     "id": "para-buy-shares-after-quit",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 2,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/total-rewards/stock-options.md"
+     ]
+    },
+    {
+     "id": "para-bring-a-friend",
+     "category": "paraphrase",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 6,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": false,
+     "cited": []
+    },
+    {
+     "id": "num-sick-days",
+     "category": "numeric",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/time-off-and-absence/time-off-types.md",
+      "content/handbook/entity/israel-ltd.md"
+     ]
+    },
+    {
+     "id": "num-pto-notice",
+     "category": "numeric",
+     "keyword_rank": 5,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/time-off-and-absence/time-away-philosophy.md"
+     ]
+    },
+    {
+     "id": "num-hotel-limit",
+     "category": "numeric",
+     "keyword_rank": 3,
+     "semantic_rank": 1,
+     "hybrid_rank": 2,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/finance/expenses.md"
+     ]
+    },
+    {
+     "id": "num-meal-limit",
+     "category": "numeric",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/finance/expenses.md",
+      "content/handbook/finance/travel/sponsored.md"
+     ]
+    },
+    {
+     "id": "num-receipt-threshold",
+     "category": "numeric",
+     "keyword_rank": 3,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": false,
+     "cited": []
+    },
+    {
+     "id": "num-intl-flight",
+     "category": "numeric",
+     "keyword_rank": 5,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/finance/expenses.md"
+     ]
+    },
+    {
+     "id": "num-gsi-holidays",
+     "category": "numeric",
+     "keyword_rank": 8,
+     "semantic_rank": 1,
+     "hybrid_rank": 2,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/time-off-and-absence/time-off-types.md"
+     ]
+    },
+    {
+     "id": "num-lockout",
+     "category": "numeric",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 2,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/security/policies_and_standards/password-standard.md"
+     ]
+    },
+    {
+     "id": "num-yc-team",
+     "category": "numeric",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 3,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/company/history.md"
+     ]
+    },
+    {
+     "id": "num-gift-limit",
+     "category": "numeric",
+     "keyword_rank": 2,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/finance/expenses.md"
+     ]
+    },
+    {
+     "id": "num-self-assessment",
+     "category": "numeric",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/talent-assessment.md"
+     ]
+    },
+    {
+     "id": "num-monthly-expense-cap",
+     "category": "numeric",
+     "keyword_rank": 3,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": false,
+     "cited": [
+      "content/handbook/finance/expenses.md"
+     ]
+    },
+    {
+     "id": "dup-parental-weeks",
+     "category": "near_duplicate",
+     "keyword_rank": 2,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/time-off-and-absence/leave-types.md",
+      "content/handbook/entity/gmbh-germany.md",
+      "content/handbook/total-rewards/benefits/general-and-entity-benefits/ltd-benefits-uk.md",
+      "content/handbook/total-rewards/benefits/general-and-entity-benefits/pty-benefits-new-zealand.md"
+     ]
+    },
+    {
+     "id": "dup-india-maternity",
+     "category": "near_duplicate",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/entity/india-pvt-ltd.md"
+     ]
+    },
+    {
+     "id": "dup-germany-parental",
+     "category": "near_duplicate",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/entity/gmbh-germany.md",
+      "content/handbook/people-group/time-off-and-absence/leave-types.md"
+     ]
+    },
+    {
+     "id": "dup-korea-paternity",
+     "category": "near_duplicate",
+     "keyword_rank": 3,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/total-rewards/benefits/general-and-entity-benefits/korea-ltd-benefits.md"
+     ]
+    },
+    {
+     "id": "dup-australia-super",
+     "category": "near_duplicate",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 5,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": false,
+     "cited": []
+    },
+    {
+     "id": "dup-page-ack",
+     "category": "near_duplicate",
+     "keyword_rank": 0,
+     "semantic_rank": 2,
+     "hybrid_rank": 5,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/security/security-operations/secops-oncall.md",
+      "content/handbook/support/workflows/usgovernment_oncall.md"
+     ]
+    },
+    {
+     "id": "dup-expense-deadline",
+     "category": "near_duplicate",
+     "keyword_rank": 4,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": false,
+     "cited": []
+    },
+    {
+     "id": "dup-laptop-refresh",
+     "category": "near_duplicate",
+     "keyword_rank": 2,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/eta/corporate-it/end-user-services/laptop-management/laptop-ordering/_index.md"
+     ]
+    },
+    {
+     "id": "dup-sick-6-days",
+     "category": "near_duplicate",
+     "keyword_rank": 5,
+     "semantic_rank": 1,
+     "hybrid_rank": 2,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/time-off-and-absence/leave-types.md",
+      "content/handbook/people-group/time-off-and-absence/time-off-types.md",
+      "content/handbook/total-rewards/benefits/general-and-entity-benefits/pty-benefits-new-zealand.md",
+      "content/handbook/entity/israel-ltd.md"
+     ]
+    },
+    {
+     "id": "old-mission",
+     "category": "outdated_conflicting",
+     "keyword_rank": 0,
+     "semantic_rank": 10,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/company/mission.md",
+      "content/handbook/legal/esg/fy23-esg-report.md"
+     ]
+    },
+    {
+     "id": "old-operating-principles",
+     "category": "outdated_conflicting",
+     "keyword_rank": 0,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/company/operating-principles/_index.md"
+     ]
+    },
+    {
+     "id": "old-bonus-values",
+     "category": "outdated_conflicting",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": false,
+     "cited": [
+      "content/handbook/total-rewards/incentives.md",
+      "content/handbook/engineering/development/principles.md"
+     ]
+    },
+    {
+     "id": "old-ae-referral",
+     "category": "outdated_conflicting",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": false,
+     "cited": [
+      "content/handbook/total-rewards/incentives.md",
+      "content/handbook/hiring/referral-process.md"
+     ]
+    },
+    {
+     "id": "old-requisition-tool",
+     "category": "outdated_conflicting",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/business-technology/enterprise-applications/guides/coupa-guide/_index.md",
+      "content/handbook/business-technology/enterprise-applications/guides/zip-guide/_index.md",
+      "content/handbook/finance/procurement/tips-for-submitting-a-zip-request.md",
+      "content/handbook/enterprise-data/marketing-analytics/allocadia/index.md"
+     ]
+    },
+    {
+     "id": "old-announcement-channel",
+     "category": "outdated_conflicting",
+     "keyword_rank": 2,
+     "semantic_rank": 1,
+     "hybrid_rank": 4,
+     "status": "ANSWERED",
+     "correct": false,
+     "cited": [
+      "content/handbook/sales/sales-google-groups/_index.md",
+      "content/handbook/sales/sales-google-groups/field-fyi-channel.md"
+     ]
+    },
+    {
+     "id": "old-background-vendor",
+     "category": "outdated_conflicting",
+     "keyword_rank": 3,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": false,
+     "cited": [
+      "content/handbook/people-group/contracts-probation-periods.md",
+      "content/handbook/finance/procurement/_index.md"
+     ]
+    },
+    {
+     "id": "old-password-expiry",
+     "category": "outdated_conflicting",
+     "keyword_rank": 5,
+     "semantic_rank": 1,
+     "hybrid_rank": 2,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/security/policies_and_standards/password-standard.md",
+      "content/handbook/security/password-guidelines.md"
+     ]
+    },
+    {
+     "id": "old-ffd-covid",
+     "category": "outdated_conflicting",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": false,
+     "cited": [
+      "content/handbook/company/family-and-friends-day.md"
+     ]
+    },
+    {
+     "id": "hop-parental-ffd",
+     "category": "multi_hop",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": false,
+     "cited": [
+      "content/handbook/company/family-and-friends-day.md"
+     ]
+    },
+    {
+     "id": "hop-newhire-setup",
+     "category": "multi_hop",
+     "keyword_rank": 3,
+     "semantic_rank": 1,
+     "hybrid_rank": 2,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/general-onboarding/tanewki-tips.md",
+      "content/handbook/eta/corporate-it/end-user-services/laptop-management/laptop-ordering/_index.md",
+      "content/handbook/finance/expenses.md",
+      "content/handbook/company/culture/all-remote/workspace.md"
+     ]
+    },
+    {
+     "id": "hop-parental-caregiver",
+     "category": "multi_hop",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/time-off-and-absence/leave-types.md",
+      "content/handbook/people-group/time-off-and-absence/time-off-types.md"
+     ]
+    },
+    {
+     "id": "hop-parental-oncall",
+     "category": "multi_hop",
+     "keyword_rank": 4,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": false,
+     "cited": [
+      "content/handbook/people-group/time-off-and-absence/leave-types.md",
+      "content/handbook/total-rewards/benefits/general-and-entity-benefits/pty-benefits-new-zealand.md",
+      "content/handbook/people-policies/leave-of-absence/_index.md"
+     ]
+    },
+    {
+     "id": "hop-contractor-customer-data",
+     "category": "multi_hop",
+     "keyword_rank": 3,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/contracts-probation-periods.md"
+     ]
+    },
+    {
+     "id": "hop-relocation-visa",
+     "category": "multi_hop",
+     "keyword_rank": 1,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/people-group/relocation.md",
+      "content/handbook/people-group/visas.md"
+     ]
+    },
+    {
+     "id": "hop-401k-options",
+     "category": "multi_hop",
+     "keyword_rank": 3,
+     "semantic_rank": 1,
+     "hybrid_rank": 1,
+     "status": "ANSWERED",
+     "correct": true,
+     "cited": [
+      "content/handbook/total-rewards/benefits/general-and-entity-benefits/inc-benefits-us/_index.md",
+      "content/handbook/total-rewards/stock-options.md"
+     ]
+    },
+    {
+     "id": "none-gym",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": true,
+     "cited": []
+    },
+    {
+     "id": "none-sabbatical",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": true,
+     "cited": []
+    },
+    {
+     "id": "none-signing-bonus",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": true,
+     "cited": []
+    },
+    {
+     "id": "none-four-day-week",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "ANSWERED",
+     "correct": false,
+     "cited": [
+      "content/handbook/entity/israel-ltd.md"
+     ]
+    },
+    {
+     "id": "none-hackathon-winner",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": true,
+     "cited": []
+    },
+    {
+     "id": "none-aws-cert-bonus",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": true,
+     "cited": []
+    },
+    {
+     "id": "none-revenue-fy26",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": true,
+     "cited": []
+    },
+    {
+     "id": "none-birthday-off",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": true,
+     "cited": []
+    },
+    {
+     "id": "none-germany-car",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": true,
+     "cited": []
+    },
+    {
+     "id": "none-germany-pet",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": true,
+     "cited": []
+    },
+    {
+     "id": "none-staff-options",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": true,
+     "cited": []
+    },
+    {
+     "id": "none-us-electricity",
+     "category": "unanswerable",
+     "keyword_rank": 0,
+     "semantic_rank": 0,
+     "hybrid_rank": 0,
+     "status": "INSUFFICIENT_EVIDENCE",
+     "correct": true,
+     "cited": []
+    }
+   ]
+  },
+  "deterministic": {
+   "run": "heldout-20261206-064518",
+   "embeddings": "hashing-bow-v1",
+   "answer_model": "extractive-v1 (no LLM)",
+   "reranker": "lexical",
+   "handbook_commit_indexed": "3f489816f1fcde506cae1427b280d744ab382621",
+   "sections": "all of content/handbook",
+   "pages_indexed": 4206,
+   "chunks": 59463,
+   "embedded_chunks": 59463,
+   "ingest_seconds": 19,
+   "index_and_embed_seconds": 230,
+   "questions_seconds": 1437,
+   "late_check_denials": 0,
+   "machine": "Mac OS X aarch64, 16 cores",
+   "latency_ms": {
+    "answer_p50": 5288,
+    "answer_p95": 18318,
+    "search_p50": 5267,
+    "search_p95": 18077
+   },
+   "retrieval": {
+    "keyword": {
+     "overall": {
+      "n": 60,
+      "recall@5": 0.5,
+      "recall@10": 0.55,
+      "precision@5": 0.133,
+      "mrr@10": 0.364,
+      "ndcg@10": 0.378
+     },
+     "direct": {
+      "n": 10,
+      "recall@5": 0.6,
+      "recall@10": 0.6,
+      "precision@5": 0.16,
+      "mrr@10": 0.378,
+      "ndcg@10": 0.388
+     },
+     "paraphrase": {
+      "n": 13,
+      "recall@5": 0.077,
+      "recall@10": 0.077,
+      "precision@5": 0.015,
+      "mrr@10": 0.077,
+      "ndcg@10": 0.077
+     },
+     "numeric": {
+      "n": 12,
+      "recall@5": 0.583,
+      "recall@10": 0.667,
+      "precision@5": 0.133,
+      "mrr@10": 0.33,
+      "ndcg@10": 0.407
+     },
+     "near_duplicate": {
+      "n": 9,
+      "recall@5": 0.667,
+      "recall@10": 0.778,
+      "precision@5": 0.133,
+      "mrr@10": 0.417,
+      "ndcg@10": 0.473
+     },
+     "outdated_conflicting": {
+      "n": 9,
+      "recall@5": 0.611,
+      "recall@10": 0.611,
+      "precision@5": 0.178,
+      "mrr@10": 0.559,
+      "ndcg@10": 0.506
+     },
+     "multi_hop": {
+      "n": 7,
+      "recall@5": 0.643,
+      "recall@10": 0.786,
+      "precision@5": 0.257,
+      "mrr@10": 0.619,
+      "ndcg@10": 0.583
+     }
+    },
+    "semantic": {
+     "overall": {
+      "n": 60,
+      "recall@5": 0.55,
+      "recall@10": 0.592,
+      "precision@5": 0.137,
+      "mrr@10": 0.427,
+      "ndcg@10": 0.436
+     },
+     "direct": {
+      "n": 10,
+      "recall@5": 0.9,
+      "recall@10": 0.9,
+      "precision@5": 0.24,
+      "mrr@10": 0.542,
+      "ndcg@10": 0.562
+     },
+     "paraphrase": {
+      "n": 13,
+      "recall@5": 0.0,
+      "recall@10": 0.077,
+      "precision@5": 0.0,
+      "mrr@10": 0.011,
+      "ndcg@10": 0.026
+     },
+     "numeric": {
+      "n": 12,
+      "recall@5": 0.833,
+      "recall@10": 0.833,
+      "precision@5": 0.167,
+      "mrr@10": 0.576,
+      "ndcg@10": 0.634
+     },
+     "near_duplicate": {
+      "n": 9,
+      "recall@5": 0.667,
+      "recall@10": 0.667,
+      "precision@5": 0.156,
+      "mrr@10": 0.556,
+      "ndcg@10": 0.549
+     },
+     "outdated_conflicting": {
+      "n": 9,
+      "recall@5": 0.611,
+      "recall@10": 0.722,
+      "precision@5": 0.156,
+      "mrr@10": 0.551,
+      "ndcg@10": 0.553
+     },
+     "multi_hop": {
+      "n": 7,
+      "recall@5": 0.357,
+      "recall@10": 0.429,
+      "precision@5": 0.143,
+      "mrr@10": 0.452,
+      "ndcg@10": 0.387
+     }
+    },
+    "hybrid": {
+     "overall": {
+      "n": 60,
+      "recall@5": 0.65,
+      "recall@10": 0.733,
+      "precision@5": 0.173,
+      "mrr@10": 0.558,
+      "ndcg@10": 0.578
+     },
+     "direct": {
+      "n": 10,
+      "recall@5": 0.9,
+      "recall@10": 1.0,
+      "precision@5": 0.24,
+      "mrr@10": 0.731,
+      "ndcg@10": 0.763
+     },
+     "paraphrase": {
+      "n": 13,
+      "recall@5": 0.077,
+      "recall@10": 0.077,
+      "precision@5": 0.015,
+      "mrr@10": 0.077,
+      "ndcg@10": 0.077
+     },
+     "numeric": {
+      "n": 12,
+      "recall@5": 0.75,
+      "recall@10": 0.917,
+      "precision@5": 0.15,
+      "mrr@10": 0.622,
+      "ndcg@10": 0.685
+     },
+     "near_duplicate": {
+      "n": 9,
+      "recall@5": 0.778,
+      "recall@10": 0.778,
+      "precision@5": 0.178,
+      "mrr@10": 0.667,
+      "ndcg@10": 0.66
+     },
+     "outdated_conflicting": {
+      "n": 9,
+      "recall@5": 0.778,
+      "recall@10": 0.889,
+      "precision@5": 0.222,
+      "mrr@10": 0.736,
+      "ndcg@10": 0.713
+     },
+     "multi_hop": {
+      "n": 7,
+      "recall@5": 0.857,
+      "recall@10": 1.0,
+      "precision@5": 0.343,
+      "mrr@10": 0.726,
+      "ndcg@10": 0.784
+     }
+    }
+   },
+   "answers": {
+    "overall": {
+     "answerable": 60,
+     "correct": 22,
+     "correctness": 0.367,
+     "false_abstentions": 23,
+     "citation_precision": 0.672,
+     "groundedness": 0.878,
+     "unanswerable": 12,
+     "abstention_accuracy": 0.417
+    },
+    "direct": {
+     "answerable": 10,
+     "correct": 6,
+     "correctness": 0.6,
+     "false_abstentions": 2,
+     "citation_precision": 0.667,
+     "groundedness": 0.804,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "paraphrase": {
+     "answerable": 13,
+     "correct": 1,
+     "correctness": 0.077,
+     "false_abstentions": 12,
+     "citation_precision": 1.0,
+     "groundedness": 1.0,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "numeric": {
+     "answerable": 12,
+     "correct": 7,
+     "correctness": 0.583,
+     "false_abstentions": 3,
+     "citation_precision": 0.769,
+     "groundedness": 0.874,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "near_duplicate": {
+     "answerable": 9,
+     "correct": 6,
+     "correctness": 0.667,
+     "false_abstentions": 1,
+     "citation_precision": 0.583,
+     "groundedness": 0.94,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "outdated_conflicting": {
+     "answerable": 9,
+     "correct": 2,
+     "correctness": 0.222,
+     "false_abstentions": 0,
+     "citation_precision": 0.6,
+     "groundedness": 0.878,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "multi_hop": {
+     "answerable": 7,
+     "correct": 0,
+     "correctness": 0.0,
+     "false_abstentions": 5,
+     "citation_precision": 1.0,
+     "groundedness": 1.0,
+     "unanswerable": 0,
+     "abstention_accuracy": null
+    },
+    "unanswerable": {
+     "answerable": 0,
+     "correct": 0,
+     "correctness": null,
+     "false_abstentions": 0,
+     "citation_precision": null,
+     "groundedness": null,
+     "unanswerable": 12,
+     "abstention_accuracy": 0.417
+    }
+   }
+  }
+ },
+ "dev_set_reference": {
+  "teambrain-eval-v1 live (20261129-121036)": {
+   "hybrid": {
+    "recall@10": 1.0,
+    "mrr@10": 0.983,
+    "ndcg@10": 0.982
+   },
+   "keyword": {
+    "recall@10": 1.0,
+    "mrr@10": 0.912
+   },
+   "semantic": {
+    "recall@10": 1.0,
+    "mrr@10": 0.983
+   },
+   "correctness": 1.0,
+   "citation_precision": 1.0,
+   "groundedness": 0.838,
+   "abstention_accuracy": 1.0
+  },
+  "teambrain-eval-v1 deterministic (20261205-155813)": {
+   "hybrid": {
+    "recall@10": 1.0,
+    "mrr@10": 0.939,
+    "ndcg@10": 0.946
+   },
+   "keyword": {
+    "recall@10": 1.0,
+    "mrr@10": 0.914
+   },
+   "semantic": {
+    "recall@10": 0.867,
+    "mrr@10": 0.833
+   },
+   "correctness": 0.633,
+   "citation_precision": 0.92,
+   "groundedness": 0.945,
+   "abstention_accuracy": 1.0
+  }
+ }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "gitlab-handbook-heldout-v1",
+  "held_out": true,
+  "source": "https://gitlab.com/gitlab-com/content-sites/handbook",
+  "license": "Handbook content: CC BY-SA 4.0 (GitLab). Questions and labels: written for TeamBrain.",
+  "handbook_commit": "3f489816f1fcde506cae1427b280d744ab382621",
+  "content_dir": "content/handbook",
+  "document_ids": "repository-relative path of the Markdown page, the gitlab-handbook connector's external id",
+  "written": "2026-12-06"
+}

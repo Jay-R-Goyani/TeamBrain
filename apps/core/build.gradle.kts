@@ -86,7 +86,7 @@ tasks.withType<JavaCompile>().configureEach {
 tasks.test {
     // live tests talk to real Google/Atlassian/Slack accounts: only via the liveTest task;
     // performance tests run on their own (performanceTest)
-    useJUnitPlatform { excludeTags("live", "performance", "evaluation") }
+    useJUnitPlatform { excludeTags("live", "performance", "evaluation", "heldout") }
     // tests get their infrastructure from Testcontainers, not the developer's .env
     environment("TEAMBRAIN_ENV_FILE", "none")
     testLogging {
@@ -102,6 +102,23 @@ tasks.register<Test>("evaluation") {
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform { includeTags("evaluation") }
     environment("TEAMBRAIN_ENV_FILE", "none")
+    outputs.upToDateWhen { false }
+    testLogging {
+        events("passed", "failed")
+        showStandardStreams = true
+        exceptionFormat = TestExceptionFormat.FULL
+    }
+}
+
+tasks.register<Test>("evaluationHeldout") {
+    description = "Held-out evaluation on the real GitLab handbook (evals/datasets/gitlab-handbook-heldout-v1). Measurement only."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("heldout") }
+    environment("TEAMBRAIN_ENV_FILE", "none")
+    // tens of thousands of chunks: give the test JVM room
+    maxHeapSize = "4g"
     outputs.upToDateWhen { false }
     testLogging {
         events("passed", "failed")
