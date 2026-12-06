@@ -77,6 +77,20 @@ class PermissionArchitectureTests {
     }
 
     @Test
+    void onlySensitiveDataScanningUsesTheSensitiveInterface() throws IOException {
+        try (Stream<Path> files = Files.walk(MAIN)) {
+            var users = files.filter(p -> p.toString().endsWith(".java")).filter(p -> {
+                try {
+                    return Files.readString(p).contains("import com.teambrain.documents.sensitive.");
+                } catch (IOException e) {
+                    throw new IllegalStateException(e);
+                }
+            }).map(p -> MAIN.relativize(p).toString()).toList();
+            assertThat(users).isNotEmpty().allSatisfy(p -> assertThat(p).matches("(sensitive|documents)/.*"));
+        }
+    }
+
+    @Test
     void onlyTheDocumentsModuleReadsDocumentRows() throws IOException {
         try (Stream<Path> files = Files.walk(MAIN)) {
             var readers = files.filter(p -> p.toString().endsWith(".java")).filter(p -> {
@@ -90,11 +104,12 @@ class PermissionArchitectureTests {
             // ConnectorRepository only counts rows for the admin status view; documents/indexing serves the
             // indexing module only (a Modulith named interface nobody else may use)
             // IndexStateRepository reads ids and versions only (to queue documents never indexed); documents/graph
-            // serves the graph module only, the same way
+            // serves the graph module only, the same way, and documents/sensitive the sensitive module
             assertThat(readers).containsExactly("connectors/internal/ConnectorRepository.java",
                     "documents/DocumentSearch.java", "documents/graph/GraphSource.java", "documents/indexing/ChunkStore.java",
                     "documents/indexing/IndexingSource.java", "documents/internal/DocumentReads.java",
-                    "documents/internal/DocumentRepository.java", "indexing/internal/IndexStateRepository.java");
+                    "documents/internal/DocumentRepository.java", "documents/sensitive/FindingStore.java",
+                    "documents/sensitive/ScanSource.java", "indexing/internal/IndexStateRepository.java");
         }
     }
 }

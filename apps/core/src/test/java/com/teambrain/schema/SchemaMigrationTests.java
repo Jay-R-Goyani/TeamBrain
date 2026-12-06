@@ -25,13 +25,13 @@ class SchemaMigrationTests {
     void allMigrationsAppliedInOrder() {
         var applied = flyway.info().applied();
         assertThat(applied).extracting(m -> m.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19");
         assertThat(applied).allSatisfy(m -> assertThat(m.getState().isApplied()).isTrue());
         assertThat(flyway.info().pending()).isEmpty();
         assertThat(applied).extracting(MigrationInfo::getDescription)
                 .containsExactly("extensions", "identity", "event publication", "connectors", "documents",
                         "document connector same tenant", "source identities permissions runs", "permissions", "indexing search answers", "answer evidence", "embedding rejections", "knowledge graph", "search vocabulary", "agents and incidents", "usage retention indexes",
-                        "reliability", "connector source key", "request traces");
+                        "reliability", "connector source key", "request traces", "sensitive findings");
     }
 
     @Test
