@@ -8,7 +8,7 @@ Deployable applications: the core API and the employee web app. Each other app g
 | `web/`        | End-user web app (React 19 + TypeScript + Vite). See [docs/architecture/frontend.md](../docs/architecture/frontend.md) | M4 |
 | `admin/`      | Admin console (React + TypeScript)                              | Planned |
 | `slack-bot/`  | Slack front end; calls core as the requesting user              | Planned |
-| `mcp-server/` | MCP front end; calls core as the requesting user                | Planned |
+| `mcp-server/` | MCP server (Python, stdio); calls core as the signed-in user. See [mcp-server/README.md](mcp-server/README.md) | M7 |
 
 See [docs/architecture/overview.md](../docs/architecture/overview.md) and
 [docs/architecture/modules.md](../docs/architecture/modules.md).

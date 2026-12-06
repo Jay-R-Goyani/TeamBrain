@@ -119,6 +119,21 @@ seed: require-env kayzen-generate ## Generate Kayzen data, load users/groups int
 	cd kayzen && .venv/bin/python -m kayzen_gen keycloak-sync --data generated/kayzen-technology
 	cd kayzen && .venv/bin/python -m kayzen_gen verify --data generated/kayzen-technology
 
+# MCP server (apps/mcp-server; needs uv)
+
+MCP := cd apps/mcp-server && uv run --locked
+
+.PHONY: mcp-test mcp-run mcp-login
+
+mcp-test: ## Lint and test the MCP server (no network, no Docker)
+	$(MCP) ruff check . && uv run --locked ruff format --check . && uv run --locked python -m pytest -q
+
+mcp-run: ## Run the MCP server on stdio, as an MCP client starts it (TEAMBRAIN_TOKEN=... skips login)
+	$(MCP) teambrain-mcp
+
+mcp-login: ## Sign in to TeamBrain for the MCP server (device code; saves a refresh token for your user)
+	$(MCP) teambrain-mcp login
+
 # Documents
 
 handbook-clone: ## Clone the public GitLab handbook into .data/ (~150 MB, pages only)

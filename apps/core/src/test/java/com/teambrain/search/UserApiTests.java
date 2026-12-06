@@ -14,6 +14,7 @@ import com.teambrain.indexing.IndexingService;
 import com.teambrain.permissions.PermissionFixtures.TestTenant;
 import com.teambrain.permissions.PermissionFixtures;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +25,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import tools.jackson.databind.json.JsonMapper;
@@ -106,6 +108,41 @@ class UserApiTests {
         assertThat(mvc.get().uri("/api/v1/admin/indexing/status?tenant=" + w.a.slug).with(AdminTokens.adminRoleFromAnotherClient()).exchange())
                 .hasStatus(HttpStatus.FORBIDDEN);
         assertThat(mvc.get().uri("/api/v1/admin/indexing/status?tenant=" + w.a.slug).with(as(w.a, "ana")).exchange()).hasStatus(HttpStatus.FORBIDDEN);
+    }
+
+    /** A token of the MCP server's device-grant client (apps/mcp-server), with the user's own realm roles. */
+    RequestPostProcessor mcp(TestTenant t, String name, String... roles) {
+        var authorities = Arrays.stream(roles).map(r -> new SimpleGrantedAuthority("ROLE_" + r))
+                .toArray(SimpleGrantedAuthority[]::new);
+        return jwt().jwt(j -> j.subject(t.ref(name).userId().toString()).claim("tenant", t.slug)
+                .claim("azp", "teambrain-mcp")).authorities(authorities);
+    }
+
+    @Test
+    void anMcpServerTokenIsTheSameUserWithTheSameAccess() {
+        // the MCP server's client is a user-facing client like the web app...
+        assertThat(mvc.get().uri("/api/v1/me").with(mcp(w.a, "ana")).exchange()).bodyJson()
+                .isLenientlyEqualTo("{\"tenant\":\"%s\",\"email\":\"ana@x.test\",\"admin\":false}".formatted(w.a.slug));
+        UUID payroll = w.doc(w.a, "payroll");
+        assertThat(mvc.get().uri("/api/v1/documents/" + payroll).with(mcp(w.a, "hal")).exchange()).hasStatusOk();
+        // ...and gets exactly that user's access: not one document, workspace or platform call more
+        assertThat(mvc.get().uri("/api/v1/documents/" + payroll).with(mcp(w.a, "ana")).exchange())
+                .hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(mvc.get().uri("/api/v1/search?q=bonus pool").with(mcp(w.a, "ana")).exchange()).hasStatusOk()
+                .body().asString().doesNotContain(SearchWorld.PAYROLL);
+        assertThat(mvc.get().uri("/api/v1/documents/" + payroll).with(mcp(w.b, "bea")).exchange())
+                .hasStatus(HttpStatus.NOT_FOUND);
+        assertThat(mvc.get().uri("/api/v1/workspace/overview").with(mcp(w.a, "ana")).exchange())
+                .hasStatus(HttpStatus.FORBIDDEN);
+        assertThat(mvc.get().uri("/api/v1/admin/indexing/status?tenant=" + w.a.slug)
+                .with(mcp(w.a, "ana", "teambrain-admin")).exchange()).hasStatus(HttpStatus.FORBIDDEN);
+        // a workspace admin keeps their own role through it, for their own workspace only
+        assertThat(mvc.get().uri("/api/v1/workspace/overview").with(mcp(w.b, "bea", "teambrain-workspace-admin"))
+                .exchange()).hasStatusOk();
+        // a disabled user's still-valid token stops working here too
+        w.a.disable("hal");
+        assertThat(mvc.get().uri("/api/v1/documents/" + payroll).with(mcp(w.a, "hal")).exchange())
+                .hasStatus(HttpStatus.FORBIDDEN);
     }
 
     @Test

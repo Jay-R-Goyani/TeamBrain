@@ -90,6 +90,8 @@ def cmd_keycloak_sync(args) -> int:
             return 1
         # before the import, so the tenant attribute is kept
         kc.ensure_tenant_claim()
+        # realms imported before the MCP server existed don't have its client yet
+        kc.ensure_mcp_client()
         result = kc.partial_import(payload)
         env = read_env_file(Path(args.env_file))
         demo_password = setting("TEAMBRAIN_DEMO_PASSWORD", env)

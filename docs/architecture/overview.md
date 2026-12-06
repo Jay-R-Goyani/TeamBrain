@@ -30,7 +30,7 @@
 | `apps/web` | React + TypeScript | End-user search, Q&A, people search | **M4:** sign-in, search, answers with citations, preview, feedback (people search planned) |
 | `apps/admin` | React + TypeScript | Connector setup, sync status, policy, audit views | Planned |
 | `apps/slack-bot` | TBD | Slack front end; calls core APIs as the requesting user | Planned |
-| `apps/mcp-server` | TBD | MCP front end; calls core APIs as the requesting user | Planned |
+| `apps/mcp-server` | Python, MCP SDK | MCP front end; calls core APIs as the requesting user | **Implemented:** stdio, device sign-in, read-only tools ([mcp-server.md](mcp-server.md)) |
 | `workers/` | Python | Parsing, embedding, reranking, sensitive-data detection, evaluation | Deferred: parsing and embedding run in `apps/core` (ADR 0005) |
 | PostgreSQL 17+ | pgvector + full-text search | Documents, chunks, ACLs, vectors, lexical index, audit | **Used:** tenants, users, groups, connectors, documents + ACLs, outbox, chunks with vectors (HNSW) and full-text index, conversations, audit |
 | Redis | — | Caching, rate limiting, short-lived state | **Used (M3–M4):** permission cache, per-user rate limits (both fail safe without Redis) |
@@ -127,5 +127,6 @@ Key rules (planned):
 - [Database](database.md) and [connectors](connectors.md): what M1 actually built
 
 - [Planned modules](modules.md)
+- [MCP server](mcp-server.md): a thin adapter over the employee API, as the signed-in user
 - [ADR 0001 — Modular monolith](../adr/0001-modular-monolith.md)
 - [Measured results](../results.md)

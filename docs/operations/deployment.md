@@ -83,7 +83,8 @@ on, access tokens live 5 minutes, and the web app renews them silently.
 
 The API validates tokens against `KEYCLOAK_ISSUER` (`https://AUTH_DOMAIN/realms/teambrain`) and
 fetches signing keys inside the network. It accepts user tokens only from clients listed in
-`TEAMBRAIN_USER_CLIENTS` (`teambrain-web`), and platform-admin calls only from
+`TEAMBRAIN_USER_CLIENTS` (`teambrain-web`, and `teambrain-mcp` for the
+[MCP server](../../apps/mcp-server/README.md)'s device sign-in), and platform-admin calls only from
 `TEAMBRAIN_ADMIN_CLIENTS` (default `teambrain-admin-cli`, a confidential service client).
 
 Users and groups: from your identity source, or for the demo from `seed-demo.sh` (below). A user
@@ -188,7 +189,7 @@ Kubernetes isn't needed for this; adopt it when an organisation already runs it.
 - [ ] Real domains, `TLS_ISSUER` = an e-mail address, HTTPS only (Caddy redirects HTTP).
 - [ ] Every secret generated, stored in a secret manager, and passed via the env file or the
       orchestrator's secret mechanism; no `change-me` values (the app checks).
-- [ ] `TEAMBRAIN_USER_CLIENTS=teambrain-web` only; no `teambrain-dev` client in the production realm.
+- [ ] `TEAMBRAIN_USER_CLIENTS=teambrain-web,teambrain-mcp` (drop `teambrain-mcp` if you don't offer the MCP server); no `teambrain-dev` client in the production realm.
 - [ ] Keycloak admin console reachable only from the host/VPN (`127.0.0.1:KEYCLOAK_ADMIN_PORT`).
 - [ ] Management port 8081 (metrics, health) not published; scraped from inside the network.
 - [ ] Model endpoints configured; embeddings are 768-dimensional.

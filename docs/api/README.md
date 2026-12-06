@@ -13,6 +13,9 @@ field can name another tenant or user. A token that maps to no active TeamBrain 
 
 Local token for an Kayzen user: `USER_EMAIL=aditya.shanker@kayzen.tech make -s user-token`.
 
+The [MCP server](../../apps/mcp-server/README.md) calls this API with the signed-in user's own token
+(Keycloak client `teambrain-mcp`); it gets exactly that user's access.
+
 ## Endpoints
 
 | Method + path | Purpose |
