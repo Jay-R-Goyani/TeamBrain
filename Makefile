@@ -18,7 +18,9 @@ HANDBOOK_DIR := $(CURDIR)/.data/gitlab-handbook
 INCLUDE_HANDBOOK ?= false
 HANDBOOK_URL := https://gitlab.com/gitlab-com/content-sites/handbook.git
 # one-off tasks run the app without the web server or scheduler, then exit
-APP_TASK = $(GRADLE) -q bootRun --args="--spring.main.web-application-type=none \
+# the local profile is named explicitly: application.yaml's `spring.profiles.default: local` isn't taking
+# effect (Spring Boot 4.1.3 starts on "default"), and ProductionGuard then refuses the dev settings
+APP_TASK = $(GRADLE) -q bootRun --args="--spring.profiles.active=local --spring.main.web-application-type=none \
 	--teambrain.connectors.scheduler.enabled=false --teambrain.kayzen.data-dir=$(CURDIR)/$(KAYZEN_DATA) $(1)"
 
 # Placeholder targets fail loudly instead of pretending to work.
@@ -30,7 +32,7 @@ endef
 .PHONY: help up down seed ingest test eval require-env kayzen-venv kayzen-generate kayzen-test kayzen-verify \
         handbook-clone handbook-update admin-token connectors-test connectors-check test-live-connectors \
         permissions-test permissions-leak-test permissions-performance-test \
-        indexing-test search-test answer-test graph-test agent-test evaluation evaluation-live web-install web-dev web-build web-test e2e \
+        indexing-test search-test answer-test graph-test agent-test evaluation evaluation-live evaluation-heldout evaluation-heldout-live web-install web-dev web-build web-test e2e docs-screenshots \
         search-performance-test reindex user-token \
         infra-up infra-down infra-ps infra-logs infra-check infra-config infra-reset \
         app-build app-test app-modules app-run app-check app-run-observed observability-up observability-down
@@ -79,7 +81,7 @@ app-modules: ## Run only the Spring Modulith module tests
 	$(GRADLE) test --tests 'com.teambrain.ModularityTests' --tests 'com.teambrain.ModuleBoundaryEnforcementTests'
 
 app-run: ## Run apps/core on 127.0.0.1:8080
-	$(GRADLE) bootRun
+	$(GRADLE) bootRun --args="--spring.profiles.active=local"
 
 app-run-observed: ## Run apps/core with metrics on 127.0.0.1:8081 and traces to the local Tempo
 	$(GRADLE) bootRun --args="--spring.profiles.active=local,observability"
@@ -118,6 +120,42 @@ seed: require-env kayzen-generate ## Generate Kayzen data, load users/groups int
 	$(call APP_TASK,--teambrain.task=seed)
 	cd kayzen && .venv/bin/python -m kayzen_gen keycloak-sync --data generated/kayzen-technology
 	cd kayzen && .venv/bin/python -m kayzen_gen verify --data generated/kayzen-technology
+
+# MCP server (apps/mcp-server; needs uv)
+
+MCP := cd apps/mcp-server && uv run --locked
+
+.PHONY: mcp-test mcp-run mcp-login
+
+mcp-test: ## Lint and test the MCP server (no network, no Docker)
+	$(MCP) ruff check . && uv run --locked ruff format --check . && uv run --locked python -m pytest -q
+
+mcp-run: ## Run the MCP server on stdio, as an MCP client starts it (TEAMBRAIN_TOKEN=... skips login)
+	$(MCP) teambrain-mcp
+
+mcp-login: ## Sign in to TeamBrain for the MCP server (device code; saves a refresh token for your user)
+	$(MCP) teambrain-mcp login
+
+# Python workers (uv manages each worker's Python and venv: https://docs.astral.sh/uv/)
+
+WORKER := cd workers/sensitive-data &&
+REQUIRE_UV = @command -v uv >/dev/null 2>&1 || { echo "Need uv: https://docs.astral.sh/uv/getting-started/installation/" >&2; exit 1; }
+
+.PHONY: worker-test worker-run worker-up worker-down
+
+worker-test: ## Lint and test the sensitive-data worker
+	$(REQUIRE_UV)
+	$(WORKER) uv run ruff check . && uv run ruff format --check . && uv run pytest -q
+
+worker-run: require-env ## Run the sensitive-data worker on this machine (local Kafka/Keycloak, core on :8080)
+	$(REQUIRE_UV)
+	$(WORKER) TEAMBRAIN_ENV_FILE=$(CURDIR)/.env uv run sensitive-data
+
+worker-up: infra-config ## Start the sensitive-data worker in Docker (profile "workers"; core on the host)
+	$(COMPOSE) --profile workers up --detach --build sensitive-data
+
+worker-down: require-env ## Stop the sensitive-data worker container
+	$(COMPOSE) --profile workers stop sensitive-data
 
 # Documents
 
@@ -161,7 +199,7 @@ permissions-leak-test: ## Randomized permission leak suite only (jqwik, >= 10,00
 permissions-performance-test: ## Measure principalsOf / visibleDocuments latency (report: apps/core/build/reports)
 	$(GRADLE) performanceTest
 
-test: kayzen-generate app-test kayzen-test web-test ## Run all tests (Java, Python, web unit tests)
+test: kayzen-generate app-test kayzen-test worker-test web-test ## Run all tests (Java, Python, web unit tests)
 
 eval: evaluation ## Alias for make evaluation
 
@@ -190,6 +228,15 @@ evaluation: kayzen-generate ## Search/answer evaluation, deterministic models (r
 evaluation-live: kayzen-generate ## Same with local models via Ollama (nomic-embed-text + TB_EVAL_LLM_MODEL)
 	cd apps/core && TB_EVAL_EMBEDDINGS=ollama TB_EVAL_LLM=ollama ./gradlew evaluation
 
+# held-out set on the real GitLab handbook: measurement only, no floors, never tuned against (evals/datasets/gitlab-handbook-heldout-v1)
+HELDOUT = cd apps/core && HANDBOOK_REPO_PATH=$(HANDBOOK_DIR) TB_REQUIRE_HANDBOOK=true
+
+evaluation-heldout: ## Held-out eval on the real GitLab handbook, deterministic models (needs make handbook-clone)
+	$(HELDOUT) ./gradlew evaluationHeldout
+
+evaluation-heldout-live: ## Same with Ollama (nomic-embed-text + TB_EVAL_LLM_MODEL); TB_HELDOUT_SECTIONS=a,b for a subset
+	$(HELDOUT) TB_EVAL_EMBEDDINGS=ollama TB_EVAL_LLM=ollama ./gradlew evaluationHeldout
+
 search-performance-test: ## Keyword/vector/hybrid/permission-filter latency (report: apps/core/build/reports)
 	$(GRADLE) performanceTest --tests '*SearchPerformanceTests'
 
@@ -214,6 +261,9 @@ web-test: ## Web unit tests (vitest)
 
 e2e: require-env ## Browser end-to-end tests against the running stack (make up, make app-run, make web-dev)
 	$(WEB) TB_E2E_PASSWORD="$$(grep -E '^TEAMBRAIN_DEMO_PASSWORD=' ../../.env | cut -d= -f2-)" npx playwright test
+
+docs-screenshots: require-env ## README screenshots from the running stack into docs/images (TB_E2E_ADMIN_USER for the trace view)
+	$(WEB) TB_E2E_PASSWORD="$$(grep -E '^TEAMBRAIN_DEMO_PASSWORD=' ../../.env | cut -d= -f2-)" npx playwright test -c playwright.screenshots.config.ts
 
 # Staging / single-host deployment (infra/deploy; docs/operations/deployment.md)
 

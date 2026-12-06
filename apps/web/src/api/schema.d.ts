@@ -348,6 +348,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/sensitive-findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Documents in which the sensitive-data scanner found secrets or personal data */
+        get: operations["sensitiveFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/overview": {
         parameters: {
             query?: never;
@@ -440,7 +457,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Audit trail of this workspace (agent runs, actions, security events) */
+        /** Audit trail of this workspace (agent runs, actions, security events, scanner reads) */
         get: operations["audit"];
         put?: never;
         post?: never;
@@ -1026,6 +1043,38 @@ export interface components {
             /** Format: int64 */
             activeUsers?: number;
             byModel?: components["schemas"]["ModelUsage"][];
+        };
+        SensitiveData: {
+            /** Format: int64 */
+            scannedDocuments?: number;
+            /** Format: int64 */
+            documentsWithFindings?: number;
+            /** Format: date-time */
+            lastScannedAt?: string;
+            documents?: components["schemas"]["SensitiveDocument"][];
+        };
+        SensitiveDocument: {
+            /** Format: uuid */
+            documentId?: string;
+            readable?: boolean;
+            title?: string;
+            url?: string;
+            source?: string;
+            severity?: string;
+            /** Format: int64 */
+            scannedVersion?: number;
+            /** Format: date-time */
+            scannedAt?: string;
+            findings?: components["schemas"]["SensitiveFinding"][];
+        };
+        SensitiveFinding: {
+            type?: string;
+            category?: string;
+            severity?: string;
+            /** Format: int32 */
+            count?: number;
+            passages?: number[];
+            inTitle?: boolean;
         };
         DocumentCounts: {
             /** Format: int64 */
@@ -1915,6 +1964,28 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["Summary"];
+                };
+            };
+        };
+    };
+    sensitiveFindings: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["SensitiveData"];
                 };
             };
         };

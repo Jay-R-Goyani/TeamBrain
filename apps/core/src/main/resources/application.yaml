@@ -74,8 +74,8 @@ server:
       enabled: false
 
 springdoc:
-  # the employee API contract; admin, webhook and OAuth endpoints are documented in docs/ only
-  paths-to-exclude: /api/v1/admin/**,/api/v1/webhooks/**,/api/v1/oauth/**
+  # the employee API contract; admin, webhook, OAuth and worker endpoints are documented in docs/ only
+  paths-to-exclude: /api/v1/admin/**,/api/v1/webhooks/**,/api/v1/oauth/**,/api/v1/internal/**
   api-docs:
     enabled: ${TEAMBRAIN_API_DOCS:true}
   swagger-ui:
@@ -181,11 +181,14 @@ teambrain:
       slack-api: https://slack.com/api
       oauth-redirect-uri: ${TEAMBRAIN_OAUTH_REDIRECT_URI:http://localhost:8080/api/v1/oauth/callback}
   auth:
-    # Keycloak clients whose user tokens may call the employee API (azp claim). Locally .env adds
-    # teambrain-dev, the password-grant client `make seed` creates for scripts and tests.
-    user-clients: ${TEAMBRAIN_USER_CLIENTS:teambrain-web}
+    # Keycloak clients whose user tokens may call the employee API (azp claim): the web app and the
+    # MCP server (device sign-in, apps/mcp-server). Locally .env adds teambrain-dev, the
+    # password-grant client `make seed` creates for scripts and tests.
+    user-clients: ${TEAMBRAIN_USER_CLIENTS:teambrain-web,teambrain-mcp}
     # clients whose tokens may call the platform admin API (/api/v1/admin, role teambrain-admin)
     admin-clients: ${TEAMBRAIN_ADMIN_CLIENTS:teambrain-admin-cli}
+    # clients whose tokens may call the workers' internal API (/api/v1/internal, role teambrain-worker)
+    worker-clients: ${TEAMBRAIN_WORKER_CLIENTS:teambrain-worker}
     # Just-in-time accounts: someone signing in for the first time (verified email, tenant claim of an
     # active workspace) gets a TeamBrain user, or is bound to an imported user with that email. Off by
     # default: with it off, only imported users (workspace directory import, make seed) can sign in.

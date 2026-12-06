@@ -19,7 +19,7 @@ class ModularityTests {
     void allModulesAreDetected() {
         assertThat(modules.stream().map(m -> m.getIdentifier().toString()))
                 .containsExactlyInAnyOrder("admin", "agents", "answers", "audit", "connectors", "documents", "graph",
-                        "identity", "indexing", "observability", "people", "permissions", "platform", "search", "shared");
+                        "identity", "indexing", "observability", "people", "permissions", "platform", "search", "sensitive", "shared");
     }
 
     // writes diagrams to build/spring-modulith-docs

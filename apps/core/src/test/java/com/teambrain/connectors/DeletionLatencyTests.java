@@ -22,7 +22,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 /**
  * Measures how long a source deletion takes to become a tombstone, for the two paths we have:
  * a webhook (pushes a hint and starts a sync right away), and polling (one incremental sync,
- * which the scheduler runs every interval). Numbers are printed for docs/project-progress.md.
+ * which the scheduler runs every interval). Numbers are printed, not asserted.
  */
 @IntegrationTest
 @Import({ConnectorTestSupport.class, FakeSources.class})

@@ -36,8 +36,9 @@ Display names never appear in principals.
 
 `u:` uses the email because that's the identity import's stable key and unique per tenant
 (database constraint). Real connectors use `i:` with the source's immutable account id instead,
-so a re-used email address never inherits a former employee's source access. See the audit
-notes in the [tracker](../project-progress.md) for the remaining `u:` caveat.
+so a re-used email address never inherits a former employee's source access. The remaining
+caveat is the converse: a `u:` grant follows the address, so if an email is reassigned to a new
+person, grants written for the previous holder apply to them.
 
 ## Effective principals: `principalsOf(user)`
 
@@ -223,7 +224,7 @@ same events go to the audit log.
 | User disabled, unlinked, removed from a group | immediately after commit (cache invalidated); at worst the cache TTL (5 min) |
 | Source group membership | at the connector's next sync, then immediately |
 
-Measured numbers: [tracker](../project-progress.md#m3-measured-results).
+Measured numbers: [results](../results.md#permissions-can-a-user-ever-see-a-document-they-shouldnt).
 
 ## Known limitations
 

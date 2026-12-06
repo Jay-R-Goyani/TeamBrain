@@ -129,6 +129,47 @@ jobs:
       - run: ruff format --check .
       - run: python -m pytest -q
 
+  mcp-server:
+    name: MCP server (lint + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/mcp-server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/mcp-server/uv.lock
+      - run: pip install uv==0.11.5
+      # exactly the locked versions; fails if uv.lock is out of date with pyproject.toml
+      - run: uv sync --locked
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      # fake Keycloak and core (respx) plus the command over real stdio; no network, no Docker
+      - run: uv run --locked python -m pytest -q
+
+  sensitive-data:
+    name: Sensitive-data worker (lint + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: workers/sensitive-data
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: workers/sensitive-data/.python-version
+      # uv.lock pins every dependency; --locked fails if it's out of date with pyproject.toml
+      - run: pip install uv==0.11.5
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+
   config:
     name: Compose, scripts, config files and secrets scan
     runs-on: ubuntu-latest
@@ -139,7 +180,7 @@ jobs:
           fetch-depth: 0  # the secrets scan reads the whole history
       - name: Validate docker compose files with the example envs
         run: |
-          cp .env.example .env && docker compose -f infra/docker-compose.yml config --quiet
+          docker compose --env-file .env.example -f infra/docker-compose.yml config --quiet
           docker compose -f infra/deploy/docker-compose.yml --env-file infra/deploy/.env.example config --quiet
       - name: Shell syntax
         run: bash -n infra/scripts/*.sh apps/core/scripts/*.sh infra/deploy/scripts/*.sh infra/deploy/postgres/*.sh \
@@ -174,11 +215,19 @@ jobs:
           tags: teambrain/web:ci
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web
+      - name: Build sensitive-data worker
+        uses: docker/build-push-action@v7
+        with:
+          context: workers/sensitive-data
+          push: false
+          tags: teambrain/sensitive-data:ci
+          cache-from: type=gha,scope=sensitive-data
+          cache-to: type=gha,mode=max,scope=sensitive-data
       # the web image refuses to start without its runtime settings, and serves them when given
       - name: Web image starts and serves its runtime config
         run: |
-          ! docker run --rm teambrain/web:ci 2>/dev/null
+          if docker run --rm teambrain/web:ci 2>/dev/null; then echo "started without OIDC_AUTHORITY" >&2; exit 1; fi
           docker run -d --name web -p 8080:8080 -e OIDC_AUTHORITY=https://auth.example.com/realms/teambrain teambrain/web:ci
-          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 1; done
+          for _ in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 1; done
           curl -fsS http://127.0.0.1:8080/config.js | grep -q auth.example.com
           curl -fsSI http://127.0.0.1:8080/ | grep -qi "content-security-policy: .*auth.example.com"

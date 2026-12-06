@@ -49,6 +49,9 @@ class SecurityConfiguration {
                         .requestMatchers("/api/v1/admin/**").access(platformAdmin(env))
                         // a company's own admins; the controller also requires an active user of the token's tenant
                         .requestMatchers("/api/v1/workspace/**").hasRole("teambrain-workspace-admin")
+                        // machine-to-machine API of the Python workers: their role, and only in tokens of the
+                        // worker client (the role on a person, or in another client's token, isn't enough)
+                        .requestMatchers("/api/v1/internal/**").access(worker(env))
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(keycloakRoles())))
                 .addFilterAfter(new TenantLogFilter(), BearerTokenAuthenticationFilter.class);
@@ -56,12 +59,21 @@ class SecurityConfiguration {
     }
 
     static AuthorizationManager<RequestAuthorizationContext> platformAdmin(Environment env) {
-        var clients = Set.of(env.getProperty("teambrain.auth.admin-clients", String[].class,
-                new String[] {"teambrain-admin-cli"}));
+        return roleFromClient(env, "teambrain-admin", "teambrain.auth.admin-clients", "teambrain-admin-cli");
+    }
+
+    static AuthorizationManager<RequestAuthorizationContext> worker(Environment env) {
+        return roleFromClient(env, "teambrain-worker", "teambrain.auth.worker-clients", "teambrain-worker");
+    }
+
+    // the realm role, in a token issued to one of the configured clients (azp)
+    private static AuthorizationManager<RequestAuthorizationContext> roleFromClient(Environment env, String roleName,
+            String clientsProperty, String defaultClient) {
+        var clients = Set.of(env.getProperty(clientsProperty, String[].class, new String[] {defaultClient}));
         return (authentication, context) -> {
             var auth = authentication.get();
             boolean role = auth != null && auth.getAuthorities().stream()
-                    .anyMatch(a -> "ROLE_teambrain-admin".equals(a.getAuthority()));
+                    .anyMatch(a -> ("ROLE_" + roleName).equals(a.getAuthority()));
             String azp = auth instanceof JwtAuthenticationToken jwt ? jwt.getToken().getClaimAsString("azp") : null;
             boolean client = azp != null && clients.contains(azp);
             return new AuthorizationDecision(role && client);

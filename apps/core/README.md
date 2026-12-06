@@ -85,7 +85,7 @@ Tests ignore `.env` (`TEAMBRAIN_ENV_FILE=none`) and use Testcontainers instead.
 | `teambrain.answers.provider/model/base-url/api-key` ← `TEAMBRAIN_LLM_*` | ollama / qwen3-coder:30b / localhost:11434 | `extractive` = no model |
 | `teambrain.indexing.worker-enabled` ← `TEAMBRAIN_INDEXING_WORKER` | true | background indexing/embedding |
 | `teambrain.search.*` | see application.yaml | candidates, RRF k, weights, reranker, synonyms, rate limit |
-| `teambrain.auth.user-clients` ← `TEAMBRAIN_USER_CLIENTS` | teambrain-web,teambrain-dev | clients whose tokens may call the employee API |
+| `teambrain.auth.user-clients` ← `TEAMBRAIN_USER_CLIENTS` | teambrain-web,teambrain-mcp (+ teambrain-dev in .env) | clients whose tokens may call the employee API |
 | `teambrain.permissions.cache-ttl` / `redis-retry-after` | PT5M / PT5S | |
 | `teambrain.permissions.max-staleness` | PT10M | older permissions are re-checked at the source |
 | `teambrain.permissions.source-check-timeout` / `max-concurrent-source-checks` | PT0.2S / 32 | |

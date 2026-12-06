@@ -61,8 +61,8 @@ public class AnswerService {
 
     private static final Logger log = LoggerFactory.getLogger(AnswerService.class);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC);
-    public static final String NOT_ENOUGH = "I couldn't find enough information in the sources you have access to "
-            + "to answer that. Try rephrasing, or search for the document directly.";
+    public static final String NOT_ENOUGH = "I couldn't find enough information to answer that in the sources "
+            + "you can access. Try rephrasing, or search for the document directly.";
     public static final String UNAVAILABLE = "The answer service is unavailable right now. Search still works; "
             + "please try again shortly.";
     public static final String HIDDEN = "This answer is hidden because one or more of its sources is no longer "

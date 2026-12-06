@@ -83,8 +83,12 @@ on, access tokens live 5 minutes, and the web app renews them silently.
 
 The API validates tokens against `KEYCLOAK_ISSUER` (`https://AUTH_DOMAIN/realms/teambrain`) and
 fetches signing keys inside the network. It accepts user tokens only from clients listed in
-`TEAMBRAIN_USER_CLIENTS` (`teambrain-web`), and platform-admin calls only from
+`TEAMBRAIN_USER_CLIENTS` (`teambrain-web`, and `teambrain-mcp` for the
+[MCP server](../../apps/mcp-server/README.md)'s device sign-in), and platform-admin calls only from
 `TEAMBRAIN_ADMIN_CLIENTS` (default `teambrain-admin-cli`, a confidential service client).
+The optional sensitive-data worker (`--profile workers`, [README](../../workers/sensitive-data/README.md))
+calls the internal API with client `teambrain-worker` (`TEAMBRAIN_WORKER_CLIENTS`); set
+`TEAMBRAIN_WORKER_CLIENT_SECRET` before `seed-demo.sh` so the client is created.
 
 Users and groups: from your identity source, or for the demo from `seed-demo.sh` (below). A user
 needs the `tenant` attribute (their workspace slug); workspace admins get the realm role
@@ -169,8 +173,8 @@ with a local embedding model; watch Admin → Overview).
 
 ## Scaling
 
-One core instance handles the demo comfortably (see [the release report](../reports/release-readiness.md)
-for measured latencies); the constraint is the chat model, not the app. In order of need:
+One core instance handles the demo comfortably (see [measured results](../results.md#search-latency-and-throughput)
+for latencies); the constraint is the chat model, not the app. In order of need:
 
 1. Point the models at a faster or hosted endpoint; raise `TEAMBRAIN_LLM_MAX_CONCURRENCY` with it.
 2. Move PostgreSQL to a managed instance (pgvector 0.8+, PostgreSQL 17) with backups and a
@@ -188,7 +192,7 @@ Kubernetes isn't needed for this; adopt it when an organisation already runs it.
 - [ ] Real domains, `TLS_ISSUER` = an e-mail address, HTTPS only (Caddy redirects HTTP).
 - [ ] Every secret generated, stored in a secret manager, and passed via the env file or the
       orchestrator's secret mechanism; no `change-me` values (the app checks).
-- [ ] `TEAMBRAIN_USER_CLIENTS=teambrain-web` only; no `teambrain-dev` client in the production realm.
+- [ ] `TEAMBRAIN_USER_CLIENTS=teambrain-web,teambrain-mcp` (drop `teambrain-mcp` if you don't offer the MCP server); no `teambrain-dev` client in the production realm.
 - [ ] Keycloak admin console reachable only from the host/VPN (`127.0.0.1:KEYCLOAK_ADMIN_PORT`).
 - [ ] Management port 8081 (metrics, health) not published; scraped from inside the network.
 - [ ] Model endpoints configured; embeddings are 768-dimensional.

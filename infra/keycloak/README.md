@@ -22,6 +22,9 @@ skips realms that already exist). It defines:
 - client **`teambrain-web`**: public client for the future web app, authorization code flow with
   PKCE (S256), direct-access grants off, redirect URIs for localhost dev ports, and a `groups`
   claim (full group paths like `/eng/eng-payments`).
+- client **`teambrain-mcp`**: public client for the [MCP server](../../apps/mcp-server/README.md),
+  OAuth 2.0 device authorization grant only (no redirect flow, no password grant, no secret), and
+  the `tenant` claim. `make seed` adds it to realms imported before it existed.
 
 No roles yet; none are needed until authorization lands. Changing the realm file has no effect
 on an existing volume; re-create Keycloak's data with `make infra-reset` (deletes all local

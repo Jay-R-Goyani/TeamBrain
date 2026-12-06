@@ -20,4 +20,4 @@ curl -s -X POST -H "$A" "$API/indexing/reindex?tenant=kayzen"     # re-index eve
 | 429 errors | per-user limits: search 120/min, answers 20/min | `teambrain.search.requests-per-minute`, `teambrain.answers.requests-per-minute` |
 | Web app shows "No TeamBrain access" | `/api/v1/me` 403 | the Keycloak user has no `tenant` attribute or no matching `app_user` (`make seed`) |
 | Web sign-in fails | Keycloak client `teambrain-web` redirect URIs include `http://localhost:5173/*` | `make seed` re-applies the client mapper |
-| Search slow | `teambrain.search` timer; `EXPLAIN ANALYZE` the keyword query | see the [performance report](../reports/m4-performance.md) |
+| Search slow | `teambrain.search` timer; `EXPLAIN ANALYZE` the keyword query | see [measured search latency](../results.md#search-latency-and-throughput) |

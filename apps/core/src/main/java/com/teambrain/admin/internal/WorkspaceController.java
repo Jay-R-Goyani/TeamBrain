@@ -18,6 +18,7 @@ import com.teambrain.indexing.IndexingService;
 import com.teambrain.permissions.CurrentUsers.CurrentUser;
 import com.teambrain.permissions.CurrentUsers;
 import com.teambrain.platform.ApiPaths;
+import com.teambrain.sensitive.SensitiveFindings;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -84,10 +85,11 @@ class WorkspaceController {
     private final AgentService agents;
     private final AiUsage usage;
     private final AuditLog audit;
+    private final SensitiveFindings sensitive;
 
     WorkspaceController(CurrentUsers currentUsers, Tenants tenants, Users users, ConnectorService connectors,
             IndexingService indexing, Embeddings embeddings, JsonMapper json, GraphProcessing graph,
-            DocumentSearch documents, AgentService agents, AuditLog audit, AiUsage usage,
+            DocumentSearch documents, AgentService agents, AuditLog audit, AiUsage usage, SensitiveFindings sensitive,
             // strings, not Path: in a web app Spring would resolve a relative Path against the servlet context
             @Value("${teambrain.kayzen.data-dir}") String kayzenDir, @Value("${teambrain.handbook.repo-path}") String handbookRepo,
             @Value("${teambrain.answers.provider}") String answerProvider,
@@ -108,6 +110,7 @@ class WorkspaceController {
         this.agents = agents;
         this.usage = usage;
         this.audit = audit;
+        this.sensitive = sensitive;
     }
 
     private record Admin(CurrentUser user, Tenant tenant) {
@@ -474,6 +477,38 @@ class WorkspaceController {
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("queued", queued));
     }
 
+    // --- sensitive data ----------------------------------------------------------------------
+
+    /**
+     * {@code readable}: whether the admin can open the document themselves; only then are its title
+     * and link included (like graph failures above). Findings are types, counts and passage numbers.
+     */
+    record SensitiveDocument(UUID documentId, boolean readable, String title, String url, String source,
+            String severity, long scannedVersion, Instant scannedAt,
+            List<SensitiveFindings.SensitiveFinding> findings) {
+    }
+
+    record SensitiveData(long scannedDocuments, long documentsWithFindings, Instant lastScannedAt,
+            List<SensitiveDocument> documents) {
+    }
+
+    @Operation(summary = "Documents in which the sensitive-data scanner found secrets or personal data")
+    @GetMapping("/sensitive-findings")
+    SensitiveData sensitiveFindings(Authentication auth, @RequestParam(defaultValue = "100") int limit) {
+        var a = admin(auth);
+        var overview = sensitive.overview(a.tenant().id(), limit);
+        var readable = documents.documents(a.user().ref(),
+                overview.documents().stream().map(SensitiveFindings.DocumentFindings::documentId).toList());
+        var docs = overview.documents().stream().map(d -> {
+            var info = readable.get(d.documentId());
+            return new SensitiveDocument(d.documentId(), info != null, info == null ? null : info.title(),
+                    info == null ? null : info.url(), d.source(), d.severity(), d.scannedVersion(), d.scannedAt(),
+                    d.findings());
+        }).toList();
+        return new SensitiveData(overview.scannedDocuments(), overview.documentsWithFindings(), overview.lastScannedAt(),
+                docs);
+    }
+
     // --- AI usage ----------------------------------------------------------------------------
 
     /** Model calls, tokens and active users of this workspace over the last {@code days} (1-90). */
@@ -499,26 +534,27 @@ class WorkspaceController {
 
     /**
      * The workspace's audit trail: agent runs, tool calls, proposals and decisions, plus the security
-     * events (identity links, status changes). {@code category}: agent, action, security or all.
+     * events (identity links, status changes). {@code category}: agent, action, security, scanner (the
+     * sensitive-data worker reading documents, one event per document) or all (everything but the
+     * scanner, whose volume would bury the rest).
      */
-    @Operation(summary = "Audit trail of this workspace (agent runs, actions, security events)")
+    @Operation(summary = "Audit trail of this workspace (agent runs, actions, security events, scanner reads)")
     @GetMapping("/audit")
     List<AuditEntry> audit(Authentication auth, @RequestParam(defaultValue = "all") String category,
             @RequestParam(defaultValue = "100") int limit) {
         var a = admin(auth);
-        if (!List.of("all", "agent", "action", "security").contains(category)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "category must be all, agent, action or security");
-        }
         int n = Math.min(Math.max(limit, 1), 500);
+        var entries = switch (category) {
+            case "all" -> audit.recentByGroup(a.tenant().id(), List.of("sensitive"), true, n);
+            case "agent" -> audit.recentByGroup(a.tenant().id(), List.of("agent"), false, n);
+            case "action" -> audit.recentByGroup(a.tenant().id(), List.of("action"), false, n);
+            case "security" -> audit.recentByGroup(a.tenant().id(), List.of("agent", "action", "sensitive"), true, n);
+            case "scanner" -> audit.recentByGroup(a.tenant().id(), List.of("sensitive"), false, n);
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "category must be all, agent, action, security or scanner");
+        };
         var names = new HashMap<String, String>();
-        return audit.recent(a.tenant().id(), null, category.equals("all") ? n : n * 4).stream()
-                .filter(e -> switch (category) {
-                    case "agent" -> e.action().startsWith("agent.");
-                    case "action" -> e.action().startsWith("action.");
-                    case "security" -> !e.action().startsWith("agent.") && !e.action().startsWith("action.");
-                    default -> true;
-                })
-                .limit(n)
+        return entries.stream()
                 .map(e -> new AuditEntry(e.id(), e.occurredAt(), e.actor(), actorName(a.tenant().id(), e.actor(), names), e.action(),
                         e.subjectType(), e.subjectId(), e.details()))
                 .toList();

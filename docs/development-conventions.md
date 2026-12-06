@@ -85,8 +85,8 @@ Do not reformat unrelated code in a change.
 - Clearly separate **implemented** from **planned** behaviour.
 - Significant or hard-to-reverse decisions get an ADR in `docs/adr/`, numbered
   sequentially (`0002-<slug>.md`).
-- Update [project-progress.md](project-progress.md) when a stage changes status,
-  including the verification that was run.
+- Add a line to [CHANGELOG.md](../CHANGELOG.md) for user-visible changes, and update
+  [results.md](results.md) when a measurement is re-run.
 - Keep relative links valid.
 
 ## AI coding assistants

@@ -33,6 +33,19 @@ public final class AdminTokens {
                 .authorities(new SimpleGrantedAuthority("ROLE_teambrain-workspace-admin"));
     }
 
+    /** The Python workers' service account (client credentials of client teambrain-worker). */
+    public static RequestPostProcessor worker() {
+        return jwt().jwt(j -> j.claim("preferred_username", "service-account-teambrain-worker")
+                        .claim("azp", "teambrain-worker"))
+                .authorities(new SimpleGrantedAuthority("ROLE_teambrain-worker"));
+    }
+
+    /** The worker role in a token of some other client (e.g. a person who was given the role). */
+    public static RequestPostProcessor workerRoleFromAnotherClient() {
+        return jwt().jwt(j -> j.claim("preferred_username", "someone").claim("azp", "teambrain-web"))
+                .authorities(new SimpleGrantedAuthority("ROLE_teambrain-worker"));
+    }
+
     public static RequestPostProcessor user() {
         return jwt().jwt(j -> j.claim("preferred_username", "test-user"));
     }

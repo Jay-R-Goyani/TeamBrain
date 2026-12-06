@@ -92,7 +92,7 @@ Permission leak suite: worlds=115 (with group cycles: 61) mutations=334 checks=1
 ## Proving the tests can fail
 
 The suites were checked by injecting bugs into production code (mutation testing); the list of
-injected bugs and which suite caught each is in the [tracker](../project-progress.md#m3-measured-results).
+injected bugs and the result are in [measured results](../results.md#permissions-can-a-user-ever-see-a-document-they-shouldnt).
 Repeat this after big changes: break a rule, run `make permissions-test`, expect a failure.
 
 ## Freshness and performance tests

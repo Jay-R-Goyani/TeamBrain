@@ -90,6 +90,8 @@ def cmd_keycloak_sync(args) -> int:
             return 1
         # before the import, so the tenant attribute is kept
         kc.ensure_tenant_claim()
+        # realms imported before the MCP server existed don't have its client yet
+        kc.ensure_mcp_client()
         result = kc.partial_import(payload)
         env = read_env_file(Path(args.env_file))
         demo_password = setting("TEAMBRAIN_DEMO_PASSWORD", env)
@@ -120,6 +122,12 @@ def cmd_keycloak_sync(args) -> int:
             print("Keycloak client 'teambrain-admin-cli' has the teambrain-admin role (secret from .env)")
         else:
             print("TEAMBRAIN_ADMIN_CLIENT_SECRET not set: skipped the admin API client")
+        worker_secret = setting("TEAMBRAIN_WORKER_CLIENT_SECRET", env)
+        if worker_secret:
+            kc.ensure_worker_client("teambrain-worker", worker_secret)
+            print("Keycloak client 'teambrain-worker' has the teambrain-worker role (secret from .env)")
+        else:
+            print("TEAMBRAIN_WORKER_CLIENT_SECRET not set: skipped the workers' client")
     except KeycloakError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

@@ -8,6 +8,8 @@ paths = [
   # fake source ids that look like tokens ("jira:..."), fixed test keys
   '''apps/core/src/test/''',
   '''kayzen/tests/''',
+  # detector fixtures: fake credentials the sensitive-data worker must find
+  '''workers/sensitive-data/tests/''',
 ]
 # the dev key in .env.example is public on purpose; ProductionGuard refuses to start with it
 regexes = [
