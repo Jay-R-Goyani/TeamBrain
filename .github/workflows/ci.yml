@@ -139,7 +139,7 @@ jobs:
           fetch-depth: 0  # the secrets scan reads the whole history
       - name: Validate docker compose files with the example envs
         run: |
-          cp .env.example .env && docker compose -f infra/docker-compose.yml config --quiet
+          docker compose --env-file .env.example -f infra/docker-compose.yml config --quiet
           docker compose -f infra/deploy/docker-compose.yml --env-file infra/deploy/.env.example config --quiet
       - name: Shell syntax
         run: bash -n infra/scripts/*.sh apps/core/scripts/*.sh infra/deploy/scripts/*.sh infra/deploy/postgres/*.sh \
