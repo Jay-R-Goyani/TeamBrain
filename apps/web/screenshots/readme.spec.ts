@@ -71,3 +71,13 @@ test("request trace", async ({ page }) => {
   await page.waitForLoadState("networkidle");
   await shot(page, "request-trace");
 });
+
+test("sensitive-data panel", async ({ page }) => {
+  test.skip(!ADMIN_USER, "set TB_E2E_ADMIN_USER to the Kayzen workspace admin (make seed prints it)");
+  await signIn(page, ADMIN_USER);
+  await page.goto("/admin");
+  const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Sensitive data" }) });
+  await expect(panel).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await panel.screenshot({ path: `${OUT}/sensitive-data.png` });
+});

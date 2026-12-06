@@ -9,6 +9,11 @@ Milestones, newest first. Measurements behind each one: [docs/results.md](docs/r
 - Sensitive-data worker (Python, `workers/sensitive-data`): consumes `connector.changes`, scans indexed
   passages for credentials and personal data with validated detectors, and reports types, counts and
   passage numbers (never values) to a workspace-admin panel ([ADR 0010](docs/adr/0010-sensitive-data-worker.md)).
+- Held-out evaluation on the real GitLab handbook (72 questions, never tuned against), with failure
+  analysis; it exposed a generic query plan that made keyword search take seconds on a large index,
+  now fixed (p50 5,267 → 122 ms).
+- `make seed`, `make ingest` and `make app-run` start core with the local profile explicitly (they
+  failed on the production guard).
 - Why each infrastructure component is there: [ADR 0011](docs/adr/0011-infrastructure-footprint.md).
 - CI: compose validation resolves the example env file (it had failed on every push); the web image's
   refuse-to-start check can now fail.

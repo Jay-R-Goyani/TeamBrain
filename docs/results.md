@@ -46,6 +46,26 @@ Dev-set numbers (the set the system was developed against) and the method are in
 [evaluation](architecture/evaluation.md). Treat dev-set scores as regression checks, not as quality
 claims: the questions were written alongside the system.
 
+**Held-out, real data.** 72 questions written from the public GitLab handbook (4,206 pages, 59,463
+chunks), never used for tuning; local models (nomic-embed-text, qwen3-coder:30b). 60 answerable:
+
+| Retrieval | Recall@10 | MRR |
+|-----------|-----------|-----|
+| Keyword (PostgreSQL full-text) | 0.54 | 0.37 |
+| Semantic (pgvector) | 0.95 | 0.91 |
+| Hybrid (RRF + lexical rerank) | 0.95 | 0.74 |
+
+Answers: 42 / 60 correct (checked by hand as well as by the scorer), 8 false abstentions, 11 / 12
+unanswerable questions refused, citation precision 0.61 (a lower bound: unlabelled relevant pages
+count as wrong). Against the dev set, hybrid MRR drops from 0.98 to 0.74 and correctness from 1.0
+to 0.70. The main causes: keyword ranking that doesn't down-weight common words drags hybrid below
+semantic alone; long pages whose answering paragraph isn't among the passages given to the model; no
+notion of time for undated pages. The held-out run also exposed a query-plan bug that made keyword
+search take seconds on a large index (fixed: p50 5,267 → 122 ms). Details and ten worked failures:
+[evaluation](architecture/evaluation.md#held-out-evaluation-on-real-data-gitlab-handbook-heldout-v1).
+No permission metrics here: every handbook page is public, so the dev set and the demo company stay
+the security gate.
+
 ## Security reviews
 
 Each milestone ended with a read-only review by a reviewer that hadn't seen the implementation

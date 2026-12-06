@@ -1,291 +1,170 @@
 # TeamBrain
 
-TeamBrain is an enterprise knowledge assistant. It connects to the tools a company
-already uses, indexes their content **with the original access permissions attached**,
-and lets employees search, ask grounded questions, find experts, and run approved
-actions from one place: a web app, Slack, or any MCP-compatible client.
+**Permission-aware search and Q&A over a company's Slack, Google Drive, Confluence and Jira.**
+The language model never sees a document the person asking couldn't open themselves, so it can't
+leak one into an answer.
 
-It is similar in concept to Glean, Microsoft 365 Copilot, and Atlassian Rovo.
+[![CI](https://github.com/Jay-R-Goyani/TeamBrain/actions/workflows/ci.yml/badge.svg)](https://github.com/Jay-R-Goyani/TeamBrain/actions/workflows/ci.yml)
 
-> **Status: Milestone 6 complete (v0.6).** Sign in with Keycloak, search everything you're
-> allowed to read across connected sources (hybrid keyword + semantic search over PostgreSQL and
-> pgvector), ask questions answered by an LLM from those sources with validated citations, find
-> people by evidence through a knowledge graph (projects, services, technologies, incidents,
-> decisions), explore that graph, and run bounded agent investigations that may propose actions
-> executed only after your explicit, hash-bound approval (simulated Jira/Slack in this
-> environment). Permission-aware end to end, audited, measured by an evaluation suite. Live
-> Google/Atlassian/Slack accounts and hosted models haven't been tested here; local models run
-> through Ollama. See [docs/results.md](docs/results.md).
+| An engineer asks for the salary bands… | …and HR asks the same question |
+|---|---|
+| ![The engineer gets "couldn't find enough information"](docs/images/permissions-engineer.png) | ![HR gets the salary bands, cited](docs/images/permissions-hr.png) |
 
----
+The salary document is HR-only. For the engineer it is filtered out *inside the retrieval query*,
+before ranking and before any text reaches the model.
 
-## Product goals
+## The problem
 
-Employees should be able to:
+Retrieval-augmented assistants usually index everything and filter afterwards. Every place that
+happens is a leak: top-k computed over documents you can't read, snippets and titles in search
+results, facet counts, the model's context window, "who knows about X?" answers built from private
+threads, and agent tools that read on your behalf. Permissions also change after indexing — someone
+leaves a channel, a Drive file is unshared — and a copied ACL goes stale.
 
-- **Search** company knowledge across connected sources in one query.
-- **Ask questions** and get answers grounded in company content, with citations to
-  the source documents.
-- **Find people and experts** based on what they own, write, and work on.
-- **Use agents** to perform approved, audited actions (for example, creating a Jira
-  ticket from a conversation).
-- **Use TeamBrain where they work:** web app, Slack bot, and MCP server.
+## How TeamBrain handles it
 
-Planned source connectors: Google Drive, Confluence, Jira, Slack, GitHub.
+- **The ACL check is part of the search SQL.** Documents carry their source ACL as principals
+  (users, source accounts, groups including nested ones). Keyword (PostgreSQL full-text) and vector
+  (pgvector HNSW) retrieval both run with `acl ?| principals_of(user)` in the same statement, so an
+  unreadable chunk never leaves the database. One store, no second copy of the ACLs to drift.
+- **A late check before content is used.** If a document's permissions are older than 10 minutes, the
+  source is asked again (200 ms budget); it can only narrow access. Unknown or unverifiable means deny.
+- **Answers are checked, not trusted.** Retrieved passages are fused with reciprocal rank fusion,
+  reranked and fenced; the model's answer is validated sentence by sentence: invented citations
+  removed, citations that don't match their passage dropped or moved, unsupported sentences and
+  figures deleted. Only sentences that pass are streamed. Answers are hidden again if any source is
+  later revoked.
+- **The knowledge graph obeys the same rule.** People, projects, services and incidents are extracted
+  from documents; a fact is only as visible as the evidence behind it, so "who knows Kafka?" never
+  draws on a private thread you can't read.
+- **Agents propose, people approve.** Tool-using agents run as the user with step, time and rate
+  limits. Write actions (create a Jira issue, draft a Slack message) need approval of the SHA-256 of
+  the exact payload; a guarded update makes execution at-most-once.
+- **Same rules from any MCP client.** The [MCP server](apps/mcp-server/README.md) is a thin adapter
+  that calls the API with the user's own token; it makes no access decisions of its own.
+- **Secrets and PII are flagged.** A Python [worker](workers/sensitive-data/README.md) consumes
+  document changes from Kafka and reports pasted keys and personal data to workspace admins, without
+  storing the values.
 
-## Security principles
+Design write-ups: [permissions](docs/architecture/permissions.md) ·
+[search and answers](docs/architecture/search-and-answers.md) ·
+[knowledge graph](docs/architecture/knowledge-graph.md) · [agents](docs/architecture/agents.md) ·
+[decision records](docs/adr/).
 
-The non-negotiable product rule:
+## Results
 
-> **A user must never receive information from a document they are not authorized
-> to access.**
+Full detail, method and caveats: [docs/results.md](docs/results.md).
 
-This rule shapes the whole design:
+| What | Result |
+|------|--------|
+| Permission leaks, property-based suite (~19,200 randomized user × document checks) | **0 leaks, 0 wrong denials** |
+| Independent permission oracle (400,000 user × document pairs) | **0 mismatches** |
+| Mutation testing: permission bugs injected into production code | **12 / 12 caught** |
+| Hybrid search page, 20k docs / 40k chunks (p50 / p95) | 127 / 172 ms |
+| Search throughput after fixing a lock contention bug (25 concurrent users) | 20 → 315 req/s |
+| Held-out evaluation: 72 questions over the real GitLab handbook (4,206 pages), never tuned against | Semantic Recall@10 **0.95**, MRR 0.91; hybrid MRR **0.74**; answers **42 / 60 correct**; 11 / 12 unanswerable questions refused |
+| Keyword search on that 59k-chunk index, after fixing a query-plan bug the held-out run exposed (p50 / p95) | 5,267 / 18,077 ms → **122 / 235 ms** |
+| Security reviews (3 rounds) | 1 P0, 4 High, 11 P1 found; all fixed with regression tests |
 
-1. **Permissions travel with content.** Every ingested document and every derived
-   artifact (chunks, embeddings, summaries, people signals) carries the access
-   control information of its source.
-2. **Deny by default.** If permissions for an item are unknown, stale beyond policy,
-   or fail to resolve, the item is not returned.
-3. **Filter before generation.** Retrieval only returns content the requesting user
-   can access; the language model never sees unauthorized content, so it cannot leak
-   it into an answer.
-4. **Enforced everywhere.** The same rule applies to search, answers, people search,
-   agents, Slack, and MCP. No channel gets a shortcut.
-5. **No fake enforcement.** Until real permission enforcement exists, features that
-   would need it are not built. Stubs that "allow all" are not permitted.
-6. **No secrets in the repository.** Configuration comes from the environment;
-   `.env` files are git-ignored.
-7. **Auditable.** Queries, answers, and agent actions are designed to be traceable.
+The held-out run is the honest number: on real data hybrid ranking is *worse* than semantic search
+alone (common words dominate the keyword side), and long pages sometimes lose the paragraph with the
+answer. Failure analysis: [evaluation](docs/architecture/evaluation.md#held-out-evaluation-on-real-data-gitlab-handbook-heldout-v1).
 
-## Architecture overview
+## Screenshots
 
-TeamBrain is a **modular monolith** for the core Java application, plus separately
-deployed Python workers and, later, separate Slack and MCP applications.
+| | |
+|---|---|
+| ![Answer with numbered citations](docs/images/answer-with-citations.png) Grounded answer with citations | ![Expert finder with evidence](docs/images/expert-finder.png) Expert Finder: every claim links to its evidence |
+| ![Proposed Jira action awaiting approval](docs/images/approved-action.png) An agent's proposed action, awaiting approval | ![Request trace with model call timings](docs/images/request-trace.png) Admin → Requests: every request traced down to the model call |
+| ![Sensitive-data panel listing a document with an AWS key and a card number](docs/images/sensitive-data.png) Sensitive data found by the worker (types and counts, never the values) | |
 
-```
-            ┌──────────┐  ┌──────────┐  ┌───────────┐  ┌────────────┐
-            │  Web app │  │  Admin   │  │ Slack bot │  │ MCP server │
-            └────┬─────┘  └────┬─────┘  └─────┬─────┘  └─────┬──────┘
-                 └─────────────┴──────┬───────┴──────────────┘
-                                      ▼
-                     ┌──────────────────────────────────┐
-                     │  core  (Spring Boot + Modulith)  │◄──── Keycloak (identity)
-                     │  connectors · permissions ·      │
-                     │  search · answers · people ·     │
-                     │  agents · audit                  │
-                     └───┬─────────┬──────────┬─────────┘
-                         │         │          │
-                  PostgreSQL     Redis      Kafka ◄────► Python workers
-                  + pgvector                            (parse, embed, rerank,
-                  + full-text                            sensitive-data, eval)
-                         │
-                     SeaweedFS (raw / parsed objects)
-```
+Regenerate them from the running stack with `make docs-screenshots`.
 
-Implemented (M1–M6): the core app (identity, documents, connectors, permissions, indexing,
-search, knowledge graph, answers, agents, audit, admin) with six connectors, the web app, PostgreSQL
-+ pgvector, Redis (permission cache, rate limits), Kafka, SeaweedFS and Keycloak. Text extraction
-and embeddings run inside the core app (ADR 0005); the Python workers, Slack bot and MCP server are
-planned. Details:
-
-- [docs/architecture/overview.md](docs/architecture/overview.md) — components and data flow
-- [docs/architecture/modules.md](docs/architecture/modules.md) — core modules and boundaries
-- [docs/architecture/database.md](docs/architecture/database.md) — schema, tenant model, ACLs, versions
-- [docs/architecture/connectors.md](docs/architecture/connectors.md) — connector SPI, sync, events, locking
-- [docs/adr/0001-modular-monolith.md](docs/adr/0001-modular-monolith.md) — why a modular monolith
-- [docs/adr/0002-connector-sync-model.md](docs/adr/0002-connector-sync-model.md) — how syncing, versions and ACLs work
-- [docs/architecture/identity-and-permissions.md](docs/architecture/identity-and-permissions.md) — source identities, ACL principals, fail-closed rules
-- [docs/connectors/](docs/connectors/README.md) — setup guides for Google Drive, Confluence, Jira, Slack
-- [docs/architecture/permissions.md](docs/architecture/permissions.md) — how access is decided (principals, early filter, late check, cache)
-- [docs/development/permissions-guide.md](docs/development/permissions-guide.md) and [docs/testing/security-testing.md](docs/testing/security-testing.md) — using and testing it
-- [docs/development/local-development.md](docs/development/local-development.md) — run the whole MVP locally; [docs/demo.md](docs/demo.md) — demo script
-- [docs/architecture/search-and-answers.md](docs/architecture/search-and-answers.md) — indexing, search, answers, citations; [frontend.md](docs/architecture/frontend.md); [evaluation.md](docs/architecture/evaluation.md)
-- [docs/architecture/knowledge-graph.md](docs/architecture/knowledge-graph.md) — entities, relationships, evidence, permissions, Expert Finder, exploration
-- [docs/architecture/agents.md](docs/architecture/agents.md) — agents, tools, limits, approved actions, audit, prompt-injection defences; [ADR 0007](docs/adr/0007-agents-and-approved-actions.md)
-- [docs/api/README.md](docs/api/README.md) — employee API (OpenAPI contract)
-
-## Technology stack
-
-| Area                  | Technology                                             |
-|-----------------------|--------------------------------------------------------|
-| Core language/runtime | Java 25                                                |
-| Core framework        | Spring Boot 4, Spring Modulith                         |
-| Models                | Ollama locally or any OpenAI-compatible API (small HTTP clients, ADR 0005) |
-| Web                   | React 19, TypeScript, Vite, TanStack Query, Tailwind   |
-| Database              | PostgreSQL 17+ with pgvector and built-in full-text search |
-| Cache                 | Redis                                                  |
-| Messaging             | Kafka 4                                                |
-| Identity              | Keycloak                                               |
-| Object storage        | SeaweedFS (S3-compatible, local)                       |
-| Local models          | Ollama                                                 |
-| Workers               | Python (parsing, embedding, reranking, sensitive-data detection, evaluation) |
-| Frontend              | React + TypeScript                                     |
-| Local environment     | Docker Compose                                         |
-| Cloud (later)         | AWS, for demos/deployment only, via Terraform          |
-
-## Repository structure
-
-Items marked *(planned)* do not exist yet.
+## Architecture
 
 ```
-teambrain/
-├── apps/
-│   ├── core/                Spring Boot modular monolith (see apps/core/README.md); Dockerfile
-│   ├── web/                 Web app (React; see docs/architecture/frontend.md); Dockerfile (nginx)
-│   ├── admin/, slack-bot/, mcp-server/   (planned)
-├── kayzen/                    Kayzen Technology synthetic data generator (Python, see kayzen/README.md)
-├── workers/                 (planned) Python workers
-├── infra/
-│   ├── docker-compose.yml   Local dev: Postgres, Redis, Kafka, SeaweedFS, Keycloak
-│   ├── deploy/              Staging / single-host deployment: app images, Caddy TLS, backup/restore/smoke scripts
-│   ├── keycloak/            Realm file (see infra/keycloak/README.md)
-│   ├── redis/               Redis configuration
-│   ├── scripts/             infra-check and infra-reset
-│   └── terraform/           (planned)
-├── evals/                   Evaluation datasets, reports (results/, git-ignored) and the load test (load/)
-├── docs/
-│   ├── adr/                 Architecture decision records
-│   ├── architecture/        Overview, modules, database, connectors
-│   ├── runbooks/            Local infrastructure; seeding and ingestion
-│   ├── operations/          Deployment, monitoring, backup and recovery, runbook
-│   ├── security/            Security model
-│   ├── product/             User guide (employees, workspace admins)
-│   ├── ci.md                What CI runs
-│   ├── development-conventions.md
-│   └── results.md           Measured results
-├── .github/workflows/ci.yml GitHub Actions
-├── .env.example             Local configuration template (copy to .env)
-├── .data/                   (git-ignored) local clones, e.g. the GitLab handbook
-├── Makefile                 Developer entry point
-└── README.md
+   Web app (React)        MCP clients (Claude, Cursor, …)
+        │                          │  stdio
+        │ OIDC (PKCE)       apps/mcp-server (Python) ── device-flow login
+        └──────────────┬───────────┘  user's own token
+                       ▼
+     ┌──────────────────────────────────────────┐
+     │  core — Spring Boot modular monolith     │◄──── Keycloak (OIDC, groups, roles)
+     │  connectors · identity · permissions ·   │
+     │  indexing · search · answers · graph ·   │──── Ollama or any OpenAI-compatible API
+     │  agents · audit · observability          │
+     └───┬──────────────┬─────────────┬─────────┘
+         │              │             │ outbox → connector.changes
+  PostgreSQL 17     Redis 8        Kafka 4 ──────► workers/sensitive-data (Python)
+  + pgvector        principal      (per-document        reads indexed passages, reports
+  + full-text       cache, rate    ordering)            findings over the core API
+  + graph, audit    limits
+         │
+     SeaweedFS (S3 API): raw and extracted document bodies
 ```
 
-## Local development prerequisites
+Why each piece is there, and what to cut first if it had to shrink:
+[ADR 0011](docs/adr/0011-infrastructure-footprint.md). Module boundaries are enforced by tests
+([ADR 0001](docs/adr/0001-modular-monolith.md)).
 
-Tools marked "now" are needed to run what exists today. The rest will be needed
-as milestones land.
+| Area | Technology |
+|------|------------|
+| Core | Java 25, Spring Boot 4, Spring Modulith, Flyway |
+| Search | PostgreSQL 17 full-text + pgvector 0.8 (HNSW), reciprocal rank fusion |
+| Models | Ollama locally (nomic-embed-text, qwen3-coder:30b) or any OpenAI-compatible API |
+| Web | React 19, TypeScript, Vite, TanStack Query, Tailwind |
+| Python | MCP server (official `mcp` SDK), sensitive-data worker (Kafka consumer), demo-company generator |
+| Identity | Keycloak (OIDC, PKCE, device flow, service accounts) |
+| Ops | Docker Compose, Caddy TLS, OpenTelemetry, Prometheus, Tempo, Grafana, GitHub Actions |
+| Tests | JUnit 5, Testcontainers, jqwik, Vitest, Playwright, pytest |
 
-| Tool                     | Needed from | Purpose                                   |
-|--------------------------|-------------|-------------------------------------------|
-| Git                      | now         | Version control                           |
-| GNU Make                 | now         | `make` entry points                       |
-| Docker + Docker Compose v2 | now       | Local infrastructure (give Docker ≥ 4 GB memory) |
-| bash 3.2+ and curl 7.75+ | now         | Infrastructure scripts (preinstalled on macOS) |
-| JDK 25                   | now         | Build and run `apps/core` (Gradle itself comes via the wrapper) |
-| Python 3.10+             | now         | Kayzen generator (`make` picks a suitable interpreter; CI uses 3.12) |
-| Node.js (LTS) + a package manager | frontend | `apps/web`, `apps/admin`          |
-| Ollama (optional)        | AI features | Local model experimentation (may also run in Docker) |
+## Status
 
-Exact versions will be pinned in build files when each component is created.
+**Works today (v0.7):** six connectors, permission enforcement on every read, hybrid search, grounded
+answers, knowledge graph and Expert Finder, agents with approved actions, MCP server, sensitive-data
+worker, workspace admin, request tracing, single-host deployment with TLS and backups.
+The MCP server and the worker were also run end to end against the local stack: a real device-flow
+sign-in through Keycloak, tools called over stdio, and a planted test document detected after travelling
+through the outbox, Kafka and the worker.
 
-## Getting started
+**Verified against real accounts:** Slack (a real workspace, 30 channels). **Not yet:** Google Drive,
+Confluence and Jira run against fakes built from their published API specs; hosted (non-Ollama)
+models; more than one core instance. **Not built:** the Slack bot. Details: [docs/results.md](docs/results.md);
+history: [CHANGELOG.md](CHANGELOG.md).
 
-From a fresh clone (Docker running, JDK 25, Python 3.10+):
+## Run it locally
+
+Needs Docker (≥ 4 GB memory), JDK 25, Python 3.11+, Node.js LTS, and optionally Ollama.
 
 ```sh
-cp .env.example .env      # local config; .env is git-ignored, values are dev placeholders
-make infra-up             # Postgres, Redis, Kafka, SeaweedFS, Keycloak; waits until healthy (~1 min first time)
-make infra-check          # PASS/FAIL check of every service
-make seed                 # generate Kayzen Technology, run DB migrations, load users/groups into Postgres + Keycloak, verify
-make handbook-clone       # optional: local copy of the public GitLab handbook (~150 MB)
-make ingest               # register the Kayzen sample-data connector and sync it once
-make test                 # all Java, Python and web unit tests (Java tests start their own containers)
-make app-run              # optional: run the API on 127.0.0.1:8080; scheduler re-syncs connectors
-TOKEN=$(make -s admin-token)   # Keycloak token for the admin API (see docs/connectors/README.md)
+cp .env.example .env      # dev placeholders; set TEAMBRAIN_DEMO_PASSWORD
+make infra-up             # PostgreSQL, Redis, Kafka, SeaweedFS, Keycloak (waits until healthy)
+make seed                 # generate the demo company, migrate, load users/groups into Postgres + Keycloak
+make ingest               # connect and sync the demo data
+make app-run              # core API on 127.0.0.1:8080
+make web-dev              # web app on http://localhost:5173
 ```
 
-Connecting Google Drive, Confluence, Jira or Slack needs your own account/app credentials:
-[docs/connectors](docs/connectors/README.md).
+Then follow the [demo script](docs/demo.md). `make test` runs the Java, Python and web unit tests
+(Java tests start their own containers); `make e2e` runs the browser journeys; `make help` lists
+everything. Connecting your own Slack, Drive, Confluence or Jira: [docs/connectors](docs/connectors/README.md).
 
-| Service | Host address | Notes |
-|---------|--------------|-------|
-| PostgreSQL 17 + pgvector | `localhost:15432` | `docker compose exec postgres psql -U teambrain -d teambrain` |
-| Kafka 4 (KRaft) | `localhost:19092` | topic `connector.changes` |
-| SeaweedFS (S3 API) | `http://localhost:18333` | bucket `teambrain-documents` |
-| Keycloak 26.8 | `http://localhost:18080` | realm `teambrain`; admin from `.env` |
-| Redis 8 | `localhost:16379` | permission cache, rate limits |
+## Repository
 
-All ports are bound to `127.0.0.1`; everything is development-only configuration. How to inspect
-each piece (Postgres rows, Kafka events, S3 objects, Keycloak users):
-[seeding and ingestion runbook](docs/runbooks/seed-and-ingest.md). Infrastructure details and
-troubleshooting: [local infrastructure runbook](docs/runbooks/local-infrastructure.md).
+```
+apps/core          Spring Boot modular monolith (the API)
+apps/web           React web app (employee chat, search, people, graph, workspace admin)
+apps/mcp-server    MCP server (Python)
+workers/           Python Kafka consumers (sensitive-data)
+kayzen/            Deterministic demo-company generator (Python)
+evals/             Evaluation datasets and load test
+infra/             Docker Compose, Keycloak realm, single-host deployment, observability stack
+docs/              Architecture, ADRs, results, operations, security, connector setup
+```
 
-## Commands
+## How it was built
 
-Run `make help` to list targets. Current state:
-
-| Command | What it does |
-|---------|--------------|
-| `make infra-up` / `up` | Start the stack and wait until healthy |
-| `make infra-down` / `down` | Stop the stack (data kept) |
-| `make infra-ps`, `infra-logs [SERVICE=x]`, `infra-config` | Inspect |
-| `make infra-check` | PASS/FAIL checks of every service, incl. Keycloak |
-| `make infra-reset` | **Destructive:** delete all local infrastructure data (asks first) |
-| `make kayzen-generate` | Generate the Kayzen dataset (deterministic) |
-| `make seed` | Generate + load users/groups into Postgres and Keycloak + verify (idempotent) |
-| `make kayzen-verify` | Check Postgres and Keycloak match the generated users/groups |
-| `make handbook-clone`, `handbook-update` | Local GitLab handbook clone |
-| `make ingest` | Register and sync the Kayzen sample data once (`INCLUDE_HANDBOOK=true` adds the GitLab handbook) |
-| `make app-build`, `app-test`, `app-modules` | Build / test the core app |
-| `make app-run`, `app-check` | Run the core app / smoke-test it |
-| `make observability-up` / `-down`, `make app-run-observed` | Prometheus, Tempo and Grafana (http://localhost:13000); the app with metrics and traces sent to them |
-| `make kayzen-test` | Generator lint + tests |
-| `make admin-token` | Print a Keycloak token for the admin API |
-| `make connectors-test` | Connector tests (fake Google/Atlassian/Slack APIs) |
-| `make connectors-check` | PASS/FAIL per connector of the running app |
-| `make test-live-connectors` | Opt-in tests against real accounts (`TB_LIVE_*` variables) |
-| `make permissions-test` | All permission tests (targeted, cache, source checks, Kayzen truth oracle, leak suite) |
-| `make permissions-leak-test` | Randomized leak suite only (≥ 10,000 checks vs an independent oracle) |
-| `make permissions-performance-test` | `principalsOf` / visibility latency report |
-| `make web-install`, `make web-dev` | Web app on http://localhost:5173 |
-| `make web-build`, `make web-test`, `make e2e` | Web build, unit tests, browser end-to-end tests |
-| `make indexing-test`, `make search-test`, `make answer-test` | M4 areas |
-| `make evaluation`, `make evaluation-live` | Search/answer evaluation report (deterministic / local models) |
-| `make search-performance-test` | Search latency report |
-| `make test` | All tests (Java, Python, web unit tests) |
-| `make eval` | Same as `make evaluation` |
-
-Unimplemented targets exit with a non-zero status and an explanatory message; they
-never pretend to succeed.
-
-## How milestones are completed
-
-Work is split into 8 milestones, each broken into small stages (M1-A, M1-B, ...).
-A stage is complete only when:
-
-1. Its scope is implemented — and nothing beyond its scope.
-2. Its verification checks have actually been run and their results recorded in
-   [docs/results.md](docs/results.md).
-3. Documentation reflects what is *implemented*, separately from what is *planned*.
-4. Changes have been reviewed (including all AI-generated code).
-
-See [docs/development-conventions.md](docs/development-conventions.md) for branch,
-commit, testing, and AI-assistant conventions.
-
-## Current status
-
-- **M1-A — Repository foundation:** done.
-- **M1-B — Local Docker infrastructure:** done.
-- **M1-C — Core application foundation and module boundaries:** done.
-- **M1-D…J — Schema, Kayzen data, Keycloak, connector framework, Kayzen + handbook connectors, CI:** done.
-- **Milestone 1:** complete with documented warnings.
-- **Milestone 2 — real connectors:** complete with warnings (see the tracker).
-- **Milestone 3 — permissions you can prove (v0.3):** complete with warnings (see the tracker).
-- **Milestone 4 — search, AI answers, evaluation, MVP (v0.4):** complete with warnings (see the tracker).
-- **Milestone 5 — grounded answers and MVP demo (v0.5):** complete (chat redesign, admin area, answer quality passes).
-- **Milestone 6 — knowledge graph, expert discovery, agents and approved actions (v0.6):** complete with documented limits (simulated action execution, rule-based planner).
-- **Release readiness (M1–M6 hardening, 2026-11-30):** security, reliability, AI-quality and
-  performance fixes; container images, a staging/single-host deployment with TLS, backups and
-  restore, monitoring and operations docs. Results: [docs/results.md](docs/results.md).
-- **Real-company readiness (2026-12-05):** directory import and just-in-time accounts, counting and summary
-  questions, OCR, multilingual retrieval, Drive group members, faster Confluence/Jira permission checks, several
-  connectors per type, an opt-in model planner and opt-in live Jira actions. Guide:
-  [docs/operations/connecting-your-company.md](docs/operations/connecting-your-company.md); [ADR 0008](docs/adr/0008-real-company-readiness.md).
-- **Observability (2026-12-05):** every request traced down to each model call (OpenTelemetry), shown to
-  workspace admins in **Admin → Requests** (waterfall, tokens, time to first token, failures; never content),
-  plus a local Prometheus + Tempo + Grafana stack with a dashboard and alert rules. Guide:
-  [docs/operations/monitoring.md](docs/operations/monitoring.md); [ADR 0009](docs/adr/0009-request-tracing.md).
-- M7–M8 (Slack bot, MCP server): not started.
-
-Full tracker: [docs/results.md](docs/results.md).
+I designed the architecture and the permission model and decided what to measure; Claude Code drafted
+much of the code, tests and documentation under that direction
+([conventions](docs/development-conventions.md#ai-coding-assistants)). The claims above rest on the
+test suites and measurements in [docs/results.md](docs/results.md), not on review alone.
