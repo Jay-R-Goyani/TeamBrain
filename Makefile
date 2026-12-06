@@ -18,7 +18,9 @@ HANDBOOK_DIR := $(CURDIR)/.data/gitlab-handbook
 INCLUDE_HANDBOOK ?= false
 HANDBOOK_URL := https://gitlab.com/gitlab-com/content-sites/handbook.git
 # one-off tasks run the app without the web server or scheduler, then exit
-APP_TASK = $(GRADLE) -q bootRun --args="--spring.main.web-application-type=none \
+# the local profile is named explicitly: application.yaml's `spring.profiles.default: local` isn't taking
+# effect (Spring Boot 4.1.3 starts on "default"), and ProductionGuard then refuses the dev settings
+APP_TASK = $(GRADLE) -q bootRun --args="--spring.profiles.active=local --spring.main.web-application-type=none \
 	--teambrain.connectors.scheduler.enabled=false --teambrain.kayzen.data-dir=$(CURDIR)/$(KAYZEN_DATA) $(1)"
 
 # Placeholder targets fail loudly instead of pretending to work.
@@ -79,7 +81,7 @@ app-modules: ## Run only the Spring Modulith module tests
 	$(GRADLE) test --tests 'com.teambrain.ModularityTests' --tests 'com.teambrain.ModuleBoundaryEnforcementTests'
 
 app-run: ## Run apps/core on 127.0.0.1:8080
-	$(GRADLE) bootRun
+	$(GRADLE) bootRun --args="--spring.profiles.active=local"
 
 app-run-observed: ## Run apps/core with metrics on 127.0.0.1:8081 and traces to the local Tempo
 	$(GRADLE) bootRun --args="--spring.profiles.active=local,observability"
