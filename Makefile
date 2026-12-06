@@ -30,7 +30,7 @@ endef
 .PHONY: help up down seed ingest test eval require-env kayzen-venv kayzen-generate kayzen-test kayzen-verify \
         handbook-clone handbook-update admin-token connectors-test connectors-check test-live-connectors \
         permissions-test permissions-leak-test permissions-performance-test \
-        indexing-test search-test answer-test graph-test agent-test evaluation evaluation-live web-install web-dev web-build web-test e2e \
+        indexing-test search-test answer-test graph-test agent-test evaluation evaluation-live evaluation-heldout evaluation-heldout-live web-install web-dev web-build web-test e2e \
         search-performance-test reindex user-token \
         infra-up infra-down infra-ps infra-logs infra-check infra-config infra-reset \
         app-build app-test app-modules app-run app-check app-run-observed observability-up observability-down
@@ -189,6 +189,15 @@ evaluation: kayzen-generate ## Search/answer evaluation, deterministic models (r
 
 evaluation-live: kayzen-generate ## Same with local models via Ollama (nomic-embed-text + TB_EVAL_LLM_MODEL)
 	cd apps/core && TB_EVAL_EMBEDDINGS=ollama TB_EVAL_LLM=ollama ./gradlew evaluation
+
+# held-out set on the real GitLab handbook: measurement only, no floors, never tuned against (evals/datasets/gitlab-handbook-heldout-v1)
+HELDOUT = cd apps/core && HANDBOOK_REPO_PATH=$(HANDBOOK_DIR) TB_REQUIRE_HANDBOOK=true
+
+evaluation-heldout: ## Held-out eval on the real GitLab handbook, deterministic models (needs make handbook-clone)
+	$(HELDOUT) ./gradlew evaluationHeldout
+
+evaluation-heldout-live: ## Same with Ollama (nomic-embed-text + TB_EVAL_LLM_MODEL); TB_HELDOUT_SECTIONS=a,b for a subset
+	$(HELDOUT) TB_EVAL_EMBEDDINGS=ollama TB_EVAL_LLM=ollama ./gradlew evaluationHeldout
 
 search-performance-test: ## Keyword/vector/hybrid/permission-filter latency (report: apps/core/build/reports)
 	$(GRADLE) performanceTest --tests '*SearchPerformanceTests'
