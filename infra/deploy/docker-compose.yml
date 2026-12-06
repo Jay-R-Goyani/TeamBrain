@@ -207,6 +207,30 @@ services:
         limits: { memory: 2g }
     networks: [internal]
 
+  # optional (--profile workers): finds secrets and personal data in documents for workspace admins
+  # (workers/sensitive-data). Needs TEAMBRAIN_WORKER_CLIENT_SECRET; seed-demo.sh creates the client.
+  sensitive-data:
+    <<: *restart
+    profiles: [workers]
+    build:
+      context: ../../workers/sensitive-data
+      secrets: [extra_ca]
+    image: ${TEAMBRAIN_IMAGE_PREFIX:-teambrain}/sensitive-data:${TEAMBRAIN_VERSION:-local}
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      TEAMBRAIN_API_URL: http://core:8080
+      # Keycloak's fixed hostname puts the public issuer into the token, wherever it's asked
+      TEAMBRAIN_TOKEN_URL: http://keycloak:8080/realms/teambrain/protocol/openid-connect/token
+      TEAMBRAIN_WORKER_CLIENT_SECRET: ${TEAMBRAIN_WORKER_CLIENT_SECRET:-}
+    depends_on:
+      core: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+    stop_grace_period: 40s
+    deploy:
+      resources:
+        limits: { memory: 256m }
+    networks: [internal]
+
   web:
     <<: *restart
     build:

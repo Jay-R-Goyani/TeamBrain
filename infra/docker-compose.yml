@@ -221,6 +221,32 @@ services:
       retries: 24
     networks: [teambrain]
 
+  # --- optional: `make worker-up` (profile "workers") -------------------------------------------------
+  # The sensitive-data worker (workers/sensitive-data): consumes connector.changes and reports secrets and
+  # personal data found in documents to core. Core runs on the host (make app-run), reached through
+  # Docker Desktop's host.docker.internal; tokens are asked for as localhost:<port> so their issuer is
+  # the one core trusts. Needs TEAMBRAIN_WORKER_CLIENT_SECRET (make seed creates the Keycloak client).
+  sensitive-data:
+    build: ../workers/sensitive-data
+    image: teambrain/sensitive-data:local
+    container_name: teambrain-sensitive-data
+    profiles: [workers]
+    restart: unless-stopped
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      TEAMBRAIN_API_URL: http://host.docker.internal:${SERVER_PORT:-8080}
+      TEAMBRAIN_TOKEN_URL: http://keycloak:8080/realms/teambrain/protocol/openid-connect/token
+      TEAMBRAIN_TOKEN_HOST_HEADER: localhost:${KEYCLOAK_HOST_PORT:-18080}
+      TEAMBRAIN_WORKER_CLIENT_SECRET: ${TEAMBRAIN_WORKER_CLIENT_SECRET:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    networks: [teambrain]
+
 networks:
   teambrain:
     name: teambrain
