@@ -181,9 +181,10 @@ teambrain:
       slack-api: https://slack.com/api
       oauth-redirect-uri: ${TEAMBRAIN_OAUTH_REDIRECT_URI:http://localhost:8080/api/v1/oauth/callback}
   auth:
-    # Keycloak clients whose user tokens may call the employee API (azp claim). Locally .env adds
-    # teambrain-dev, the password-grant client `make seed` creates for scripts and tests.
-    user-clients: ${TEAMBRAIN_USER_CLIENTS:teambrain-web}
+    # Keycloak clients whose user tokens may call the employee API (azp claim): the web app and the
+    # MCP server (device sign-in, apps/mcp-server). Locally .env adds teambrain-dev, the
+    # password-grant client `make seed` creates for scripts and tests.
+    user-clients: ${TEAMBRAIN_USER_CLIENTS:teambrain-web,teambrain-mcp}
     # clients whose tokens may call the platform admin API (/api/v1/admin, role teambrain-admin)
     admin-clients: ${TEAMBRAIN_ADMIN_CLIENTS:teambrain-admin-cli}
     # Just-in-time accounts: someone signing in for the first time (verified email, tenant claim of an

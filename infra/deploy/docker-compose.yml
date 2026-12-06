@@ -165,7 +165,7 @@ services:
       # tokens say iss=https://AUTH_DOMAIN/...; keys are fetched inside the network
       KEYCLOAK_ISSUER: https://${AUTH_DOMAIN}${PUBLIC_PORT_SUFFIX:-}/realms/teambrain
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/teambrain/protocol/openid-connect/certs
-      TEAMBRAIN_USER_CLIENTS: teambrain-web
+      TEAMBRAIN_USER_CLIENTS: teambrain-web,teambrain-mcp
       TEAMBRAIN_AUTO_PROVISION: ${TEAMBRAIN_AUTO_PROVISION:-false}
       TEAMBRAIN_SECRETS_KEY_ID: ${TEAMBRAIN_SECRETS_KEY_ID:?set TEAMBRAIN_SECRETS_KEY_ID}
       TEAMBRAIN_SECRETS_KEY: ${TEAMBRAIN_SECRETS_KEY:?set TEAMBRAIN_SECRETS_KEY}

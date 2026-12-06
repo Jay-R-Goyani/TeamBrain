@@ -26,8 +26,11 @@ What protects whom, where it is enforced, and which tests prove it. Deeper desig
 - The API is a stateless resource server: signature, issuer and expiry are verified on every call.
   Missing or invalid token: 401. CSRF protection isn't needed (no cookies; bearer tokens only).
 - **User tokens** count only if issued to a client in `teambrain.auth.user-clients`
-  (`teambrain-web`; `teambrain-dev`, a password-grant client for local scripts, is refused in any
+  (`teambrain-web`; `teambrain-mcp`, the [MCP server](../architecture/mcp-server.md)'s public
+  device-grant client; `teambrain-dev`, a password-grant client for local scripts, is refused in any
   non-local deployment) and only if the user exists, is active, and their tenant is active.
+  Every user-facing client gets exactly the same checks: the client only says *how* the user signed
+  in, never what they may see.
   Disabling a user or suspending a workspace stops their still-valid tokens immediately.
 - **Platform admin** (`/api/v1/admin/**`) needs the realm role `teambrain-admin` *and* a token of a
   client in `teambrain.auth.admin-clients` (`teambrain-admin-cli`, confidential, client

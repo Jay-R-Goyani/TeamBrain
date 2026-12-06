@@ -32,7 +32,7 @@ public class CurrentUsers {
     private final Traces traces;
 
     CurrentUsers(Tenants tenants, Users users, UserProvisioning provisioning,
-            @Value("${teambrain.auth.user-clients:teambrain-web}") List<String> clients,
+            @Value("${teambrain.auth.user-clients:teambrain-web,teambrain-mcp}") List<String> clients,
             @Value("${teambrain.auth.auto-provision:false}") boolean autoProvision, Traces traces) {
         this.traces = traces;
         this.tenants = tenants;
