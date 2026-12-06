@@ -30,7 +30,7 @@ endef
 .PHONY: help up down seed ingest test eval require-env kayzen-venv kayzen-generate kayzen-test kayzen-verify \
         handbook-clone handbook-update admin-token connectors-test connectors-check test-live-connectors \
         permissions-test permissions-leak-test permissions-performance-test \
-        indexing-test search-test answer-test graph-test agent-test evaluation evaluation-live web-install web-dev web-build web-test e2e \
+        indexing-test search-test answer-test graph-test agent-test evaluation evaluation-live web-install web-dev web-build web-test e2e docs-screenshots \
         search-performance-test reindex user-token \
         infra-up infra-down infra-ps infra-logs infra-check infra-config infra-reset \
         app-build app-test app-modules app-run app-check app-run-observed observability-up observability-down
@@ -214,6 +214,9 @@ web-test: ## Web unit tests (vitest)
 
 e2e: require-env ## Browser end-to-end tests against the running stack (make up, make app-run, make web-dev)
 	$(WEB) TB_E2E_PASSWORD="$$(grep -E '^TEAMBRAIN_DEMO_PASSWORD=' ../../.env | cut -d= -f2-)" npx playwright test
+
+docs-screenshots: require-env ## README screenshots from the running stack into docs/images (TB_E2E_ADMIN_USER for the trace view)
+	$(WEB) TB_E2E_PASSWORD="$$(grep -E '^TEAMBRAIN_DEMO_PASSWORD=' ../../.env | cut -d= -f2-)" npx playwright test -c playwright.screenshots.config.ts
 
 # Staging / single-host deployment (infra/deploy; docs/operations/deployment.md)
 
