@@ -207,16 +207,18 @@ vendor, and the model then asserted that screenings are done in-house.
 5. **Scorer limits.** Substring matching is wrong in both directions on ~4 of 60 answers; the
    lexical groundedness check misses mixed-up facts (`hop-relocation-visa`).
 
-### Bugs found (reported, not fixed here)
+### Bugs found
 
 1. **Keyword search takes seconds on a large tenant: a generic query plan.** The keyword query is a
    JDBC prepared statement; after five executions PostgreSQL may switch to a generic plan, which
    here is a nested loop that re-runs the full GIN `@@` bitmap scan once per readable document. On
    the handbook tenant (`EXPLAIN ANALYZE` in the test database): **79 ms with a custom plan,
    15.6 s with the generic plan** for the same query. This, not the model, is why held-out search
-   p50 is 7.8 s. The dev set (656 documents) never shows it. Likely fixes: `plan_cache_mode =
-   force_custom_plan` for that statement or connection, or restructuring the query so the text
-   match is evaluated once.
+   p50 is 7.8 s. The dev set (656 documents) never shows it. **Fixed** after this run: the keyword
+   query now runs with `SET LOCAL plan_cache_mode = force_custom_plan`. Re-running the deterministic
+   held-out suite on the same index: search p50 / p95 **5,267 / 18,077 ms → 122 / 235 ms**; retrieval
+   and answer scores unchanged within a point (hybrid MRR 0.558 → 0.563, correct 22 → 23 of 60). The
+   live numbers above are from before the fix.
 2. **Answer post-processing splits sentences at abbreviations.** `CitationValidator` splits on
    `(?<=[.!?])\s+`, so "GitLab Israel Ltd. and ..." becomes two sentences: a citation marker lands
    mid-sentence ("Ltd [2]. and may not reflect ...") and removing an unsupported "sentence" leaves a

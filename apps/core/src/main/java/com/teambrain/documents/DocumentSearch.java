@@ -67,16 +67,24 @@ public class DocumentSearch {
             return List.of();
         }
         params.addValue("q", query).addValue("limit", limit);
-        // websearch syntax: quotes for phrases, "or", "-word"; an empty tsquery matches nothing
-        return jdbc.sql("""
-                SELECT c.document_id, c.id, c.ordinal, ts_rank_cd(c.search_tsv, q.query, 32) AS score
-                FROM chunk c JOIN document d ON d.id = c.document_id,
-                     LATERAL (SELECT websearch_to_tsquery('english', :q) AS query) q
-                WHERE c.search_tsv @@ q.query AND
-                """ + READABLE_CHUNK + """
-                ORDER BY score DESC, c.id LIMIT :limit""")
-                .paramSource(params)
-                .query(DocumentSearch::hit).list();
+        List<ChunkHit> hits = tx.execute(s -> {
+            // After five executions of a prepared statement PostgreSQL may switch to a generic plan. Without
+            // the query text it can't estimate the match, and on a large tenant it picked a nested loop that
+            // re-ran the full-text index scan once per readable document: 15.6 s instead of 79 ms
+            // (held-out evaluation, 59k chunks). Always plan with the actual values.
+            jdbc.sql("SET LOCAL plan_cache_mode = force_custom_plan").update();
+            // websearch syntax: quotes for phrases, "or", "-word"; an empty tsquery matches nothing
+            return jdbc.sql("""
+                    SELECT c.document_id, c.id, c.ordinal, ts_rank_cd(c.search_tsv, q.query, 32) AS score
+                    FROM chunk c JOIN document d ON d.id = c.document_id,
+                         LATERAL (SELECT websearch_to_tsquery('english', :q) AS query) q
+                    WHERE c.search_tsv @@ q.query AND
+                    """ + READABLE_CHUNK + """
+                    ORDER BY score DESC, c.id LIMIT :limit""")
+                    .paramSource(params)
+                    .query(DocumentSearch::hit).list();
+        });
+        return hits == null ? List.of() : hits;
     }
 
     /**
