@@ -85,6 +85,9 @@ The API validates tokens against `KEYCLOAK_ISSUER` (`https://AUTH_DOMAIN/realms/
 fetches signing keys inside the network. It accepts user tokens only from clients listed in
 `TEAMBRAIN_USER_CLIENTS` (`teambrain-web`), and platform-admin calls only from
 `TEAMBRAIN_ADMIN_CLIENTS` (default `teambrain-admin-cli`, a confidential service client).
+The optional sensitive-data worker (`--profile workers`, [README](../../workers/sensitive-data/README.md))
+calls the internal API with client `teambrain-worker` (`TEAMBRAIN_WORKER_CLIENTS`); set
+`TEAMBRAIN_WORKER_CLIENT_SECRET` before `seed-demo.sh` so the client is created.
 
 Users and groups: from your identity source, or for the demo from `seed-demo.sh` (below). A user
 needs the `tenant` attribute (their workspace slug); workspace admins get the realm role

@@ -1,13 +1,21 @@
 # workers
 
-Python workers that communicate with `apps/core` over Kafka. **Not used yet.**
+Python workers that work alongside `apps/core`: they consume core's Kafka events, call core's
+internal API with their own Keycloak service account (client and role `teambrain-worker`), and never
+decide who can see a document.
 
-M4 decided to keep parsing and embedding inside the core app (Apache Tika in the `indexing`
-module, embeddings through a provider interface that calls Ollama or an OpenAI-compatible
-endpoint): one deployable, no extra queue protocol, and Tika covers the document formats
-connectors produce. See [ADR 0005](../docs/adr/0005-indexing-search-answers.md).
+| Worker | Status | |
+|---|---|---|
+| [sensitive-data](sensitive-data/README.md) | **Implemented** | Consumes `connector.changes`, scans each changed document's indexed text for credentials and personal data, reports types/counts/passages to core; workspace admins see them under Admin → Overview |
+| parsing, embedding | Not planned for now | M4 kept them in core: Apache Tika and an embeddings provider in the `indexing` module, one deployable, no extra queue protocol ([ADR 0005](../docs/adr/0005-indexing-search-answers.md)) |
+| reranking, evaluation | Planned | |
 
-Workers become worth it when a step needs Python-only tooling (e.g. layout-aware PDF parsing,
-OCR, a local cross-encoder reranker) or independent scaling. They would consume the existing
-`connector.changes` topic, write results back through the core API, and never decide who can
-see a document.
+A worker is worth it when a step needs Python-only tooling (layout-aware PDF parsing, OCR, a local
+cross-encoder reranker, NLP-based detection) or scales independently of core. Conventions, from the
+first one:
+
+- uv project (`pyproject.toml`, `uv.lock`, `.python-version`), ruff, pytest; `make worker-test`.
+- Settings from environment variables; `TEAMBRAIN_ENV_FILE` lets local runs read the repo's `.env`.
+- Kafka offsets committed only after the work is reported (at-least-once), reports idempotent.
+- JSON logs with ids and counts only, never document text.
+- A Dockerfile, and a compose service under the `workers` profile so it doesn't start by default.

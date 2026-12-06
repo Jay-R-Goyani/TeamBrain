@@ -4,7 +4,8 @@
 > boundaries. Everything except `people` has code (people and expert discovery live in `graph`). Boundary changes are recorded as
 > ADRs ([0005](../adr/0005-indexing-search-answers.md) for M4, [0006](../adr/0006-knowledge-graph-storage.md) for
 > the M5 knowledge graph). `documents::graph` is a named interface like `documents::indexing`: system reads for
-> graph extraction, usable by the `graph` module only.
+> graph extraction, usable by the `graph` module only; `documents::sensitive` likewise serves the
+> `sensitive` module only (indexed text for the scanner, the findings tables).
 
 `apps/core` is a single Spring Boot application structured with
 [Spring Modulith](https://spring.io/projects/spring-modulith). Every direct
@@ -27,7 +28,8 @@ sub-package of `com.teambrain` is a module.
 | `people` | People and expertise search from authorized signals | `permissions`, `identity`, `documents`, `shared`, `platform` | Declared, empty |
 | `agents` | Bounded tool-using runs (deterministic planner, tool registry, limits, cancellation), proposals with hash-bound human approval, simulated execution, agent/action audit | `search`, `graph`, `answers`, `permissions`, `identity`, `audit`, `shared`, `platform` | **M6:** `AgentService`, `ActionService`, `ToolRegistry` + 10 tools, `Planner`, agent API; may not depend on `documents` ([agents.md](agents.md), [ADR 0007](../adr/0007-agents-and-approved-actions.md)) |
 | `audit` | Append-only record of queries, results, answers, and actions | `identity`, `permissions`, `shared` | **M3:** `AuditLog` (`audit_event`): identity links, user status, revocations, cross-tenant attempts, admin actions |
-| `admin` | Admin-facing APIs: connector config, policies, sync health, workspace admin (graph, agents, audit) | `connectors`, `connectors::spi`, `documents`, `permissions`, `audit`, `identity`, `indexing`, `graph`, `agents`, `shared`, `platform` | **M1–M6:** connector + identity + permission-debugging + audit + indexing admin API (Keycloak `teambrain-admin`), OAuth callback, webhook endpoint; `seed`/`ingest` tasks; workspace admin API incl. `/workspace/agents` and `/workspace/audit` |
+| `sensitive` | Sensitive-data findings: the workers' internal API (indexed text out, findings in; role and client `teambrain-worker`), removal of a deleted document's findings, the findings overview for workspace admins | `documents`, `documents::sensitive`, `audit`, `shared`, `platform` | **Implemented:** `SensitiveFindings`, worker API, deletion listener; data in `documents::sensitive` ([sensitive data](../security/sensitive-data.md), [ADR 0010](../adr/0010-sensitive-data-worker.md)) |
+| `admin` | Admin-facing APIs: connector config, policies, sync health, workspace admin (graph, agents, audit, sensitive data) | `connectors`, `connectors::spi`, `documents`, `permissions`, `audit`, `identity`, `indexing`, `graph`, `agents`, `sensitive`, `shared`, `platform` | **M1–M6:** connector + identity + permission-debugging + audit + indexing admin API (Keycloak `teambrain-admin`), OAuth callback, webhook endpoint; `seed`/`ingest` tasks; workspace admin API incl. `/workspace/agents` and `/workspace/audit` |
 
 "Declared, empty" means the package exists with a `package-info.java` declaring the
 module and its allowed dependencies, but has no classes yet. `documents` gained
@@ -103,18 +105,19 @@ this, so the existing names were kept:
 
 Run only the boundary checks with `make app-modules`.
 
-## Planned Python workers
+## Python workers
 
-Workers live in `workers/` and communicate with core over Kafka. They are stateless
-with respect to permissions: they process content handed to them and return results;
-they never decide or change visibility.
+Workers live in `workers/`: they consume core's Kafka events and call core's internal API
+(`/api/v1/internal/**`, role and client `teambrain-worker`). They are stateless with respect to
+permissions: they process content handed to them and return results; they never decide or change
+visibility.
 
 | Worker | Responsibility | Status |
 |--------|----------------|--------|
 | parsing | Convert raw files to text and structure | Planned |
 | embedding | Produce chunk embeddings | Planned |
 | reranking | Rerank candidate chunks for a query (candidates are already authorized) | Planned |
-| sensitive-data | Detect secrets and personal data for policy decisions | Planned |
+| sensitive-data | Detect secrets and personal data; findings for workspace admins | **Implemented** ([workers/sensitive-data](../../workers/sensitive-data/README.md)) |
 | evaluation | Run offline retrieval, answer-quality, and permission-leak evals | Planned |
 
 ## Separate applications

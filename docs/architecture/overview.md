@@ -5,7 +5,7 @@
 > webhooks and reconciliation (M2); permission enforcement on every read (M3); and the query path
 > (M4): indexing (Tika extraction, chunking, embeddings) inside the core app, permission-aware
 > hybrid search, grounded answers with citations, and a React web app with Keycloak sign-in
-> ([search-and-answers.md](search-and-answers.md)). Not implemented: the Python workers (parsing
+> ([search-and-answers.md](search-and-answers.md)). Not implemented: Python workers other than sensitive-data (parsing
 > and embedding run in the core app instead, [ADR 0005](../adr/0005-indexing-search-answers.md)),
 > people search, agents, the admin UI, Slack bot and MCP server. Diagrams below show the target
 > architecture; the [progress tracker](../project-progress.md) records what was verified.
@@ -32,10 +32,10 @@
 | `apps/admin` | React + TypeScript | Connector setup, sync status, policy, audit views | Planned |
 | `apps/slack-bot` | TBD | Slack front end; calls core APIs as the requesting user | Planned |
 | `apps/mcp-server` | TBD | MCP front end; calls core APIs as the requesting user | Planned |
-| `workers/` | Python | Parsing, embedding, reranking, sensitive-data detection, evaluation | Deferred: parsing and embedding run in `apps/core` (ADR 0005) |
+| `workers/` | Python | Parsing, embedding, reranking, sensitive-data detection, evaluation | **sensitive-data implemented** (consumes `connector.changes`, [README](../../workers/sensitive-data/README.md)); parsing and embedding run in `apps/core` (ADR 0005) |
 | PostgreSQL 17+ | pgvector + full-text search | Documents, chunks, ACLs, vectors, lexical index, audit | **Used:** tenants, users, groups, connectors, documents + ACLs, outbox, chunks with vectors (HNSW) and full-text index, conversations, audit |
 | Redis | — | Caching, rate limiting, short-lived state | **Used (M3–M4):** permission cache, per-user rate limits (both fail safe without Redis) |
-| Kafka 4 | — | Asynchronous pipeline between core and workers | **Used (M1):** `connector.changes` topic receives `DocumentChanged` |
+| Kafka 4 | — | Asynchronous pipeline between core and workers | **Used (M1):** `connector.changes` topic receives `DocumentChanged`; consumed by the sensitive-data worker (group `sensitive-data`) |
 | Keycloak | OIDC | User authentication, identities, groups | **Used:** realm `teambrain`; web sign-in (PKCE), the `tenant` claim, admin API tokens |
 | SeaweedFS | S3-compatible | Raw and parsed document objects | **Used (M1):** raw content, bucket `teambrain-documents` |
 | Ollama | — | Local embedding / generation models | **Used (M4):** `nomic-embed-text`, a chat model (default `qwen3-coder:30b`); any OpenAI-compatible API works too |
@@ -110,8 +110,9 @@ Key rules (planned):
 ## Cross-cutting concerns (planned)
 
 - **Audit:** queries, retrieved document ids, answers, and agent actions are recorded.
-- **Sensitive data:** workers flag sensitive content (for example credentials or
-  personal data) so policy can exclude or redact it.
+- **Sensitive data:** the sensitive-data worker flags credentials and personal data per document
+  for workspace admins (implemented, [security](../security/sensitive-data.md)); using findings to
+  exclude or redact content is still planned.
 - **Evaluation:** `evals/` will include permission-leak tests alongside retrieval and
   answer-quality tests; a leak is treated as a failing build.
 - **Observability:** to be decided in a later milestone.
