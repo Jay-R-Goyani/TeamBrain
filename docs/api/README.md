@@ -117,7 +117,7 @@ of the worker client (`teambrain.auth.worker-clients`, default `teambrain-worker
 | `PUT /api/v1/agent/actions/{id}/payload` | `{payload}`: edit while awaiting approval; the hash changes |
 | `POST /api/v1/agent/actions/{id}/approve` | `{payloadHash}`: approve exactly that payload and execute (simulated); 409 with `action` if changed, decided or expired |
 | `POST /api/v1/agent/actions/{id}/reject` / `…/cancel` | Decide |
-| `GET /api/v1/workspace/agents`, `GET /api/v1/workspace/audit?category=` | Workspace admins: run and action counts, limits; the audit trail (`all`, `agent`, `action`, `security`) |
+| `GET /api/v1/workspace/agents`, `GET /api/v1/workspace/audit?category=` | Workspace admins: run and action counts, limits; the audit trail (`all`, `agent`, `action`, `security`, `scanner`: the sensitive-data worker's document reads, left out of `all`) |
 
 Action shape: `{id, taskId, conversationId, messageId, type, label, targetSystem, risk, title, reason,
 impact, payload, payloadHash, evidence[{documentId,title}], status, approvedBy, approvedAt, executedAt,

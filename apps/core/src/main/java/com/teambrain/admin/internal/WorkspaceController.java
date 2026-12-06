@@ -534,26 +534,27 @@ class WorkspaceController {
 
     /**
      * The workspace's audit trail: agent runs, tool calls, proposals and decisions, plus the security
-     * events (identity links, status changes). {@code category}: agent, action, security or all.
+     * events (identity links, status changes). {@code category}: agent, action, security, scanner (the
+     * sensitive-data worker reading documents, one event per document) or all (everything but the
+     * scanner, whose volume would bury the rest).
      */
-    @Operation(summary = "Audit trail of this workspace (agent runs, actions, security events)")
+    @Operation(summary = "Audit trail of this workspace (agent runs, actions, security events, scanner reads)")
     @GetMapping("/audit")
     List<AuditEntry> audit(Authentication auth, @RequestParam(defaultValue = "all") String category,
             @RequestParam(defaultValue = "100") int limit) {
         var a = admin(auth);
-        if (!List.of("all", "agent", "action", "security").contains(category)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "category must be all, agent, action or security");
-        }
         int n = Math.min(Math.max(limit, 1), 500);
+        var entries = switch (category) {
+            case "all" -> audit.recentByGroup(a.tenant().id(), List.of("sensitive"), true, n);
+            case "agent" -> audit.recentByGroup(a.tenant().id(), List.of("agent"), false, n);
+            case "action" -> audit.recentByGroup(a.tenant().id(), List.of("action"), false, n);
+            case "security" -> audit.recentByGroup(a.tenant().id(), List.of("agent", "action", "sensitive"), true, n);
+            case "scanner" -> audit.recentByGroup(a.tenant().id(), List.of("sensitive"), false, n);
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "category must be all, agent, action, security or scanner");
+        };
         var names = new HashMap<String, String>();
-        return audit.recent(a.tenant().id(), null, category.equals("all") ? n : n * 4).stream()
-                .filter(e -> switch (category) {
-                    case "agent" -> e.action().startsWith("agent.");
-                    case "action" -> e.action().startsWith("action.");
-                    case "security" -> !e.action().startsWith("agent.") && !e.action().startsWith("action.");
-                    default -> true;
-                })
-                .limit(n)
+        return entries.stream()
                 .map(e -> new AuditEntry(e.id(), e.occurredAt(), e.actor(), actorName(a.tenant().id(), e.actor(), names), e.action(),
                         e.subjectType(), e.subjectId(), e.details()))
                 .toList();

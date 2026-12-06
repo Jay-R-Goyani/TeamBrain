@@ -11,6 +11,8 @@ const CATEGORIES = [
   { key: "agent", label: "Agent runs" },
   { key: "action", label: "Actions" },
   { key: "security", label: "Security" },
+  // one entry per document the sensitive-data worker reads: kept out of "Everything"
+  { key: "scanner", label: "Scanner" },
 ];
 
 // what each audit action means, for someone reading the trail
@@ -34,6 +36,7 @@ const LABELS: Record<string, string> = {
   "user.status_changed": "User status changed",
   "membership.changed": "Group membership changed",
   "tenant.status_changed": "Workspace status changed",
+  "sensitive.text_read": "Document read by the sensitive-data scanner",
 };
 
 /** The workspace's audit trail: who ran the agent, which tools ran, what was proposed, approved and executed. */

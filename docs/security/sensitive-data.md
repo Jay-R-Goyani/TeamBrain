@@ -52,7 +52,9 @@ version.
   else (no user behind it, so every employee and admin endpoint answers 403). It is a privileged
   system reader across tenants, like indexing: it names the tenant from the Kafka event and a
   document of another tenant is not found. **Every text read is audited** (`sensitive.text_read`,
-  actor `service:teambrain-worker`, document id and version) and shows in the workspace's audit trail.
+  actor `service:teambrain-worker`, document id and version) and shows in the workspace's audit trail
+  under Admin → Activity → Scanner (kept out of "Everything", where one event per document would bury
+  the rest).
 - Kafka carries ids only (`DocumentChanged`), never content.
 
 Tests: `SensitiveFindingsApiTests` (worker token accepted; employee, workspace admin, platform admin,

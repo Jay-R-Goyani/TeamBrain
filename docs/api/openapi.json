@@ -1012,7 +1012,7 @@
                 "tags": [
                     "Workspace administration"
                 ],
-                "summary": "Audit trail of this workspace (agent runs, actions, security events)",
+                "summary": "Audit trail of this workspace (agent runs, actions, security events, scanner reads)",
                 "operationId": "audit",
                 "parameters": [
                     {

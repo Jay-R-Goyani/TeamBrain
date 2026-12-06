@@ -457,7 +457,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Audit trail of this workspace (agent runs, actions, security events) */
+        /** Audit trail of this workspace (agent runs, actions, security events, scanner reads) */
         get: operations["audit"];
         put?: never;
         post?: never;

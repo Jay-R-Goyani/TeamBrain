@@ -209,6 +209,17 @@ class SensitiveFindingsApiTests {
             assertThat(e.get("subject_id")).isEqualTo(doc.id().toString());
             assertThat(e.get("version")).isEqualTo(String.valueOf(doc.version()));
         });
+        // workspace admins find them under their own category, not burying everything else
+        var trail = "/api/v1/workspace/audit?category=";
+        assertThat(mvc.get().uri(trail + "scanner").with(workspaceAdmin(a, "olga")).exchange()).bodyJson()
+                .extractingPath("$[*].action").asArray().containsExactly("sensitive.text_read");
+        for (String category : List.of("all", "security")) {
+            assertThat(mvc.get().uri(trail + category).with(workspaceAdmin(a, "olga")).exchange()).bodyJson()
+                    .extractingPath("$[*].action").asArray().doesNotContain("sensitive.text_read");
+        }
+        // and another workspace's admin sees none of them
+        assertThat(mvc.get().uri(trail + "scanner").with(workspaceAdmin(b, "bob")).exchange()).bodyJson()
+                .extractingPath("$").asArray().isEmpty();
     }
 
     @Test
