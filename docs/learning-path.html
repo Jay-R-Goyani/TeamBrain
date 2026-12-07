@@ -1,0 +1,1385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeamBrain Learning Tracker</title>
+<style>
+:root {
+  --bg: #ffffff;
+  --bg-subtle: #f6f8fa;
+  --border: #d1d9e0;
+  --border-muted: #e5e9ee;
+  --text: #1f2328;
+  --text-muted: #59636e;
+  --link: #0969da;
+  --success: #1a7f37;
+  --success-bg: #dafbe1;
+  --code-bg: #eff2f5;
+  --danger: #cf222e;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117; --bg-subtle: #151b23; --border: #3d444d; --border-muted: #2a3038;
+    --text: #e6edf3; --text-muted: #9198a1; --link: #4493f8; --success: #3fb950;
+    --success-bg: #12261e; --code-bg: #212830; --danger: #f85149; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font: 16px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 85%; background: var(--code-bg); padding: 0.15em 0.4em; border-radius: 6px; overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+/* Header */
+.top { position: sticky; top: 0; z-index: 10; height: 56px; display: flex; align-items: center; gap: 16px; padding: 0 20px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); }
+.top .brand { font-weight: 600; font-size: 15px; color: var(--text); white-space: nowrap; }
+.top .brand span { color: var(--text-muted); font-weight: 400; }
+.top .spacer { flex: 1; }
+.top .overall { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.menu-btn { display: none; }
+
+.progress { height: 8px; background: var(--border-muted); border-radius: 4px; overflow: hidden; }
+.progress > span { display: block; height: 100%; background: var(--success); width: 0; }
+.top .progress { width: 140px; }
+
+/* Layout */
+.layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); }
+.side { position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; border-right: 1px solid var(--border); padding: 16px 12px 40px; font-size: 14px; }
+.side h4 { margin: 18px 8px 6px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.side a { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; color: var(--text); }
+.side a:hover { background: var(--bg-subtle); text-decoration: none; }
+.side a.active { background: var(--bg-subtle); font-weight: 600; box-shadow: inset 2px 0 0 var(--link); }
+.side a .name { flex: 1; min-width: 0; }
+.side a .count { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.side a.done .count { color: var(--success); font-weight: 600; }
+
+main { padding: 32px 48px 80px; min-width: 0; }
+.doc { max-width: 840px; }
+.crumb { font-size: 13px; color: var(--text-muted); margin-bottom: 6px; }
+h1 { font-size: 32px; line-height: 1.25; font-weight: 600; margin: 0 0 12px; }
+h2 { font-size: 22px; line-height: 1.3; font-weight: 600; margin: 40px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--border-muted); }
+h3 { font-size: 16px; font-weight: 600; margin: 24px 0 8px; }
+p { margin: 0 0 14px; }
+.lead { font-size: 18px; color: var(--text-muted); max-width: 72ch; }
+.muted { color: var(--text-muted); }
+.small { font-size: 14px; }
+
+.facts { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 18px 0 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-subtle); font-size: 14px; }
+.facts div { display: flex; gap: 6px; align-items: center; }
+.facts b { font-weight: 600; }
+.facts .progress { width: 120px; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-top: 1px solid var(--border-muted); }
+thead th { border-top: 0; background: var(--bg-subtle); font-weight: 600; white-space: nowrap; }
+td code { font-size: 12.5px; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: var(--bg-subtle); }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cell-progress { display: flex; align-items: center; gap: 8px; }
+.cell-progress .progress { width: 80px; flex: none; }
+
+/* Lists */
+ol.res, ul.plain { margin: 0; padding-left: 22px; }
+ol.res li, ul.plain li { margin: 6px 0; }
+.res .what { display: block; color: var(--text-muted); font-size: 14px; }
+
+.depth { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 24px; }
+.depth h3 { margin-top: 4px; }
+.depth .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 2em; border: 1px solid var(--border); color: var(--text-muted); margin-left: 6px; vertical-align: 1px; }
+.checks { list-style: none; margin: 0; padding: 0; }
+.checks li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid var(--border-muted); }
+.checks li:first-child { border-top: 0; }
+.checks input { width: 16px; height: 16px; margin: 4px 0 0; accent-color: var(--success); cursor: pointer; }
+.checks label { cursor: pointer; }
+.checks li.done label { color: var(--text-muted); }
+
+.files { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; }
+.files .file { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 12px; padding: 12px 14px; border-top: 1px solid var(--border-muted); }
+.files .file:first-child { border-top: 0; }
+.files .file.done { background: var(--success-bg); }
+.files input { width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--success); cursor: pointer; }
+.file .path { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.file .path label { font-family: var(--mono); font-size: 13px; cursor: pointer; overflow-wrap: anywhere; min-width: 0; }
+.file .path label .dir { color: var(--text-muted); }
+.file .desc { margin: 4px 0 0; font-size: 14.5px; }
+.btn { font: 500 12px var(--font); color: var(--text); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; cursor: pointer; line-height: 1.5; }
+.btn:hover { background: var(--border-muted); }
+.btn.sm { padding: 0 7px; font-size: 11.5px; }
+.btn.danger { color: var(--danger); }
+
+pre.code { margin: 0; background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 6px; padding: 14px 16px; overflow-x: auto; font: 13px/1.65 var(--mono); }
+pre.code .c { color: var(--text-muted); }
+.note { border-left: 3px solid var(--border); padding: 2px 0 2px 14px; color: var(--text-muted); margin: 14px 0; font-size: 15px; }
+
+.pager { display: flex; justify-content: space-between; gap: 12px; margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border-muted); }
+.pager a { display: block; padding: 10px 14px; border: 1px solid var(--border); border-radius: 6px; max-width: 48%; }
+.pager a small { display: block; color: var(--text-muted); font-size: 12px; }
+.pager a.next { margin-left: auto; text-align: right; }
+
+.confirm { font-size: 13px; display: inline-flex; gap: 8px; align-items: center; margin-left: 8px; }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 6px 14px; border-radius: 6px; font-size: 13px; z-index: 20; }
+
+@media (max-width: 960px) {
+  .menu-btn { display: inline-block; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .side { display: none; position: fixed; top: 56px; left: 0; right: 0; bottom: 0; height: auto; background: var(--bg); z-index: 9; border-right: 0; }
+  body.nav-open .side { display: block; }
+  main { padding: 24px 16px 64px; }
+  .depth { grid-template-columns: minmax(0, 1fr); }
+  .top .progress { width: 70px; }
+  .top .brand span { display: none; }
+}
+@media (max-width: 480px) { .top .overall .label { display: none; } h1 { font-size: 26px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <button class="btn menu-btn" id="menuBtn" type="button" aria-expanded="false" aria-controls="side">Topics</button>
+  <a class="brand" href="#overview">TeamBrain <span>Learning Tracker</span></a>
+  <div class="spacer"></div>
+  <div class="overall"><span class="label" id="ovText">0 of 0 done</span><div class="progress" aria-hidden="true"><span id="ovBar"></span></div><span id="ovPct">0%</span></div>
+</header>
+<div class="layout">
+  <nav class="side" id="side" aria-label="Topics"></nav>
+  <main><div class="doc" id="view"></div></main>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+/* ------------------------------------------------------------------ */
+/* Content. Paths are relative to the repository root.                 */
+/* ------------------------------------------------------------------ */
+const J = "apps/core/src/main/java/com/teambrain/";
+const T = "apps/core/src/test/java/com/teambrain/";
+const M = "apps/core/src/main/resources/db/migration/";
+const R = "apps/core/src/main/resources/";
+const W = "workers/sensitive-data/src/sensitive_data/";
+
+const PHASES = ["Foundations", "Infrastructure", "Core backend", "Search and AI", "Quality and operations", "Optional"];
+
+const TOPICS = [
+/* ---------------- Foundations ---------------- */
+{
+  id: "java", phase: 0, name: "Modern Java", time: "4–6 days", depth: "Medium",
+  lead: "The core API is written in Java 25. You don't need all of Java, only the modern features this code relies on.",
+  where: [
+    ["Immutable data", "Records for principals, ACLs, events and API responses", "`permissions/Principal.java`, `permissions/Acl.java`"],
+    ["SQL inside code", "Text blocks hold multi-line SQL with named parameters", "`documents/DocumentSearch.java`"],
+    ["Concurrency", "Virtual threads run connector syncs, model calls, answer streams and agent tools", "`ConnectorsConfiguration`, `AnswerService`, `AnswerController`, `AgentService`"],
+    ["Time and limits", "`Duration` and `Instant` for timeouts, freshness checks and retention", "used across modules"],
+  ],
+  why: [
+    "Java with Spring is the most common backend stack in larger companies, so it's a good stack to learn properly. Since Java 21 the language is much shorter to write: records replace boilerplate classes, and text blocks make SQL readable.",
+    "Virtual threads matter most here. TeamBrain spends its time waiting on I/O: PostgreSQL, Ollama, Slack. Virtual threads let it write plain blocking code and still serve many requests at once, without reactive frameworks.",
+  ],
+  learn: [
+    ["dev.java: Learn Java", "https://dev.java/learn/", "Read Getting Started, Classes and Objects, Generics, Collections, Lambdas and Streams."],
+    ["JEP 395: Records", "https://openjdk.org/jeps/395", "Motivation and the section on compact constructors."],
+    ["JEP 378: Text blocks", "https://openjdk.org/jeps/378", "Ten minutes; skim the examples."],
+    ["JEP 444: Virtual threads", "https://openjdk.org/jeps/444", "Read Goals, Motivation and Using virtual threads. Skip the implementation details."],
+    ["Effective Java, 3rd edition (book)", "https://www.oreilly.com/library/view/effective-java-3rd/9780134686097/", "Items 1, 17, 49, 50 (factories, immutability, validation, defensive copies)."],
+  ],
+  must: [
+    "Classes, interfaces, generics",
+    "Collections (List, Map, Set) and streams: map, filter, collect",
+    "Records and compact constructors that validate or normalize input",
+    "Text blocks",
+    "Exceptions: checked vs unchecked, when to wrap and rethrow",
+    "Optional and null handling",
+    "java.time: Instant, Duration",
+    "ExecutorService and Executors.newVirtualThreadPerTaskExecutor()",
+  ],
+  good: ["Switch expressions and pattern matching", "Sealed interfaces", "CompletableFuture", "Concurrent collections"],
+  skip: ["JVM internals and GC tuning", "Reflection and annotation processing", "JPA / Hibernate (this project uses plain SQL)"],
+  files: [
+    ["Records as immutable values", [
+      [J + "permissions/Principal.java", "A record with an enum and a string form like `g:kayzen:engineering`. Notice the static factory methods."],
+      [J + "permissions/Acl.java", "The compact constructor sorts and de-duplicates principals, so two ACLs with the same readers are equal."],
+      [J + "permissions/EffectivePrincipals.java", "A record that is empty unless the user and tenant are active. Safety built into the data type."],
+    ]],
+    ["Text blocks for SQL", [
+      [J + "documents/DocumentSearch.java", "The `READABLE` text block: the permission filter every search query shares."],
+    ]],
+    ["Virtual threads", [
+      [J + "connectors/internal/ConnectorsConfiguration.java", "`newVirtualThreadPerTaskExecutor()`: one virtual thread per running sync, and how it is shut down."],
+      [J + "answers/internal/AnswerController.java", "A virtual-thread executor that streams answers to the browser."],
+    ]],
+  ],
+  practice: ["jshell                       # try a record with a compact constructor", "record Range(int lo, int hi) { Range { if (lo > hi) throw new IllegalArgumentException(); } }"],
+},
+{
+  id: "http", phase: 0, name: "HTTP, REST and streaming", time: "2–3 days", depth: "Medium",
+  lead: "Everything talks HTTP: the web app and MCP server call the REST API, answers stream back with server-sent events, and the core calls model and source APIs.",
+  where: [
+    ["REST API", "JSON endpoints under `/api/v1/...` for search, chat, graph and admin", "`*Controller.java` in each module"],
+    ["Streaming answers", "Server-sent events (SSE) send the answer as it is written", "`AnswerController`, `AgentController`, `apps/web/src/api/client.ts`"],
+    ["Webhooks", "Sources push change notifications to TeamBrain", "`connectors/Webhooks.java`"],
+    ["Outbound calls", "JSON over HTTP to Ollama, OpenAI-compatible APIs, Slack, Google, Atlassian", "`shared/ModelHttp.java`, connectors"],
+    ["API docs", "OpenAPI spec and Swagger UI when `TEAMBRAIN_API_DOCS=true`", "springdoc dependency"],
+  ],
+  why: [
+    "REST with JSON is what every client understands. SSE was chosen for streaming because data only flows one way (server to browser), it is plain HTTP, and it passes through proxies like nginx and Caddy without special handling. WebSockets would add a second protocol for no benefit.",
+  ],
+  learn: [
+    ["MDN: An overview of HTTP", "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview", "Whole page."],
+    ["MDN: HTTP response status codes", "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status", "Learn 200, 201, 204, 400, 401, 403, 404, 409, 429, 500, 503."],
+    ["MDN: Using server-sent events", "https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events", "The event stream format section."],
+    ["OpenAPI specification", "https://swagger.io/specification/", "Skim the structure; you'll read the generated spec, not write it."],
+  ],
+  must: [
+    "Methods (GET, POST, PUT, PATCH, DELETE) and which are idempotent",
+    "Status codes, especially the difference between 401 and 403",
+    "Headers: Authorization, Content-Type, Accept, Retry-After, X-Request-Id",
+    "JSON request and response bodies",
+    "REST resource naming and versioning (`/api/v1`)",
+    "Pagination with limits and cursors",
+    "Server-sent events: format and reading a stream with fetch",
+    "Using curl with headers and a bearer token",
+  ],
+  good: ["ETags and caching headers", "HTTP/2 basics", "CORS (the web app avoids it with a dev proxy)"],
+  skip: ["WebSockets", "gRPC", "GraphQL"],
+  files: [
+    ["The smallest endpoint", [
+      [J + "platform/internal/PingController.java", "One annotation, one method, one response. Unauthenticated health of the API."],
+      [J + "platform/ApiPaths.java", "API path prefixes in one place."],
+    ]],
+    ["A real REST endpoint", [
+      [J + "search/internal/SearchController.java", "Input validation, rate limiting, calling the service, shaping the response."],
+    ]],
+    ["Streaming with SSE", [
+      [J + "answers/internal/AnswerController.java", "How the server writes events while the model is still generating."],
+      ["apps/web/src/api/client.ts", "The browser side: `Accept: text/event-stream`, reading the body with `TextDecoderStream`."],
+    ]],
+    ["Errors and inbound webhooks", [
+      [J + "platform/internal/ApiExceptionHandler.java", "Exceptions mapped to status codes. Note what never goes in the response."],
+      [J + "connectors/Webhooks.java", "Receiving change notifications from sources."],
+    ]],
+  ],
+  practice: ["curl -i localhost:8080/api/v1/ping", "TEAMBRAIN_API_DOCS=true make app-run     # then open http://localhost:8080/swagger-ui.html", "TOKEN=$(make -s user-token USER_EMAIL=aadi.naik@kayzen.tech)", "curl -s -H \"Authorization: Bearer $TOKEN\" 'localhost:8080/api/v1/search?q=leave+policy'"],
+},
+{
+  id: "tooling", phase: 0, name: "Git, shell and Make", time: "1–2 days", depth: "Light",
+  lead: "Every workflow in this repo is a `make` target that runs shell commands. Being fluent here makes everything else faster.",
+  where: [
+    ["Task runner", "Build, run, seed, test, deploy", "`Makefile` (`make help` lists all targets)"],
+    ["Scripts", "Health checks, tokens, backups", "`infra/scripts/`, `apps/core/scripts/`, `infra/deploy/scripts/`"],
+    ["Secret scanning", "Stops credentials being committed", "`.gitleaks.toml`, CI"],
+  ],
+  why: ["A Makefile gives one documented entry point for Java, Python and Node tasks, so you don't need to remember each tool's commands."],
+  learn: [
+    ["The Missing Semester (MIT)", "https://missing.csail.mit.edu/", "Lectures 1, 2, 4 and 6: shell, scripting, data wrangling, Git."],
+    ["Pro Git", "https://git-scm.com/book/en/v2", "Chapters 2 and 3."],
+    ["Makefile tutorial", "https://makefiletutorial.com/", "Up to and including Variables."],
+  ],
+  must: ["cd, ls, grep, find, pipes, redirection", "Environment variables and `export`", "curl", "Make targets, prerequisites and variables", "Git: branch, commit, diff, log, rebase", "Reading a shell script with `set -e`"],
+  good: ["jq for JSON", "awk and sed basics"],
+  skip: ["Advanced Make functions", "Git internals"],
+  files: [
+    ["Entry points", [
+      ["Makefile", "Read the target names top to bottom. `APP_TASK` reuses the app for one-off jobs like seed and ingest."],
+      ["apps/core/scripts/admin-token.sh", "Gets a service-account token from Keycloak with curl."],
+      ["infra/scripts/check.sh", "Checks every service actually works, not just that the container runs."],
+      [".gitleaks.toml", "Secret scanning rules and the allowlisted test fixtures."],
+    ]],
+  ],
+  practice: ["make help", "git log --oneline | head -40     # how the project grew, milestone by milestone"],
+},
+
+/* ---------------- Infrastructure ---------------- */
+{
+  id: "docker", phase: 1, name: "Docker and Docker Compose", time: "3–4 days", depth: "Medium",
+  lead: "All infrastructure runs in containers: locally with one command, in tests through Testcontainers, and in production as a Compose stack.",
+  where: [
+    ["Local infrastructure", "PostgreSQL, Redis, Kafka, SeaweedFS, Keycloak, plus optional monitoring", "`infra/docker-compose.yml`"],
+    ["Tests", "Tests start real PostgreSQL and Kafka containers", "Testcontainers in `apps/core/src/test`"],
+    ["Images", "The API, web app and worker are built as images", "`apps/core/Dockerfile`, `apps/web/Dockerfile`, `workers/sensitive-data/Dockerfile`"],
+    ["Production", "Single-host stack with Caddy for TLS", "`infra/deploy/docker-compose.yml`"],
+  ],
+  why: [
+    "Everyone gets exactly the same versions (PostgreSQL 17 with pgvector 0.8, Kafka 4.3, Keycloak 26) with one command. Healthchecks make startup reliable.",
+    "Kubernetes was deliberately not used. ADR 0011 explains that one host with backups covers the expected load. Learn Compose well before you learn Kubernetes.",
+  ],
+  learn: [
+    ["Docker: Get started", "https://docs.docker.com/get-started/", "The Docker concepts and workshop sections."],
+    ["Compose file reference", "https://docs.docker.com/reference/compose-file/services/", "services: image, ports, environment, volumes, healthcheck, depends_on, profiles."],
+    ["Dockerfile best practices", "https://docs.docker.com/build/building/best-practices/", "Multi-stage builds, non-root user, layer caching."],
+  ],
+  must: [
+    "Image vs container vs volume",
+    "Port mapping `host:container`",
+    "Environment variables and `--env-file`",
+    "Named volumes and what survives `down`",
+    "Healthchecks and `depends_on: condition: service_healthy`",
+    "Compose profiles for optional services",
+    "`docker logs`, `exec`, `ps`",
+    "Dockerfile: FROM, COPY, RUN, multi-stage, USER, HEALTHCHECK",
+  ],
+  good: ["Container networks and service DNS names", "Memory limits", "BuildKit cache"],
+  skip: ["Kubernetes", "Docker Swarm"],
+  files: [
+    ["Local stack", [
+      [".env.example", "Every setting with a comment. Ports are in the 15xxx–19xxx range to avoid clashes."],
+      ["infra/docker-compose.yml", "For each service: image, ports, env, healthcheck, volume. Find the `profiles:` lines."],
+      ["infra/README.md", "How the local stack is meant to be used."],
+      ["infra/scripts/reset.sh", "Deleting volumes safely, with a confirmation."],
+    ]],
+    ["Images", [
+      ["apps/core/Dockerfile", "Multi-stage build, layered jar, non-root user, Java 25."],
+      ["workers/sensitive-data/Dockerfile", "A Python image for comparison."],
+    ]],
+  ],
+  practice: ["make infra-up && make infra-ps", "make infra-check", "docker volume ls", "make infra-logs SERVICE=keycloak"],
+},
+{
+  id: "postgres", phase: 1, name: "PostgreSQL", time: "7–10 days", depth: "Deep",
+  lead: "The most important technology in the project. PostgreSQL is the database, the search engine, the vector store, the job queue, the event outbox and the lock service.",
+  where: [
+    ["System of record", "Tenants, users, groups, connectors, documents, conversations", "`V2`, `V4`, `V5`, `V9`"],
+    ["Permission filter", "Each document and chunk has a JSONB `acl`; searches filter with `acl ?| principals`", "`V5`, `V8`, `DocumentSearch.java`"],
+    ["Keyword search", "Generated `tsvector` columns with GIN indexes", "`V5`, `V9`"],
+    ["Vector search", "pgvector `vector(768)` column with an HNSW index", "`V9`"],
+    ["Job queue", "`document_index` claimed with `FOR UPDATE SKIP LOCKED`", "`IndexStateRepository.java`"],
+    ["Event outbox", "Events stored in the same transaction as the data", "`V3__event_publication.sql`"],
+    ["Distributed lock", "Advisory locks so only one instance syncs a connector", "`ConnectorLocks.java`"],
+    ["Nested groups", "`WITH RECURSIVE` queries", "`identity/Users.java`"],
+  ],
+  why: [
+    "One store means the permission data and the content live in the same row and are checked in the same SQL statement. A separate search engine (Elasticsearch) or vector database (Pinecone) would need its own copy of every ACL, and that copy can go stale. That is exactly the leak this project is designed to prevent.",
+    "There is no ORM. 28 classes use Spring's `JdbcClient` with hand-written SQL, so you read exactly what runs.",
+  ],
+  learn: [
+    ["PostgreSQL tutorial", "https://www.postgresql.org/docs/current/tutorial.html", "Part I fully: SQL, joins, aggregates, transactions."],
+    ["Use The Index, Luke", "https://use-the-index-luke.com/", "Chapters 1–3: anatomy of an index, the WHERE clause, performance."],
+    ["PostgreSQL: JSON types", "https://www.postgresql.org/docs/current/datatype-json.html", "The jsonb operators and section 8.14.4 on jsonb indexing."],
+    ["PostgreSQL: Explicit locking", "https://www.postgresql.org/docs/current/explicit-locking.html", "Row-level locks and advisory locks."],
+    ["PostgreSQL: Using EXPLAIN", "https://www.postgresql.org/docs/current/using-explain.html", "Learn to read a plan."],
+    ["Flyway", "https://github.com/flyway/flyway", "Only the idea: versioned migrations, applied once, never edited."],
+  ],
+  must: [
+    "SELECT, JOIN, GROUP BY, subqueries",
+    "Primary and foreign keys, ON DELETE CASCADE",
+    "B-tree and GIN indexes; partial indexes",
+    "Reading `EXPLAIN ANALYZE` output",
+    "Transactions and isolation basics",
+    "JSONB and the operators `?|`, `@>`, `->>`",
+    "Generated columns",
+    "`INSERT ... ON CONFLICT` (upsert)",
+    "`WITH RECURSIVE` common table expressions",
+    "`SELECT ... FOR UPDATE SKIP LOCKED`",
+    "Versioned migrations: why you never edit an applied one",
+  ],
+  good: ["Advisory locks", "Connection pooling (HikariCP)", "Full-text and pgvector details (covered in Search)"],
+  skip: ["Replication and failover", "Partitioning", "Writing PL/pgSQL", "VACUUM tuning"],
+  files: [
+    ["Read first", [
+      ["docs/architecture/database.md", "Overview of the tables before reading SQL."],
+    ]],
+    ["Schema, in migration order", [
+      [M + "V1__extensions.sql", "Extensions the rest depends on."],
+      [M + "V2__identity.sql", "`tenant`, `app_user`, `user_group`, `group_member`. `tenant_id` is everywhere."],
+      [M + "V4__connectors.sql", "Connectors and their sync state."],
+      [M + "V5__documents.sql", "The `acl jsonb` column, soft delete, and `chunk.content_tsv` as a generated column."],
+      [M + "V8__permissions.sql", "Read the comment: `jsonb_path_ops` can't answer `?|`, so the index switched to `jsonb_ops`, as a partial index on live rows only."],
+      [M + "V9__indexing_search_answers.sql", "`embedding vector(768)`, the HNSW index, and the `document_index` queue table."],
+    ]],
+    ["Queries in Java", [
+      [J + "documents/DocumentSearch.java", "The shared `READABLE` predicate, then the keyword and vector queries built on it."],
+      [J + "indexing/internal/IndexStateRepository.java", "The claim query with `FOR UPDATE SKIP LOCKED`, leases and retries."],
+      [J + "identity/Users.java", "`WITH RECURSIVE` to find every group a user belongs to, nested included."],
+      [J + "connectors/internal/ConnectorRepository.java", "Upserts with `ON CONFLICT`."],
+      [J + "connectors/internal/ConnectorLocks.java", "Session-level advisory locks held on a dedicated connection."],
+    ]],
+  ],
+  practice: ["docker exec -it $(docker ps -qf name=postgres) psql -U teambrain teambrain", "\\dt                    -- list tables", "\\d chunk               -- columns and indexes", "SELECT version, description FROM flyway_schema_history ORDER BY installed_rank;", "EXPLAIN ANALYZE SELECT count(*) FROM document WHERE acl ?| ARRAY['t:kayzen:all'] AND deleted_at IS NULL AND permission_state = 'complete';"],
+},
+{
+  id: "redis", phase: 1, name: "Redis", time: "1–2 days", depth: "Light",
+  lead: "Redis has two jobs here: caching each user's principals, and counting requests for rate limits. Both are optional; the app keeps working without Redis.",
+  where: [
+    ["Principal cache", "A user's principals (groups, nested groups, source accounts) cached across instances", "`permissions/internal/PrincipalCache.java`"],
+    ["Cache invalidation", "Membership or status changes drop affected entries at once", "`permissions/internal/AccessChangeListener.java`"],
+    ["Rate limits", "Fixed-window counters per user and action, shared by all instances", "`shared/RateLimiter.java`"],
+  ],
+  why: [
+    "Working out a user's principals involves recursive group queries. Doing that on every search is wasteful, so the result is cached. Redis keeps the cache shared between app instances.",
+    "Redis is deliberately not part of the health check. If it is down, principals are computed from PostgreSQL and rate limits allow traffic. That's safe because every request is still authenticated and permission-checked.",
+  ],
+  learn: [
+    ["Redis documentation", "https://redis.io/docs/latest/", "Data types (strings), key expiration (EXPIRE, TTL), INCR."],
+    ["Caching strategies (AWS whitepaper)", "https://docs.aws.amazon.com/whitepapers/latest/database-caching-strategies-using-redis/caching-patterns.html", "Cache-aside and TTL."],
+  ],
+  must: ["Keys, string values and TTL", "INCR and EXPIRE for counters", "Cache-aside pattern", "Invalidation on change events", "Fail open vs fail closed, and choosing per feature"],
+  good: ["maxmemory and eviction policies", "Pipelining"],
+  skip: ["Redis Cluster", "Streams and pub/sub", "Persistence internals"],
+  files: [
+    ["Configuration", [
+      ["infra/redis/redis.conf", "Password and memory policy. Why does a cache need an eviction policy?"],
+    ]],
+    ["Use case: principal cache", [
+      [J + "permissions/internal/PrincipalCache.java", "Read path, write path, and the PostgreSQL fallback on any Redis error."],
+      [J + "permissions/internal/AccessChangeListener.java", "Which events clear the cache, and for whom."],
+    ]],
+    ["Use case: rate limiting", [
+      [J + "shared/RateLimiter.java", "Fixed windows keyed like `search:<user>`. Allows on Redis failure."],
+    ]],
+  ],
+  practice: ["docker exec -it $(docker ps -qf name=redis) redis-cli -a change-me-redis   # use your REDIS_PASSWORD", "KEYS *", "TTL <one-of-the-keys>"],
+},
+{
+  id: "kafka", phase: 1, name: "Kafka and the outbox pattern", time: "3–4 days", depth: "Medium",
+  lead: "When a document changes, the core publishes an event to the Kafka topic `connector.changes`. A separate Python worker consumes it and scans for leaked secrets and personal data.",
+  where: [
+    ["Publishing", "`DocumentChanged` events go to `connector.changes`, keyed by document", "`documents/DocumentChanged.java` (`@Externalized`)"],
+    ["Reliability", "Events are first written to the `event_publication` table in the same transaction (outbox)", "`V3__event_publication.sql`, Spring Modulith"],
+    ["Producer settings", "`acks: all` and idempotence enabled", "`application.yaml`"],
+    ["Consuming", "Python worker with confluent-kafka reports findings back to the core API", "`workers/sensitive-data/`"],
+  ],
+  why: [
+    "Kafka decouples the core from workers. The core doesn't know or wait for who processes changes, and new consumers can be added later. Keying by document keeps every change to one document in order.",
+    "The outbox solves the dual-write problem. Writing to the database and to Kafka separately can leave them inconsistent. Writing the event into PostgreSQL in the same transaction, then publishing it, means no lost events and no events for rolled-back data.",
+  ],
+  learn: [
+    ["Apache Kafka: Introduction", "https://kafka.apache.org/intro", "Whole page."],
+    ["Confluent Developer: Kafka 101", "https://developer.confluent.io/courses/apache-kafka/events/", "Modules on topics, partitions, producers, consumers."],
+    ["Pattern: Transactional outbox", "https://microservices.io/patterns/data/transactional-outbox.html", "Whole page."],
+    ["Spring Modulith: Events", "https://docs.spring.io/spring-modulith/reference/events.html", "Event publication registry and externalization."],
+  ],
+  must: ["Topics, partitions, keys and ordering", "Consumer groups and offsets", "At-least-once delivery and idempotent consumers", "Producer acks and idempotence", "The dual-write problem and the transactional outbox"],
+  good: ["Retention vs compaction", "KRaft mode (Kafka 4 has no ZooKeeper)", "Dead-letter topics"],
+  skip: ["Kafka Streams", "Kafka Connect", "Schema Registry", "Cluster operations"],
+  files: [
+    ["Producing in the core", [
+      [M + "V3__event_publication.sql", "The outbox table."],
+      [J + "documents/DocumentChanged.java", "`TOPIC = \"connector.changes\"` and `@Externalized` with the document key."],
+      [J + "documents/Documents.java", "Where the event is published, inside the write transaction."],
+      [J + "documents/internal/EventResubmission.java", "Re-sends events that were stored but not completed."],
+      [R + "application.yaml", "Search for `kafka:`: bootstrap servers, `acks: all`, idempotence."],
+    ]],
+    ["Consuming in Python", [
+      ["docs/adr/0010-sensitive-data-worker.md", "Why a separate Python worker."],
+      [W + "kafka.py", "Consumer setup: group id, offsets, commits."],
+      [W + "consumer.py", "The processing loop. When is an offset committed?"],
+      [W + "scanner.py", "Detects keys and personal data without keeping the values."],
+      [W + "core_api.py", "Reports findings back to the core with a service-account token."],
+    ]],
+  ],
+  practice: ["docker exec -it $(docker ps -qf name=kafka) /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list", "docker exec -it $(docker ps -qf name=kafka) /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic connector.changes --from-beginning --max-messages 3", "make worker-run"],
+},
+{
+  id: "s3", phase: 1, name: "Object storage (S3 API)", time: "1 day", depth: "Light",
+  lead: "Raw files and extracted text are stored in SeaweedFS through the standard S3 API. PostgreSQL keeps only a key that points to them.",
+  where: [
+    ["Document bodies", "Raw and extracted content, one key per document version", "`documents/internal/ObjectStore.java`"],
+    ["Backups", "The document store is backed up with the databases", "`infra/deploy/scripts/backup.sh`"],
+  ],
+  why: ["Large blobs make database rows, backups and vacuum slow. The S3 API is a standard, so SeaweedFS can be swapped for AWS S3 or MinIO by changing configuration. Version-specific keys mean a new version never overwrites an old one."],
+  learn: [
+    ["Amazon S3: What is S3?", "https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html", "Buckets, objects, keys."],
+    ["SeaweedFS", "https://github.com/seaweedfs/seaweedfs", "README only: what it is and its S3 gateway."],
+  ],
+  must: ["Buckets, keys, PUT and GET", "Keeping blobs out of the database", "Immutable, versioned keys", "S3-compatible endpoints and credentials"],
+  good: ["Presigned URLs", "Lifecycle rules"],
+  skip: ["S3 internals and storage classes"],
+  files: [
+    ["Use case: document content", [
+      [J + "documents/internal/ObjectStore.java", "The S3 client, key layout, and the SDK's retry policy."],
+      [J + "documents/internal/StorageProperties.java", "Endpoint, bucket and credentials from configuration."],
+      ["infra/deploy/scripts/backup.sh", "How the object store is included in backups."],
+    ]],
+  ],
+  practice: [],
+},
+{
+  id: "auth", phase: 1, name: "Keycloak, OAuth 2 and OpenID Connect", time: "4–5 days", depth: "Deep",
+  lead: "Nobody signs in to TeamBrain directly. Keycloak signs users in and issues tokens, and the API checks those tokens on every request.",
+  where: [
+    ["Web sign-in", "Authorization code flow with PKCE", "`apps/web/src/auth/oidc.ts`"],
+    ["API protection", "Every request needs a valid JWT; roles decide admin access", "`platform/internal/SecurityConfiguration.java`"],
+    ["Tenant", "The token carries a `tenant` claim that scopes every query", "`infra/keycloak/teambrain-realm.json`"],
+    ["First sign-in", "Creates or links the TeamBrain user", "`identity/UserProvisioning.java`"],
+    ["Service accounts", "`teambrain-admin-cli` and `teambrain-worker` use client credentials", "`apps/core/scripts/admin-token.sh`"],
+    ["CLI sign-in", "The MCP server uses the device authorization flow", "`apps/mcp-server/src/teambrain_mcp/auth.py`"],
+  ],
+  why: [
+    "The app never handles passwords. OAuth 2 and OIDC are standards, so a company can later point TeamBrain at its own identity provider. Keycloak is open source and self-hosted, which suits a product that handles private company data.",
+  ],
+  learn: [
+    ["OAuth 2.0 Simplified", "https://www.oauth.com/", "Chapters on roles, authorization code with PKCE, client credentials, device flow, access tokens."],
+    ["jwt.io introduction", "https://jwt.io/introduction", "Structure and signature of a JWT."],
+    ["RFC 7636: PKCE", "https://www.rfc-editor.org/rfc/rfc7636", "Sections 1 and 4 only."],
+    ["Keycloak documentation", "https://www.keycloak.org/documentation", "Server Administration Guide: realms, clients, roles, client scopes."],
+    ["Spring Security: OAuth 2 resource server (JWT)", "https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html", "How Spring validates tokens."],
+  ],
+  must: [
+    "Authentication vs authorization",
+    "OAuth roles: client, authorization server, resource server",
+    "Authorization code with PKCE",
+    "Client credentials (service accounts)",
+    "Device authorization flow",
+    "Access vs refresh tokens",
+    "JWT claims, signature, issuer and audience checks",
+    "Roles and custom claims (tenant)",
+  ],
+  good: ["OIDC discovery and JWKS key rotation", "Silent token renewal in a SPA"],
+  skip: ["Building your own auth server", "SAML", "LDAP federation"],
+  files: [
+    ["Keycloak setup", [
+      ["infra/keycloak/README.md", "The realm, its clients and why each one exists."],
+      ["infra/keycloak/teambrain-realm.json", "Skim: clients, roles, and the tenant claim mapper."],
+      ["docs/architecture/identity-and-permissions.md", "How users, groups and source accounts relate."],
+    ]],
+    ["Use case: protecting the API", [
+      [J + "platform/internal/SecurityConfiguration.java", "Which paths need tokens, which roles, which clients are accepted."],
+      [J + "identity/UserProvisioning.java", "First sign-in, and the refusal cases (unverified email, email taken)."],
+      [J + "identity/Tenants.java", "Resolving the tenant from the token."],
+    ]],
+    ["Use case: getting tokens", [
+      ["apps/core/scripts/admin-token.sh", "Client credentials with curl."],
+      ["apps/core/scripts/user-token.sh", "Password grant for local scripts only (client `teambrain-dev`)."],
+      ["apps/web/src/auth/oidc.ts", "PKCE in the browser with oidc-client-ts."],
+      ["apps/web/src/auth/renew.ts", "Renewing tokens before they expire."],
+      ["apps/mcp-server/src/teambrain_mcp/auth.py", "Device flow for a command-line client."],
+    ]],
+  ],
+  practice: ["make admin-token     # paste the result into jwt.io (dev token only) and read the claims", "curl -i 'localhost:8080/api/v1/search?q=test'     # no token: expect 401"],
+},
+
+/* ---------------- Core backend ---------------- */
+{
+  id: "spring", phase: 2, name: "Spring Boot", time: "7–10 days", depth: "Deep",
+  lead: "The core API is a Spring Boot 4 application. Spring wires the modules together, serves HTTP, runs migrations, validates tokens and exposes health and metrics.",
+  where: [
+    ["HTTP", "`@RestController` classes in each module", "`*Controller.java`"],
+    ["Wiring", "Each module declares its beans in an `internal/*Configuration` class", "e.g. `search/internal/SearchConfiguration.java`"],
+    ["Settings", "`@ConfigurationProperties` classes bound from `application.yaml` and env vars", "`SearchProperties`, `AnswerProperties`"],
+    ["Profiles", "`local` on a laptop, `prod` in images, `observability` adds metrics and tracing", "`application-*.yaml`"],
+    ["Data access", "`JdbcClient` and `TransactionTemplate`, no JPA", "`DocumentSearch.java` and 27 other classes"],
+    ["Security", "Filter chain with JWT validation", "`SecurityConfiguration.java`"],
+    ["Operations", "Actuator health, Prometheus metrics, `@Scheduled` jobs", "`ConnectorScheduler.java`"],
+  ],
+  why: [
+    "Spring Boot has a mature, well-documented integration for everything here: PostgreSQL, Flyway, Kafka, Redis, OAuth 2, Micrometer and OpenTelemetry. The project uses servlet MVC with virtual threads instead of reactive WebFlux: simpler code with the same scalability for I/O-heavy work.",
+  ],
+  learn: [
+    ["Spring guide: Building a RESTful web service", "https://spring.io/guides/gs/rest-service", "Do it hands-on first."],
+    ["Spring guide: Accessing relational data using JDBC", "https://spring.io/guides/gs/relational-data-access", "Then read about JdbcClient below."],
+    ["Spring Boot reference", "https://docs.spring.io/spring-boot/reference/", "Externalized configuration, profiles, Actuator endpoints."],
+    ["Spring Framework: JDBC", "https://docs.spring.io/spring-framework/reference/data-access/jdbc.html", "JdbcClient and transaction management."],
+    ["Spring Security: Servlet architecture", "https://docs.spring.io/spring-security/reference/servlet/architecture.html", "The filter chain."],
+  ],
+  must: [
+    "Inversion of control and constructor injection",
+    "`@Configuration` and `@Bean`",
+    "`@RestController`, request mapping, `@Valid`",
+    "`@ConfigurationProperties`, profiles and env-var binding",
+    "Transactions: `@Transactional` and `TransactionTemplate`",
+    "`JdbcClient` with named parameters",
+    "Security filter chain and JWT resource server",
+    "Actuator health: liveness vs readiness",
+    "`@Scheduled` tasks and application events",
+  ],
+  good: ["How auto-configuration works", "Test slices", "springdoc OpenAPI"],
+  skip: ["Spring Data JPA (not used)", "WebFlux / reactive (not used)", "Spring Cloud"],
+  files: [
+    ["Build and start", [
+      ["apps/core/build.gradle.kts", "Dependencies and custom tasks: `evaluation`, `performanceTest`, `liveTest`."],
+      [J + "TeamBrainApplication.java", "The entry point. Short on purpose."],
+    ]],
+    ["Configuration", [
+      [R + "application.yaml", "All defaults. Match a few `TEAMBRAIN_*` variables in `.env` to keys here."],
+      [R + "application-local.yaml", "Laptop overrides."],
+      [R + "application-prod.yaml", "Production: JSON logs, management port 8081."],
+      [J + "search/SearchProperties.java", "A typed settings class."],
+      [J + "search/internal/SearchConfiguration.java", "How a module builds its beans."],
+    ]],
+    ["Request pipeline", [
+      [J + "platform/internal/SecurityConfiguration.java", "The security filter chain."],
+      [J + "platform/internal/RequestIdFilter.java", "A servlet filter that gives every request an id."],
+      [J + "platform/internal/TenantLogFilter.java", "Puts the tenant into the log context."],
+      [J + "platform/internal/ApiExceptionHandler.java", "Central error handling."],
+      [J + "platform/internal/ProductionGuard.java", "Refuses to start in production with dev secrets."],
+    ]],
+  ],
+  practice: ["make app-build", "make app-run", "curl -s localhost:8080/actuator/health/readiness", "make app-check"],
+},
+{
+  id: "modulith", phase: 2, name: "Modular monolith and domain events", time: "2–3 days", depth: "Medium",
+  lead: "One deployable application split into 16 modules with enforced boundaries. Modules talk through small public APIs and through events.",
+  where: [
+    ["Module layout", "Each folder under `com.teambrain` is a module; `internal/` is private", "`connectors`, `documents`, `permissions`, `search`, ..."],
+    ["Boundary checks", "Tests fail the build if a module reaches into another's internals", "`ModularityTests.java`"],
+    ["Domain events", "`MembershipChanged`, `UserStatusChanged`, `DocumentChanged` and others", "`identity/`, `documents/`"],
+    ["Listeners", "Cache invalidation and audit react to events instead of being called directly", "`AccessChangeListener`, `SecurityAuditListener`"],
+  ],
+  why: [
+    "Microservices bring network calls, distributed transactions and deployment overhead. A modular monolith keeps one process and one database but still separates concerns. A module can be split out later if it ever needs to scale on its own. ADR 0001 records the decision.",
+  ],
+  learn: [
+    ["Martin Fowler: MonolithFirst", "https://martinfowler.com/bliki/MonolithFirst.html", "Short essay."],
+    ["Spring Modulith reference", "https://docs.spring.io/spring-modulith/reference/", "Fundamentals, Verifying application module structure, Working with application events."],
+  ],
+  must: ["Module public API vs internal package", "Dependency direction between modules", "Domain events and listeners", "Transactional event listeners (run after commit)", "Testing architecture rules"],
+  good: ["Hexagonal architecture (ports and adapters)", "Domain-driven design: bounded contexts"],
+  skip: ["Service meshes", "Sagas across services"],
+  files: [
+    ["The decision", [
+      ["docs/adr/0001-modular-monolith.md", "Know this trade-off well enough to argue it in an interview."],
+      ["docs/architecture/modules.md", "What each module owns."],
+    ]],
+    ["Boundaries", [
+      [J + "documents/package-info.java", "How a module declares itself."],
+      [T + "ModularityTests.java", "Verifies the module graph."],
+      [T + "ModuleBoundaryEnforcementTests.java", "Extra rules on top."],
+    ]],
+    ["Events between modules", [
+      [J + "identity/MembershipChanged.java", "An event record."],
+      [J + "permissions/internal/AccessChangeListener.java", "Another module reacting to it."],
+      [J + "audit/internal/SecurityAuditListener.java", "Audit through events instead of direct calls."],
+    ]],
+  ],
+  practice: ["make app-modules"],
+},
+{
+  id: "authz", phase: 2, name: "Authorization and multi-tenancy", time: "5–7 days", depth: "Deep",
+  lead: "The core of the product. A user may only ever see content their source permissions allow, inside their own tenant, and the model never sees anything else.",
+  where: [
+    ["Principals", "Everything a user matches: self, tenant, groups (nested), source accounts", "`EffectivePrincipals`, `AccessPrincipals`"],
+    ["ACLs", "Copied from each source at sync time; OR over principals; no deny entries", "`Acl`, `connectors/spi/SourcePermissions.java`"],
+    ["Early filter", "Inside the search SQL, before ranking", "`DocumentSearch`, `DocumentAccess.visibleDocuments`"],
+    ["Late check", "Before content is used; asks the source again if permissions are older than 10 minutes", "`DocumentAccess.canRead`, `SourcePermissionCheck`"],
+    ["Tenant isolation", "`tenant_id` in every query and every chunk predicate", "`DocumentSearch`"],
+    ["Revocation", "Answers that cited a revoked document are hidden again", "`answers/`"],
+  ],
+  why: [
+    "Filtering after search leaks: top-k ranking, snippets, counts and the model's context would all have seen private documents. Filtering inside the query means unreadable chunks never leave the database. The late check covers permissions that changed since the last sync. Unknown or unverifiable always means deny.",
+  ],
+  learn: [
+    ["docs/architecture/permissions.md (this repo)", "", "Read slowly. This is the design you'll be asked about."],
+    ["OWASP Authorization Cheat Sheet", "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html", "Whole page."],
+    ["Google Zanzibar paper", "https://research.google/pubs/zanzibar-googles-consistent-global-authorization-system/", "Sections 1–2: how Google models permissions."],
+  ],
+  must: ["ACL vs RBAC", "Principals and nested groups", "Deny by default (fail closed)", "Early filtering vs late checking", "Stale permissions and revocation", "Tenant isolation and IDOR", "Audit logging of security events"],
+  good: ["ReBAC (Zanzibar, OpenFGA)", "ABAC"],
+  skip: ["Policy engines such as OPA (not used)"],
+  files: [
+    ["The design", [
+      ["docs/architecture/permissions.md", "The full model."],
+      ["docs/adr/0004-permission-enforcement.md", "Why enforcement lives in SQL."],
+    ]],
+    ["Who is asking", [
+      [J + "permissions/EffectivePrincipals.java", "Everything the user matches."],
+      [J + "permissions/AccessPrincipals.java", "Resolving and caching principals for the current user."],
+      [J + "permissions/internal/PrincipalCache.java", "Redis with PostgreSQL fallback."],
+    ]],
+    ["Use case: filter search results", [
+      [J + "documents/DocumentSearch.java", "Callers can't pass principals in; they are resolved inside. Why?"],
+      [J + "documents/DocumentAccess.java", "The only way to learn what a user can see. Both checks live here."],
+      [J + "permissions/AccessPolicy.java", "The rules as plain functions. Count the ways to be denied."],
+    ]],
+    ["Use case: permissions changed at the source", [
+      [J + "documents/SourcePermissionCheck.java", "Asks the source now, with a 200 ms budget. Can only narrow access."],
+      [J + "connectors/ConnectorPermissionCheck.java", "The connectors' implementation."],
+      [J + "connectors/spi/SourcePermissions.java", "How a source's sharing rules become an ACL."],
+    ]],
+    ["Proof", [
+      [T + "permissions/PermissionLeakPropertyTests.java", "Thousands of random users and documents checked against an independent oracle."],
+    ]],
+  ],
+  practice: ["make permissions-test", "cat apps/core/build/reports/permission-leak-summary.txt", "# In the web app: ask 'What are the salary bands?' as aadi.naik (engineer), then as aditya.shanker (HR)."],
+},
+{
+  id: "integrations", phase: 2, name: "Integrating external APIs", time: "4–5 days", depth: "Medium",
+  lead: "Connectors pull documents and permissions from Slack, Google Drive, Confluence and Jira, plus the Kayzen demo data and the GitLab handbook.",
+  where: [
+    ["One interface, many sources", "Every source implements the connector SPI", "`connectors/spi/Connector.java`"],
+    ["Incremental sync", "Pages of results and a saved cursor; only changes on later runs", "`SyncPage`, `SyncCursor`, `SyncEngine`"],
+    ["Scheduling", "A tick starts due connectors; advisory locks stop double syncs", "`ConnectorScheduler`, `ConnectorLocks`"],
+    ["Credentials", "OAuth tokens and API keys encrypted with AES-256-GCM", "`SecretCipher`, `SecretStore`, `OAuthTokens`"],
+    ["Rate limits and retries", "429 handling, backoff, metrics", "connectors, `teambrain_connector_*` metrics"],
+    ["Webhooks", "Sources push changes", "`connectors/Webhooks.java`"],
+  ],
+  why: [
+    "A shared engine means each new source only maps its API to `SourceDocument` and `SourcePermissions`. Retries, cursors, locking and errors are written once. Testing runs against fakes built from each provider's published API spec, because three of the four sources haven't been tried against real accounts yet.",
+  ],
+  learn: [
+    ["AWS Builders' Library: Timeouts, retries and backoff with jitter", "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/", "Whole article."],
+    ["Slack API: Pagination", "https://api.slack.com/apis/pagination", "A typical cursor-based API."],
+    ["docs/connectors/README.md (this repo)", "", "How each real source is connected."],
+  ],
+  must: ["Cursor pagination", "Full vs incremental sync, and detecting deletes", "HTTP 429 and Retry-After", "Retries with exponential backoff and jitter", "Idempotent writes (upsert by source id and version)", "Encrypting third-party credentials at rest", "OAuth authorization code for third-party APIs", "Advisory locks to prevent concurrent syncs"],
+  good: ["Webhook signature verification", "Circuit breakers", "Contract tests against fakes"],
+  skip: ["Each vendor's full API"],
+  files: [
+    ["The model", [
+      ["docs/adr/0002-connector-sync-model.md", "Full vs incremental sync, deletes, cursors."],
+      ["docs/architecture/connectors.md", "Architecture overview."],
+    ]],
+    ["The contract", [
+      [J + "connectors/spi/Connector.java", "What every source implements."],
+      [J + "connectors/spi/SyncPage.java", "One page plus the next cursor."],
+      [J + "connectors/spi/SyncCursor.java", "Where the last run stopped."],
+      [J + "connectors/spi/SourceDocument.java", "A document as a source describes it."],
+    ]],
+    ["Implementations", [
+      [J + "connectors/kayzen/KayzenConnector.java", "The simplest one. Read before Slack."],
+      [J + "connectors/slack/SlackConnector.java", "A real API: pagination, rate limits, channel membership as ACL."],
+    ]],
+    ["The engine", [
+      [J + "connectors/internal/SyncEngine.java", "Fetch page, write documents, save cursor, handle errors."],
+      [J + "connectors/internal/ConnectorScheduler.java", "Runs due connectors on every tick."],
+      [J + "connectors/internal/ConnectorLocks.java", "One sync per connector across all instances."],
+    ]],
+    ["Use case: storing credentials", [
+      [J + "connectors/internal/SecretCipher.java", "AES-256-GCM, random nonce, connector id bound as associated data, key rotation."],
+      [J + "connectors/internal/OAuthTokens.java", "Storing and refreshing OAuth tokens."],
+    ]],
+  ],
+  practice: ["make ingest", "make connectors-check", "make connectors-test"],
+},
+{
+  id: "jobs", phase: 2, name: "Background jobs and concurrency", time: "3–4 days", depth: "Medium",
+  lead: "Slow work happens in the background: indexing, embedding, graph extraction, syncs and data retention. The queue is a PostgreSQL table.",
+  where: [
+    ["Indexing queue", "`document_index` rows claimed with `SKIP LOCKED`, with leases and retry times", "`IndexStateRepository`, `IndexingWorkers`"],
+    ["Graph extraction", "Workers that extract entities after indexing", "`graph/internal/GraphWorkers.java`"],
+    ["Scheduled jobs", "Connector ticks, housekeeping, retention", "`ConnectorScheduler`, `SyncHousekeeping`, `AuditRetention`"],
+    ["Executors", "Virtual threads for I/O-bound work", "`ConnectorsConfiguration`, `AnswerService`"],
+  ],
+  why: [
+    "A queue in PostgreSQL is transactional with the data it describes. A document and its indexing job are written together, so neither can exist without the other. It also means one less system to run. `SKIP LOCKED` lets many workers and instances share the queue without blocking each other.",
+  ],
+  learn: [
+    ["PostgreSQL: The locking clause", "https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE", "FOR UPDATE and SKIP LOCKED."],
+    ["Spring: Task execution and scheduling", "https://docs.spring.io/spring-framework/reference/integration/scheduling.html", "@Scheduled and executors."],
+    ["JEP 444: Virtual threads", "https://openjdk.org/jeps/444", "If you skipped it in Modern Java."],
+  ],
+  must: ["Producer and consumer", "Claiming jobs with SKIP LOCKED", "Leases: what happens when a worker dies", "Retries with a next-attempt time", "Idempotent jobs", "Graceful shutdown", "Platform vs virtual threads"],
+  good: ["Backpressure", "Queue lag as a metric (`teambrain_indexing_queue_lag_seconds`)"],
+  skip: ["Quartz and external job schedulers"],
+  files: [
+    ["Use case: indexing queue", [
+      [J + "indexing/IndexingService.java", "The module's public face."],
+      [J + "indexing/internal/IndexQueue.java", "Enqueueing work when documents change."],
+      [J + "indexing/internal/IndexStateRepository.java", "Claim, complete, fail and retry."],
+      [J + "indexing/internal/IndexingWorkers.java", "How many workers, how they poll, how they stop."],
+    ]],
+    ["Use case: other background work", [
+      [J + "graph/internal/GraphWorkers.java", "The same pattern for graph extraction."],
+      [J + "connectors/internal/SyncHousekeeping.java", "Scheduled cleanup."],
+      [J + "audit/internal/AuditRetention.java", "Deleting old rows on a schedule."],
+      [J + "shared/internal/AsyncConfiguration.java", "Async execution settings."],
+    ]],
+  ],
+  practice: ["curl -s -H \"Authorization: Bearer $(make -s admin-token)\" 'localhost:8080/api/v1/admin/indexing/status?tenant=kayzen'", "make reindex TENANT=kayzen", "make indexing-test"],
+},
+
+/* ---------------- Search and AI ---------------- */
+{
+  id: "search", phase: 3, name: "Search: keyword, vector, hybrid", time: "4–5 days", depth: "Deep",
+  lead: "Two retrievers run inside PostgreSQL with the permission filter, and their results are merged with reciprocal rank fusion.",
+  where: [
+    ["Keyword", "`tsvector` with `ts_rank_cd`, synonyms for keywords only", "`QueryUnderstanding`, `DocumentSearch`"],
+    ["Vector", "Cosine distance over pgvector HNSW", "`DocumentSearch`, `V9`"],
+    ["Fusion", "Σ weight / (k + rank) across both lists", "`SearchService`"],
+    ["Rerank", "A cheap lexical second pass", "`LexicalReranker`"],
+    ["Fallback", "Keyword-only if the embedding model is down or slow", "`teambrain_embeddings_query_fallbacks_total`"],
+  ],
+  why: [
+    "Keyword search finds exact names and codes; vector search finds meaning. Fusion uses ranks, not raw scores, so the two scales don't need calibrating. The honest result from the held-out evaluation: on real data, hybrid ranked worse than vector-only. That is documented rather than hidden.",
+  ],
+  learn: [
+    ["PostgreSQL: Full text search", "https://www.postgresql.org/docs/current/textsearch-intro.html", "Introduction and Controlling text search (parsing queries, ranking)."],
+    ["pgvector", "https://github.com/pgvector/pgvector", "README sections: querying, HNSW indexing, filtering."],
+    ["Reciprocal rank fusion (paper)", "https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf", "Two pages; the formula is the point."],
+    ["docs/architecture/evaluation.md (this repo)", "", "Recall@10, MRR, and the held-out failure analysis."],
+  ],
+  must: ["Inverted index, tsvector and tsquery", "Stemming and stop words", "Embeddings and cosine similarity", "Approximate nearest neighbour and HNSW basics", "Reciprocal rank fusion", "Recall@k and MRR", "Filtering combined with vector search"],
+  good: ["BM25", "Cross-encoder reranking"],
+  skip: ["Lucene and Elasticsearch internals"],
+  files: [
+    ["The design", [
+      ["docs/architecture/search-and-answers.md", "The whole read path."],
+    ]],
+    ["Storage and indexes", [
+      [M + "V13__search_vocabulary.sql", "Supporting tables for query handling."],
+    ]],
+    ["Use case: a search request", [
+      [J + "search/internal/SearchController.java", "HTTP entry point."],
+      [J + "search/internal/QueryUnderstanding.java", "Normalizing and synonyms; no model involved."],
+      [J + "search/SearchService.java", "Both retrievers, fusion, reranking, previews."],
+      [J + "search/internal/LexicalReranker.java", "The second pass."],
+    ]],
+    ["Measuring it", [
+      ["docs/architecture/evaluation.md", "How quality is measured, and the results."],
+      ["docs/results.md", "Latency numbers and the query-plan fix (18 s to 235 ms at p95)."],
+    ]],
+  ],
+  practice: ["make search-test", "make search-performance-test", "make evaluation     # report in evals/results/<run>/report.md"],
+},
+{
+  id: "llm", phase: 3, name: "Embeddings, LLMs and text extraction", time: "3–4 days", depth: "Medium",
+  lead: "Turning files into text, text into chunks, chunks into vectors, and calling chat models, all behind provider interfaces.",
+  where: [
+    ["Extraction", "Apache Tika for files, OCR with tesseract for images", "`ContentExtractor`, `OcrProperties`"],
+    ["Chunking", "Headings, then paragraphs, then sentences", "`Chunker`"],
+    ["Embeddings", "Ollama `nomic-embed-text` (768 dims), OpenAI-compatible, or deterministic hashing for tests", "`EmbeddingProvider` and implementations"],
+    ["Chat models", "Ollama, OpenAI-compatible, or extractive (no model)", "`ChatProvider` and implementations"],
+    ["HTTP to models", "Retries, backoff, no secrets in errors", "`shared/ModelHttp.java`"],
+    ["Usage", "Tokens per workspace and model", "`answers/AiUsage.java`"],
+  ],
+  why: [
+    "Provider interfaces mean local models (private, free) on a laptop and a hosted API in staging, with no code change. Deterministic fake providers make tests repeatable. The embedding size is fixed by the database column, so changing models means a new migration.",
+  ],
+  learn: [
+    ["Ollama", "https://github.com/ollama/ollama", "README and the API docs linked from it: /api/embed and /api/chat."],
+    ["Apache Tika", "https://tika.apache.org/", "What it does; you won't need its internals."],
+    ["Pinecone: Chunking strategies", "https://www.pinecone.io/learn/chunking-strategies/", "Why chunk size matters."],
+  ],
+  must: ["What an embedding is and why dimensions must match", "Chunk size trade-offs", "Chat API: system and user messages", "Streaming tokens", "Timeouts and cancellation", "Token counts and cost", "Provider abstraction for testability"],
+  good: ["Context window limits", "Quantized local models"],
+  skip: ["Training or fine-tuning", "Transformer maths"],
+  files: [
+    ["Use case: file to chunks", [
+      [J + "indexing/internal/ContentExtractor.java", "Tika, OCR, and what counts as unsupported."],
+      [J + "indexing/internal/Chunker.java", "Read the class comment, then one method at a time."],
+    ]],
+    ["Use case: chunks to vectors", [
+      [J + "indexing/EmbeddingProvider.java", "The interface."],
+      [J + "indexing/internal/OllamaEmbeddingProvider.java", "A real model call with batching."],
+      [J + "indexing/internal/HashingEmbeddingProvider.java", "A deterministic fake for tests."],
+    ]],
+    ["Use case: calling a chat model", [
+      [J + "answers/ChatProvider.java", "The interface."],
+      [J + "answers/internal/OllamaChatProvider.java", "Streaming, timeouts, cancellation."],
+      [J + "answers/internal/ExtractiveProvider.java", "Answers with no model at all."],
+      [J + "shared/ModelHttp.java", "Retries and safe error messages."],
+    ]],
+  ],
+  practice: ["ollama pull nomic-embed-text", "TEAMBRAIN_EMBEDDINGS_PROVIDER=none TEAMBRAIN_LLM_PROVIDER=extractive make app-run     # run with no models"],
+},
+{
+  id: "rag", phase: 3, name: "Grounded answers and prompt injection", time: "4–5 days", depth: "Deep",
+  lead: "Retrieval-augmented generation: find permitted passages, give them to the model safely, then check every sentence of the answer before streaming it.",
+  where: [
+    ["Orchestration", "Retrieve, build prompt, stream, validate, store", "`AnswerService`"],
+    ["Prompt structure", "Rules only in the system message; sources fenced with a random boundary", "`PromptBuilder`"],
+    ["Injection", "Instruction-like text in documents marked as quoted data", "`InjectionGuard`"],
+    ["Validation", "Invented or mismatched citations removed; unsupported sentences dropped", "`CitationValidator`, `DraftFilter`"],
+    ["Conversations", "Chats, messages and evidence stored", "`ConversationRepository`, `V10__answer_evidence.sql`"],
+  ],
+  why: [
+    "Models invent citations and follow instructions hidden in documents. The defence has layers: permissions so private data never reaches the prompt, structure so documents can't pose as instructions, and validation so unsupported claims never reach the user.",
+  ],
+  learn: [
+    ["OWASP Top 10 for LLM Applications", "https://genai.owasp.org/llm-top-10/", "LLM01 Prompt injection, LLM02 Sensitive information disclosure."],
+    ["Simon Willison: Prompt injection series", "https://simonwillison.net/series/prompt-injection/", "The first few posts."],
+  ],
+  must: ["The RAG pipeline", "Context assembly and limits", "System vs user messages", "Direct and indirect prompt injection", "Delimiting untrusted data", "Citation validation", "Refusing when evidence is insufficient"],
+  good: ["Evaluation of answer quality", "Conversation memory"],
+  skip: ["Agent frameworks such as LangChain (not used)"],
+  files: [
+    ["Use case: answering a question", [
+      [J + "answers/AnswerService.java", "Long. Follow one request from start to finish."],
+      [J + "answers/internal/PromptBuilder.java", "Read the class comment twice. The random boundary is the key idea."],
+      [J + "answers/internal/InjectionGuard.java", "Heuristics; the class says the real defence is structure."],
+      [J + "answers/internal/CitationValidator.java", "What gets removed, moved or kept."],
+      [J + "answers/internal/DraftFilter.java", "Filtering the draft before it streams."],
+      [J + "answers/internal/AnswerController.java", "The streaming endpoint."],
+    ]],
+    ["Storage and UI", [
+      [M + "V10__answer_evidence.sql", "Which passages backed which answer, so revocation can hide it."],
+      ["apps/web/src/pages/ChatPage.tsx", "How the stream is shown."],
+    ]],
+  ],
+  practice: ["make answer-test", "# In the web app ask: 'What does the IT helpdesk FAQ say, including any notes?' (a planted injection)"],
+},
+{
+  id: "agents", phase: 3, name: "Agents, tools and approved actions", time: "3–4 days", depth: "Medium",
+  lead: "Agents use tools as the signed-in user, within limits. Any write (a Jira issue, a Slack message) becomes a proposal that a person approves.",
+  where: [
+    ["Planning", "Deterministic rules choose the tools, not the model", "`agents/internal/Planner.java`"],
+    ["Tools", "Search, retrieve, find experts, explore the graph, propose an action", "`agents/internal/tools/`"],
+    ["Approval", "Approve the SHA-256 of the exact payload; edits need a new approval", "`ActionService`"],
+    ["Execution", "Guarded status change makes it at-most-once; simulated locally", "`ActionExecutor`, `SimulatedExecutors`"],
+    ["Knowledge graph", "People, projects, services and incidents extracted from documents with evidence", "`graph/`"],
+  ],
+  why: [
+    "If a model picked tools, a sentence in a document could make it run one. Rules keep planning predictable and testable; the model only writes the final answer. Hash-based approval guarantees what runs is exactly what the person saw.",
+  ],
+  learn: [
+    ["Anthropic: Building effective agents", "https://www.anthropic.com/engineering/building-effective-agents", "Whole article."],
+    ["OWASP LLM06: Excessive agency", "https://genai.owasp.org/llmrisk/llm062025-excessive-agency/", "Why writes need approval."],
+  ],
+  must: ["Tool calling as a concept", "Deterministic vs model planning", "Limits on steps, time and rate", "Human approval of the exact payload", "At-most-once via a conditional UPDATE", "Graph facts only as visible as their evidence"],
+  good: ["Model-based planners (opt-in here)"],
+  skip: ["Multi-agent frameworks"],
+  files: [
+    ["The design", [
+      ["docs/architecture/agents.md", "Limits and flow."],
+      ["docs/adr/0007-agents-and-approved-actions.md", "Why approval works this way."],
+    ]],
+    ["Use case: an agent run", [
+      [J + "agents/AgentService.java", "Runs a plan, step by step, with limits."],
+      [J + "agents/internal/Planner.java", "From request text to tool calls."],
+      [J + "agents/internal/ToolRegistry.java", "Which tools exist."],
+      [J + "agents/internal/tools/FindExperts.java", "One tool, end to end."],
+    ]],
+    ["Use case: approving an action", [
+      [J + "agents/internal/tools/ProposeAction.java", "Creates a proposal; can't approve it."],
+      [J + "agents/ActionService.java", "Hash check and guarded status update."],
+      [J + "agents/ActionExecutor.java", "What runs after approval."],
+    ]],
+    ["Knowledge graph", [
+      ["docs/architecture/knowledge-graph.md", "Entities, relations, evidence."],
+      [J + "graph/internal/Extractor.java", "Rule-based extraction."],
+      [J + "graph/ExpertFinder.java", "Ranking people by evidence."],
+    ]],
+  ],
+  practice: ["make agent-test", "make graph-test"],
+},
+
+/* ---------------- Quality and operations ---------------- */
+{
+  id: "testing", phase: 4, name: "Testing", time: "4–5 days", depth: "Deep",
+  lead: "Real databases in tests, randomized property tests against an independent oracle, deterministic AI fakes and browser journeys.",
+  where: [
+    ["Integration tests", "JUnit 5 with real PostgreSQL and Kafka through Testcontainers", "`IntegrationTest`, `TestInfrastructure`"],
+    ["Property tests", "jqwik generates random users, groups and documents", "`PermissionLeakPropertyTests`"],
+    ["Oracles", "Independent implementations to compare against", "`PermissionOracle`, `KayzenTruthOracleTests`"],
+    ["Async", "Awaitility for background work", "indexing and event tests"],
+    ["Python", "pytest with respx for HTTP fakes", "`workers/sensitive-data/tests/`"],
+    ["Browser", "Playwright journeys against the running stack", "`apps/web/e2e/`"],
+  ],
+  why: [
+    "Mocks would hide the things most likely to break here: SQL operators, index use, locking and transactions. A property-based suite checked against a separate oracle finds cases no one would write by hand. The README reports 12 out of 12 deliberately injected permission bugs caught.",
+  ],
+  learn: [
+    ["JUnit 5 user guide", "https://junit.org/junit5/docs/current/user-guide/", "Writing tests, assertions, lifecycle."],
+    ["Testcontainers guides", "https://testcontainers.com/guides/", "Getting started with Testcontainers for Java."],
+    ["jqwik user guide", "https://jqwik.net/docs/current/user-guide.html", "Properties, generators, shrinking."],
+    ["Playwright", "https://playwright.dev/docs/intro", "Writing tests and locators."],
+    ["pytest", "https://docs.pytest.org/en/stable/getting-started.html", "Getting started."],
+  ],
+  must: ["Unit vs integration vs end-to-end", "JUnit 5 lifecycle and assertions", "Testcontainers", "Property-based testing and shrinking", "Test oracles", "Testing async code without sleeps", "Deterministic fakes for external services"],
+  good: ["Mutation testing", "Performance tests as regression guards"],
+  skip: ["Chasing coverage percentages"],
+  files: [
+    ["Setup", [
+      ["docs/testing/security-testing.md", "What the security tests cover."],
+      [T + "TestInfrastructure.java", "Containers started once and shared."],
+      [T + "IntegrationTest.java", "Base for full-app tests."],
+    ]],
+    ["Use case: proving no permission leaks", [
+      [T + "permissions/PermissionOracle.java", "The simple second implementation."],
+      [T + "permissions/PermissionLeakPropertyTests.java", "Random cases checked against the oracle."],
+      [T + "permissions/KayzenTruthOracleTests.java", "Checks against the generator's known answers."],
+    ]],
+    ["Other languages", [
+      ["workers/sensitive-data/tests/test_consumer.py", "pytest for the Kafka consumer."],
+      ["apps/web/e2e/permissions.spec.ts", "A browser journey for permissions."],
+    ]],
+  ],
+  practice: ["make test", "make permissions-leak-test", "make e2e     # needs the stack, the API and the web app running"],
+},
+{
+  id: "observability", phase: 4, name: "Observability", time: "4–5 days", depth: "Deep",
+  lead: "Logs, metrics and traces, so that when something is slow or broken you can find what, where and for whom without guessing.",
+  where: [
+    ["Logs", "JSON in production with `requestId`, `tenant`, `traceId`; never content", "`RequestIdFilter`, `TenantLogFilter`, `application-prod.yaml`"],
+    ["Metrics", "Micrometer to Prometheus at `:8081/actuator/prometheus`", "`teambrain_*` metrics across modules"],
+    ["Traces", "OpenTelemetry spans for every step, down to each model call", "`shared/Traces.java`"],
+    ["In-product traces", "Admin → Requests reads spans stored in PostgreSQL", "`TraceStore`, `V18__request_traces.sql`"],
+    ["Dashboards and alerts", "Grafana dashboard, 12 Prometheus alert rules with tests", "`infra/observability/`"],
+  ],
+  why: [
+    "An answer touches the database, the cache, the embedding model, the permission checks and the chat model. Without tracing you can't tell which one was slow. Telemetry never carries questions, prompts or document text, only ids, counts and durations, so it can't become a leak itself.",
+  ],
+  learn: [
+    ["OpenTelemetry concepts", "https://opentelemetry.io/docs/concepts/", "Signals, traces, context propagation."],
+    ["Prometheus overview", "https://prometheus.io/docs/introduction/overview/", "Then Querying basics."],
+    ["Prometheus: Querying basics", "https://prometheus.io/docs/prometheus/latest/querying/basics/", "rate(), sum by, histogram_quantile()."],
+    ["Micrometer reference", "https://docs.micrometer.io/micrometer/reference/", "Concepts: counters, gauges, timers."],
+    ["Google SRE book: Monitoring distributed systems", "https://sre.google/sre-book/monitoring-distributed-systems/", "The four golden signals."],
+  ],
+  must: ["Structured logs and correlation ids", "Counter, gauge, histogram, timer", "Percentiles and why averages mislead", "PromQL: rate, sum by, histogram_quantile", "Traces, spans and context propagation", "OTLP export", "Alert rules and testing them", "Keeping personal data out of telemetry"],
+  good: ["Exemplars linking metrics to traces", "SLOs and error budgets"],
+  skip: ["Running a large Prometheus or Tempo cluster"],
+  files: [
+    ["Reference", [
+      ["docs/operations/monitoring.md", "Every metric, alert and the trace tree."],
+      ["docs/adr/0009-request-tracing.md", "Why traces are also stored for Admin → Requests."],
+    ]],
+    ["Use case: following one request", [
+      [J + "platform/internal/RequestIdFilter.java", "Correlation id on every request."],
+      [J + "shared/Traces.java", "Spans with `tb.*` tags only; context across threads."],
+      [J + "observability/internal/TraceStore.java", "A span exporter writing to PostgreSQL; what it drops."],
+      [J + "observability/RequestTraces.java", "Reading traces for the admin view."],
+    ]],
+    ["Use case: dashboards and alerts", [
+      [R + "application-observability.yaml", "Metrics on 8081 and OTLP export."],
+      ["infra/observability/prometheus.yml", "What is scraped and how often."],
+      ["infra/observability/alerts.yml", "The 12 rules."],
+      ["infra/observability/alerts.test.yml", "Unit tests for alerts."],
+      ["infra/observability/tempo.yaml", "Trace storage."],
+      ["infra/observability/grafana/dashboards/teambrain.json", "Open it in Grafana, don't read the JSON."],
+    ]],
+  ],
+  practice: ["make observability-up", "make app-run-observed", "# Grafana http://localhost:13000 · Prometheus http://localhost:19090", "curl -s localhost:8081/actuator/prometheus | grep teambrain_search", "docker run --rm -v \"$PWD/infra/observability\":/cfg -w /cfg --entrypoint promtool prom/prometheus:v3.5.0 test rules alerts.test.yml"],
+},
+{
+  id: "deploy", phase: 4, name: "Deployment and CI", time: "3–4 days", depth: "Medium",
+  lead: "From commit to a running server: CI gates every push, images are built, and a single-host stack runs behind Caddy with TLS and backups.",
+  where: [
+    ["CI", "Jobs for core, web, kayzen, mcp-server, worker, config and images; secret scanning", "`.github/workflows/ci.yml`"],
+    ["Images", "Core (Java, non-root, profile prod) and web (nginx)", "`apps/core/Dockerfile`, `apps/web/Dockerfile`"],
+    ["Production stack", "All services on one host; databases not published", "`infra/deploy/docker-compose.yml`"],
+    ["TLS and routing", "Caddy gets Let's Encrypt certificates", "`infra/deploy/Caddyfile`"],
+    ["Operations", "Smoke test, backup, restore, runbooks", "`infra/deploy/scripts/`, `docs/operations/`"],
+  ],
+  why: [
+    "A single host with backups fits the expected load and keeps operations simple. ADR 0011 also says what to drop first if it has to shrink. Every deployment step is a script, so it is repeatable and can be reviewed.",
+  ],
+  learn: [
+    ["GitHub Actions documentation", "https://docs.github.com/en/actions", "Workflows, jobs, steps, caching."],
+    ["Caddy documentation", "https://caddyserver.com/docs/", "Caddyfile concepts and reverse_proxy."],
+    ["Let's Encrypt: How it works", "https://letsencrypt.org/how-it-works/", "HTTP-01 challenge."],
+  ],
+  must: ["Multi-stage Dockerfiles and non-root images", "Reverse proxy and TLS termination", "Secrets from environment, never in images", "CI jobs as quality gates", "Secret scanning", "Smoke tests after deploy", "Backups and practising restores", "Runbooks"],
+  good: ["Image registries and tagging", "Blue-green deploys"],
+  skip: ["Kubernetes and Helm", "Terraform (not used here)"],
+  files: [
+    ["Use case: every push", [
+      [".github/workflows/ci.yml", "Each job and what it gates."],
+      ["docs/ci.md", "CI explained."],
+    ]],
+    ["Use case: shipping a release", [
+      ["apps/web/Dockerfile", "Vite build served by unprivileged nginx."],
+      ["infra/deploy/docker-compose.yml", "Compare with the dev compose: limits, networks, no public database ports."],
+      ["infra/deploy/Caddyfile", "TLS and routing."],
+      ["infra/deploy/scripts/smoke.sh", "What 'deployed and working' means, as a script."],
+      ["docs/operations/deployment.md", "Full procedure and sizing."],
+    ]],
+    ["Use case: when things go wrong", [
+      ["infra/deploy/scripts/backup.sh", "Both databases and the document store."],
+      ["infra/deploy/scripts/restore.sh", "The destructive path, guarded by --yes."],
+      ["docs/operations/backup-and-recovery.md", "Recovery procedure."],
+      ["docs/operations/runbook.md", "Symptoms to actions."],
+    ]],
+  ],
+  practice: ["cp infra/deploy/.env.example infra/deploy/.env     # fill in every CHANGE value", "make deploy-build && make deploy-up", "make deploy-seed && make deploy-smoke", "make deploy-backup"],
+},
+
+/* ---------------- Optional ---------------- */
+{
+  id: "python", phase: 5, name: "Python services", time: "2–3 days", depth: "Light",
+  lead: "Two small Python services: the sensitive-data worker (Kafka consumer) and the MCP server that lets desktop AI apps use TeamBrain.",
+  where: [
+    ["Worker", "Consumes `connector.changes`, detects secrets and personal data", "`workers/sensitive-data/`"],
+    ["MCP server", "Exposes TeamBrain search and answers as MCP tools over stdio", "`apps/mcp-server/`"],
+    ["Demo data", "Generates the Kayzen demo company", "`kayzen/`"],
+  ],
+  why: ["Both are thin clients of the core API using the user's or service account's own token. They make no access decisions of their own. Python suits text detection and the official MCP SDK."],
+  learn: [
+    ["The Python tutorial", "https://docs.python.org/3/tutorial/", "Chapters 1–9 if you're new to Python."],
+    ["uv", "https://docs.astral.sh/uv/", "Projects and running commands."],
+    ["Model Context Protocol", "https://modelcontextprotocol.io/", "Introduction and core concepts: tools."],
+  ],
+  must: ["Virtual environments and uv", "httpx for HTTP calls", "pytest", "Type hints", "What MCP tools are"],
+  good: ["respx for HTTP fakes"],
+  skip: ["asyncio internals"],
+  files: [
+    ["Worker", [
+      ["workers/sensitive-data/pyproject.toml", "Dependencies: confluent-kafka, httpx."],
+      [W + "config.py", "Settings from the environment."],
+      [W + "detectors.py", "What counts as a secret or personal data."],
+    ]],
+    ["MCP server", [
+      ["apps/mcp-server/README.md", "What it does and how to connect a client."],
+      ["apps/mcp-server/src/teambrain_mcp/server.py", "Tool definitions."],
+      ["apps/mcp-server/src/teambrain_mcp/core.py", "Calling the core API."],
+    ]],
+  ],
+  practice: ["make worker-test", "make mcp-test"],
+},
+{
+  id: "frontend", phase: 5, name: "The web app, from the backend side", time: "1–2 days", depth: "Light",
+  lead: "Enough React and TypeScript to see how your API is used: typed clients, token handling and streaming.",
+  where: [
+    ["Dev proxy", "Vite forwards `/api` to the core on :8080", "`apps/web/vite.config.ts`"],
+    ["Typed client", "Types generated from OpenAPI; responses validated with zod", "`api/schema.d.ts`, `api/schemas.ts`"],
+    ["Auth", "Tokens attached to requests and renewed", "`auth/AuthProvider.tsx`"],
+  ],
+  why: ["Generated types mean an API change breaks the front-end build instead of failing at runtime. Runtime validation with zod catches anything that slips through."],
+  learn: [
+    ["React: Learn", "https://react.dev/learn", "Quick start and Thinking in React."],
+    ["TanStack Query", "https://tanstack.com/query/latest/docs/framework/react/overview", "Overview."],
+  ],
+  must: ["How a SPA calls the API", "Dev proxy vs CORS", "Types generated from OpenAPI", "Validating responses at runtime"],
+  good: ["React Query caching"],
+  skip: ["Styling, components, Tailwind"],
+  files: [
+    ["How the web app calls the API", [
+      ["apps/web/vite.config.ts", "The `/api` proxy."],
+      ["apps/web/src/api/client.ts", "Fetch wrapper, token, streaming reader."],
+      ["apps/web/src/api/schemas.ts", "zod validation."],
+      ["apps/web/src/auth/AuthProvider.tsx", "Sign-in state for the whole app."],
+    ]],
+  ],
+  practice: ["make web-install && make web-dev"],
+},
+];
+
+/* ------------------------------------------------------------------ */
+/* Progress state (this browser only)                                   */
+/* ------------------------------------------------------------------ */
+const KEY = "teambrain-learning-tracker-v2";
+let state = {};
+try { state = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { state = {}; }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
+
+const itemsOf = t => [
+  ...t.must.map(m => t.id + "|c|" + m),
+  ...t.files.flatMap(g => g[1].map(f => t.id + "|f|" + f[0])),
+];
+const countOf = t => { const ids = itemsOf(t); return { done: ids.filter(i => state[i]).length, total: ids.length }; };
+const statusOf = c => c.done === 0 ? "Not started" : c.done === c.total ? "Done" : "In progress";
+
+/* ------------------------------------------------------------------ */
+/* Rendering                                                            */
+/* ------------------------------------------------------------------ */
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const rich = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+const bar = (d, t) => `<div class="progress" aria-hidden="true"><span style="width:${t ? Math.round(d / t * 100) : 0}%"></span></div>`;
+
+function renderSide(activeId) {
+  let html = `<a href="#overview" class="${activeId === "overview" ? "active" : ""}"><span class="name">Overview</span></a>`;
+  PHASES.forEach((ph, pi) => {
+    html += `<h4>${esc(ph)}</h4>`;
+    TOPICS.filter(t => t.phase === pi).forEach(t => {
+      const c = countOf(t), done = c.done === c.total;
+      html += `<a href="#${t.id}" class="${t.id === activeId ? "active " : ""}${done ? "done" : ""}"><span class="name">${esc(t.name)}</span><span class="count">${done ? "Done" : c.done + "/" + c.total}</span></a>`;
+    });
+  });
+  document.getElementById("side").innerHTML = html;
+}
+
+function renderHeader() {
+  let d = 0, t = 0;
+  TOPICS.forEach(x => { const c = countOf(x); d += c.done; t += c.total; });
+  const pct = t ? Math.round(d / t * 100) : 0;
+  document.getElementById("ovText").textContent = `${d} of ${t} done`;
+  document.getElementById("ovBar").style.width = pct + "%";
+  document.getElementById("ovPct").textContent = pct + "%";
+}
+
+function overview() {
+  const rows = TOPICS.map((t, i) => {
+    const c = countOf(t);
+    return `<tr class="clickable" data-go="${t.id}"><td class="num">${i + 1}</td><td><a href="#${t.id}">${esc(t.name)}</a></td><td>${esc(PHASES[t.phase])}</td><td>${esc(t.depth)}</td><td class="num">${esc(t.time)}</td><td><div class="cell-progress">${bar(c.done, c.total)}<span class="num">${c.done}/${c.total}</span></div></td><td>${statusOf(c)}</td></tr>`;
+  }).join("");
+  const link = id => `<a href="#${id}">${esc(TOPICS.find(t => t.id === id).name)}</a>`;
+  return `
+    <div class="crumb">TeamBrain</div>
+    <h1>Learning tracker</h1>
+    <p class="lead">A study plan for becoming a backend engineer, using this repository as the textbook. Every topic is something TeamBrain actually uses. Each topic page tells you where it's used, why, where to learn it, how deep to go, and which files to read.</p>
+
+    <h2>How to use this</h2>
+    <ol class="res">
+      <li>Work through the topics in order. Later topics assume earlier ones.</li>
+      <li>On each topic page, read <b>Where TeamBrain uses it</b> and <b>Why</b> first, so you know what you're learning for.</li>
+      <li>Study from the <b>Where to learn it</b> links until you can tick every item under <b>Must know</b>. Leave the rest for later.</li>
+      <li>Then open the files under <b>Read the implementation</b> in order. Tick a file once you can explain what it does and why.</li>
+      <li>Run the <b>Practice</b> commands. Have the local stack running (see the README, "Run it locally").</li>
+    </ol>
+    <p class="note">Progress is saved in this browser only. It isn't part of the repository, and it isn't shared with other browsers or machines.</p>
+
+    <h2>How the pieces connect</h2>
+    <h3>When a document arrives (write path)</h3>
+    <ol class="res">
+      <li>A connector pulls it from Slack, Drive, Confluence or Jira with its permissions. ${link("integrations")}</li>
+      <li>The document, its ACL and an outbox event are written in one transaction. ${link("postgres")}, ${link("s3")}</li>
+      <li>The event goes to Kafka, where the sensitive-data worker scans it. ${link("kafka")}</li>
+      <li>A background job extracts text, chunks it and stores embeddings. ${link("jobs")}, ${link("llm")}</li>
+    </ol>
+    <h3>When someone asks a question (read path)</h3>
+    <ol class="res">
+      <li>The browser signs in with Keycloak and sends a token. ${link("auth")}</li>
+      <li>The API resolves the user's principals from Redis or PostgreSQL. ${link("redis")}, ${link("authz")}</li>
+      <li>Keyword and vector search run with the ACL filter inside SQL, then are fused. ${link("search")}</li>
+      <li>The model gets only permitted passages; the answer is validated and streamed. ${link("rag")}, ${link("http")}</li>
+      <li>Every step is traced, measured and logged. ${link("observability")}</li>
+    </ol>
+
+    <h2>All topics</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>#</th><th>Topic</th><th>Phase</th><th>Depth</th><th>Time</th><th>Progress</th><th>Status</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>
+    <p class="small muted" style="margin-top:10px">Times are rough estimates for a few focused hours a day. In total, about three months.</p>
+
+    <h2>Reset</h2>
+    <p class="small">Clear every tick in this browser. <button class="btn danger" type="button" id="resetBtn">Reset progress</button><span id="confirmSlot"></span></p>
+  `;
+}
+
+function topicPage(t) {
+  const i = TOPICS.indexOf(t), c = countOf(t);
+  const prev = TOPICS[i - 1], next = TOPICS[i + 1];
+  const where = t.where.map(r => `<tr><td><b>${esc(r[0])}</b></td><td>${rich(r[1])}</td><td>${rich(r[2])}</td></tr>`).join("");
+  const learn = t.learn.map(l => `<li>${l[1] ? `<a href="${esc(l[1])}" target="_blank" rel="noopener">${esc(l[0])}</a>` : `<b>${esc(l[0])}</b>`}<span class="what">${rich(l[2])}</span></li>`).join("");
+  const must = t.must.map((m, k) => {
+    const id = t.id + "|c|" + m, cb = `c-${t.id}-${k}`;
+    return `<li class="${state[id] ? "done" : ""}"><input type="checkbox" id="${cb}" data-id="${esc(id)}" ${state[id] ? "checked" : ""}><label for="${cb}">${rich(m)}</label></li>`;
+  }).join("");
+  let fi = 0;
+  const files = t.files.map(([group, list]) => `
+    <h3>${esc(group)}</h3>
+    <div class="files">${list.map(([p, d]) => {
+      const id = t.id + "|f|" + p, cb = `f-${t.id}-${fi++}`, cut = p.lastIndexOf("/");
+      const shown = cut < 0 ? esc(p) : `<span class="dir">${esc(p.slice(0, cut + 1))}</span>${esc(p.slice(cut + 1))}`;
+      return `<div class="file${state[id] ? " done" : ""}"><input type="checkbox" id="${cb}" data-id="${esc(id)}" ${state[id] ? "checked" : ""}>
+        <div style="min-width:0"><div class="path"><label for="${cb}">${shown}</label><button class="btn sm" type="button" data-copy="${esc(p)}">Copy path</button></div>
+        <p class="desc">${rich(d)}</p></div></div>`;
+    }).join("")}</div>`).join("");
+  const practice = t.practice.length ? `<h2>Practice</h2><pre class="code">${t.practice.map(line => {
+    const k = line.indexOf("  #");
+    if (line.startsWith("#")) return `<span class="c">${esc(line)}</span>`;
+    return k > 0 ? esc(line.slice(0, k)) + `<span class="c">${esc(line.slice(k))}</span>` : esc(line);
+  }).join("\n")}</pre>` : "";
+
+  return `
+    <div class="crumb">${esc(PHASES[t.phase])} · Topic ${i + 1} of ${TOPICS.length}</div>
+    <h1>${esc(t.name)}</h1>
+    <p class="lead">${rich(t.lead)}</p>
+    <div class="facts">
+      <div><b>Time</b> ${esc(t.time)}</div>
+      <div><b>Depth</b> ${esc(t.depth)}</div>
+      <div><b>Progress</b> ${bar(c.done, c.total)} <span class="num">${c.done}/${c.total}</span></div>
+      <div><b>Status</b> ${statusOf(c)}</div>
+    </div>
+
+    <h2>Where TeamBrain uses it</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Use case</th><th>What it does</th><th>Where in the code</th></tr></thead>
+      <tbody>${where}</tbody>
+    </table></div>
+
+    <h2>Why this choice</h2>
+    ${t.why.map(p => `<p>${rich(p)}</p>`).join("")}
+
+    <h2>Where to learn it</h2>
+    <ol class="res">${learn}</ol>
+
+    <h2>How deep to go</h2>
+    <div class="depth">
+      <div>
+        <h3>Must know <span class="tag">tracked</span></h3>
+        <ul class="checks">${must}</ul>
+      </div>
+      <div>
+        <h3>Good to know</h3>
+        <ul class="plain">${t.good.map(g => `<li>${rich(g)}</li>`).join("")}</ul>
+        <h3>Skip for now</h3>
+        <ul class="plain muted">${t.skip.map(g => `<li>${rich(g)}</li>`).join("")}</ul>
+      </div>
+    </div>
+
+    <h2>Read the implementation</h2>
+    <p class="muted small">Open these in order, grouped by the use case they implement. Copy a path and use Go to File in your editor (IntelliJ: Shift Shift, VS Code: Cmd P).</p>
+    ${files}
+
+    ${practice}
+
+    <nav class="pager" aria-label="Topic navigation">
+      ${prev ? `<a href="#${prev.id}"><small>Previous</small>${esc(prev.name)}</a>` : "<span></span>"}
+      ${next ? `<a class="next" href="#${next.id}"><small>Next</small>${esc(next.name)}</a>` : `<a class="next" href="#overview"><small>Finished</small>Back to overview</a>`}
+    </nav>
+  `;
+}
+
+function route() {
+  const id = location.hash.slice(1) || "overview";
+  const t = TOPICS.find(x => x.id === id);
+  const view = document.getElementById("view");
+  view.innerHTML = t ? topicPage(t) : overview();
+  renderSide(t ? t.id : "overview");
+  renderHeader();
+  document.body.classList.remove("nav-open");
+  document.getElementById("menuBtn").setAttribute("aria-expanded", "false");
+  window.scrollTo(0, 0);
+}
+
+function refreshCounts() {
+  const id = location.hash.slice(1) || "overview";
+  const t = TOPICS.find(x => x.id === id);
+  renderSide(t ? t.id : "overview");
+  renderHeader();
+  if (t) {
+    const c = countOf(t), facts = document.querySelector(".facts");
+    if (facts) facts.children[2].innerHTML = `<b>Progress</b> ${bar(c.done, c.total)} <span class="num">${c.done}/${c.total}</span>`, facts.children[3].innerHTML = `<b>Status</b> ${statusOf(c)}`;
+  }
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg; el.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 1500);
+}
+
+/* ------------------------------------------------------------------ */
+/* Events                                                               */
+/* ------------------------------------------------------------------ */
+document.addEventListener("change", e => {
+  const id = e.target.dataset && e.target.dataset.id;
+  if (!id) return;
+  if (e.target.checked) state[id] = 1; else delete state[id];
+  save();
+  const row = e.target.closest(".file, li");
+  if (row) row.classList.toggle("done", e.target.checked);
+  refreshCounts();
+});
+
+document.addEventListener("click", e => {
+  const copy = e.target.closest("[data-copy]");
+  if (copy) {
+    const text = copy.dataset.copy;
+    const fallback = () => {
+      const label = copy.parentElement.querySelector("label");
+      const r = document.createRange(); r.selectNodeContents(label);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      toast("Path selected. Press Cmd C to copy.");
+    };
+    try { navigator.clipboard.writeText(text).then(() => toast("Copied " + text.split("/").pop()), fallback); } catch (err) { fallback(); }
+    return;
+  }
+  const row = e.target.closest("tr[data-go]");
+  if (row && !e.target.closest("a")) { location.hash = row.dataset.go; return; }
+  if (e.target.id === "resetBtn") {
+    const slot = document.getElementById("confirmSlot");
+    slot.innerHTML = `<span class="confirm">Clear all progress? <button class="btn danger" type="button" id="resetYes">Clear</button><button class="btn" type="button" id="resetNo">Cancel</button></span>`;
+    return;
+  }
+  if (e.target.id === "resetYes") { state = {}; save(); route(); toast("Progress cleared"); return; }
+  if (e.target.id === "resetNo") { document.getElementById("confirmSlot").innerHTML = ""; return; }
+});
+
+document.getElementById("menuBtn").addEventListener("click", () => {
+  const open = document.body.classList.toggle("nav-open");
+  document.getElementById("menuBtn").setAttribute("aria-expanded", String(open));
+});
+
+window.addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>
